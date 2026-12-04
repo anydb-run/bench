@@ -29,6 +29,9 @@ pub enum Error {
   /// Invalid benchmark input.
   #[error("input: {0}")]
   Input(String),
+  /// Idle dehydration pool failure.
+  #[error("idle: {0}")]
+  Idle(String),
   /// Wire-protocol failure of the analytical client.
   #[error("wire: {0}")]
   Wire(String),

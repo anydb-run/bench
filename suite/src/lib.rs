@@ -40,6 +40,7 @@ pub mod gzip;
 pub mod hist;
 pub mod htap;
 pub mod idle;
+mod idle_pool;
 pub mod isolation;
 pub mod live;
 pub mod oltp;

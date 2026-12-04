@@ -30,7 +30,9 @@ cargo bench -p anydb_bench -- --idle-1m
 cargo bench -p anydb_bench -- --idle-1m --json
 ```
 
-报告给出 Tier 0/1/2A 固定槽位元数据、每连接页均摊字节、1 Hz 回收耗时与每秒释放页数、冷到热唤醒 p50/p99，并断言固定槽位不超过 112 字节、唤醒 p99 不超过 1 毫秒、回收在单个 1 Hz 周期内完成。
+两万连接以内走真实的 `anydb_net::IdleConnPool` 与操作系统 `hio` 运行时，百万连接走同一 `hio_idle::IdleTcpSet` 分页槽表与确定性模拟驱动，因为百万真实套接字超出描述符与内存预算。
+
+报告给出 Tier 0/1/2A 固定槽位元数据、每连接页均摊字节、1 Hz 回收耗时与每秒释放页数、冷到热唤醒 p50/p99，并在停放、深睡、唤醒与回收前后采样进程常驻内存增量。断言固定槽位不超过 112 字节、唤醒 p99 不超过 1 毫秒、回收在单个 1 Hz 周期内完成。
 
 ## 对标 tidb-server 的 go-ycsb 运行器
 
@@ -148,7 +150,7 @@ cargo run -p anydb_bench --bin analytic -- --out target/analytic
 | 多租户 | 10 万租户与 40 万库名目录的查询延迟、堆斜率与固定容量目录缓存 |
 | CDC | 持续写入下的轮询、行编码延迟与事件吞吐 |
 | 超时与隔离 | 五种超时 SQLSTATE、四级 `min_nonzero` 解析、`42501` 子层限额拒绝、`UnsafeDestroyRange` 跨 Keyspace 守卫、双 Keyspace GC safe point 隔离、取消检查与双 Keyspace 扫描 |
-| 空闲连接 | 空闲槽位内存、页回收与 `UsageAccumulator` 在真实 Row V2 tuple 编码热路径上的开关开销 |
+| 空闲连接 | 真实停放/深睡/唤醒/回收管线、槽位内存、进程常驻内存增量、页回收，以及 `UsageAccumulator` 在真实 Row V2 tuple 编码热路径上的开关开销 |
 | 计费 | `pg_roles` / `pg_billing_current` 虚拟视图投影与 `RoleScope` 钳制（计时循环内零名称分配） |
 | 压缩 | 1 KiB 阈值跳过、gzip level 2 的带宽比与编码开销 |
 
@@ -170,7 +172,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | 目录缓存 p99 | 0.03 us |
 | CDC 事件吞吐 / 轮询 p99 | 20.7 万事件/s / 8.1 us |
 | 双 Keyspace 扫描 p50 | 124 us |
-| 空闲元数据 | 100 B/连接 |
+| 空闲元数据 | 不超过 112 B/连接 |
 | 计量开销 | 0.73% |
 | 64 KiB Coprocessor 帧 gzip 比 | 6.5% |
 
@@ -181,7 +183,8 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 - 开环时刻表以 `min(意图开始, 实际开始)` 为计时起点，慢请求造成的排队时间计入后续请求，避免 Coordinated Omission。
 - 批量写与租户维度的内存数字来自进程内计数分配器，只统计当前线程的真实堆增长；批量写断言峰值低于 256 MiB。
 - 流水线批量导入每写满一个 chunk 只采样一次事务缓冲峰值，复杂度是 $O(N)$ 而不是 $O(N \cdot chunk)$；两种导入形状每个 chunk 都回读一行以验证 RYOW，因此吞吐对比包含同样的读己之写工作。
-- 空闲连接复用 `hio` 分页槽表；真实服务把完整的 `IdleConn` 内联存放在 `IdleTcpSet<IdleConn>`，本基准用 `IdleTcpSet<IdleMeta>` 存放镜像，`IdleMeta` 只保留其中的定长标量字段（pid、`conn_epoch`、协议版本、复制标志、取消密钥、tenant/database/role 与两个 deadline），`auth`/`guc`/`prep`/`deep` 等 boxed 会话状态、TLS、peer 与 buffer pool 不计入槽位。报告的单连接字节数只含用户态元数据，内核 socket 与页表地板不混入。
+- 空闲连接不复制服务端结构：两万连接以内直接停放真实 `TcpStream` 到 `anydb_net::IdleConnPool`，由 `IdleSlot` 保存会话、TLS 与热/冷 overlay；百万连接直接驱动 `hio_idle::IdleTcpSet`。两条路径都执行协议编码器的 `shrink_to_fit`、Tier 2A 页表深睡、唤醒重水化、overlay 释放与空页回收。
+- 槽位元数据取自真实的 `anydb_net::IDLE_SLOT_META_BYTE` 与 `size_of::<anydb_net::IdleSlot<会话类型>>()`，每连接字节数按真实分页槽表的 64 槽页向上取整；进程常驻内存增量在 Linux 上读取 `/proc/self/statm` 采样，不使用合成结构体估算。内核 socket 与页表地板不混入槽位元数据。
 - 计量开销与真实的 Row V2 tuple 编码热路径对比（每个计量请求编码一个 4096 行的批量投影，每次事务提交一次 usage 桶），而不是 LCG 空转；release 全量运行目标低于 1%。
 - gzip 使用 RFC 1952 封装与固定 Huffman DEFLATE，编码结果由测试中的解码器逐字节回读校验。
 - 模拟路径是默认值；`--live` 才会连接真实 PD，并只运行 SQL 热路径，避免把存储噪声混入客户端基准。
@@ -211,7 +214,8 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/tenant.rs` | 名称目录与有界目录缓存 |
 | `src/cdc.rs` | CDC 轮询与行编码 |
 | `src/isolation.rs` | 四级超时与双 Keyspace |
-| `src/idle.rs` | 空闲槽位、页回收、计量开销 |
+| `src/idle.rs` | 空闲维度报告、RSS 采样投影与计量开销 |
+| `src/idle_pool.rs` | 真实空闲池、模拟百万槽表、深睡/唤醒/回收管线 |
 | `src/billing.rs` | 虚拟视图投影与角色钳制 |
 | `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
 | `src/live.rs` | 真实 PD 端点的 SQL 路径 |

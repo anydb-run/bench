@@ -1,0 +1,446 @@
+//! Real three-tier idle dehydration pipelines used by the idle dimension.
+//!
+//! Realistic sizes run `anydb_net::IdleConnPool` over an operating-system
+//! `hio::Runtime` with loopback TCP transports. The million-connection run
+//! keeps the same `hio_idle::IdleTcpSet` slab, overlay shrink and reclamation
+//! path but drives it with `hio_mock::MockDriver`, because one million host
+//! sockets would exceed every practical descriptor and memory budget.
+//!
+//! Both paths park a dehydrated overlay inline, promote long-idle overlays to
+//! a Tier 2A page arena, unpark and rehydrate on wake, and drop every overlay
+//! before the slab page is reclaimed. Process RSS is sampled around parking,
+//! deep sleep, wake and reclamation instead of being derived from a synthetic
+//! struct.
+
+use core::{hint::black_box, mem::size_of, result::Result as CoreResult};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::{
+  net::Ipv4Addr,
+  time::{Duration, Instant},
+};
+
+use anydb_base::Error as BaseError;
+use anydb_engine_spi::{DehydratedOverlay, IdleSessionSpi};
+use anydb_net::{IdleConnPool, IdleParkReq, IdleSlot, IdleTake, IdleTls, IdleTlsMode, unix_now_ms};
+use hio::{
+  DriverCfg, RuntimeBuilder,
+  buf::{PageArena, page_byte},
+  idle::IdleEvent,
+  net::current_net_core,
+  sync::AbortSource,
+  tcp::{TcpListener, TcpStream},
+  try_join,
+};
+use hio_idle::IdleTcpSet;
+use hio_mock::MockDriver;
+use hio_net::NetCore;
+use hio_slab::PAGE_SLOT_CNT;
+use hio_tcp::TcpStream as MockTcpStream;
+
+use crate::{
+  error::{Error, Result},
+  hist::{Hist, LatSummary},
+};
+
+/// Tier 1 overlay payload retained per parked connection.
+const OVERLAY_BYTE: usize = 64;
+/// Scratch capacity reserved by a protocol encoder before `shrink_to_fit`.
+const OVERLAY_SCRATCH_BYTE: usize = 4_096;
+/// Connections whose overlay is promoted to a Tier 2A page arena.
+///
+/// Deep sleeping every million-connection slot would pin one arena mapping per
+/// connection; sampling the first few thousand keeps Tier 2A covered without
+/// turning the metadata benchmark into a virtual-memory benchmark.
+const DEEP_SAMPLE_CNT: usize = 4_096;
+
+/// Real-size connection count above which the deterministic driver is used.
+pub(crate) const REAL_POOL_LIMIT: usize = 20_000;
+/// Kernel resident-set accounting file.
+#[cfg(target_os = "linux")]
+const RSS_STAT_PATH: &str = "/proc/self/statm";
+
+/// Compact session state carrying the dehydrated overlay.
+pub(crate) struct BenchSession {
+  /// Session epoch captured at dehydration.
+  epoch: u64,
+  /// Overlay handed to the pool at park time.
+  overlay: Option<DehydratedOverlay>,
+  /// Bytes restored by the last rehydration.
+  rehydrated_byte: usize,
+}
+
+impl BenchSession {
+  /// Builds a session with one scratch-heavy overlay.
+  fn new(epoch: u64) -> Self {
+    let mut payload = Vec::with_capacity(OVERLAY_SCRATCH_BYTE);
+    payload.resize(OVERLAY_BYTE, 0x5a);
+    Self {
+      epoch,
+      overlay: Some(DehydratedOverlay { epoch, payload }),
+      rehydrated_byte: 0,
+    }
+  }
+}
+
+impl IdleSessionSpi for BenchSession {
+  #[inline]
+  fn can_dehydrate(&self) -> bool {
+    true
+  }
+
+  #[inline]
+  fn idle_deadline_ms(&self) -> u64 {
+    0
+  }
+
+  fn dehydrate_overlay(&mut self) -> Option<DehydratedOverlay> {
+    self.overlay.take()
+  }
+
+  fn rehydrate_overlay(&mut self, overlay: DehydratedOverlay) -> CoreResult<(), BaseError> {
+    debug_assert_eq!(overlay.epoch, self.epoch);
+    self.rehydrated_byte = overlay.payload.len();
+    Ok(())
+  }
+}
+
+/// Tier 2A cold page arena holding a dehydrated overlay.
+struct DeepOverlay {
+  /// Page arena holding the serialized payload.
+  page: PageArena,
+  /// Session epoch captured at dehydration time.
+  epoch: u64,
+  /// Valid byte count at the front of `page`.
+  len: usize,
+}
+
+impl DeepOverlay {
+  /// Moves a hot overlay into a cold arena and discards unused trailing pages.
+  fn from_overlay(overlay: &DehydratedOverlay) -> Result<Self> {
+    let len = overlay.payload.len();
+    let Some(used) = len.checked_add(page_byte()) else {
+      return Err(Error::Idle(String::from(
+        "idle overlay exceeds the address space",
+      )));
+    };
+    let mut page =
+      PageArena::try_new(used).map_err(|err| Error::Idle(format!("idle page arena: {err:?}")))?;
+    if len > 0 {
+      page.as_mut_slice()[..len].copy_from_slice(&overlay.payload);
+    }
+    let tail = len.next_multiple_of(page_byte());
+    let _ = page.discard_range(tail, page.len().saturating_sub(tail));
+    Ok(Self {
+      page,
+      epoch: overlay.epoch,
+      len,
+    })
+  }
+
+  /// Restores the cold overlay into a heap payload.
+  fn into_overlay(self) -> DehydratedOverlay {
+    let used = self.len.min(self.page.len());
+    let payload = self.page.as_slice()[..used].to_vec();
+    DehydratedOverlay {
+      epoch: self.epoch,
+      payload,
+    }
+  }
+}
+
+/// Tier 1 hot or Tier 2A cold retained overlay.
+enum OverlayState {
+  /// No overlay is retained.
+  None,
+  /// Tier 1 hot serialized overlay.
+  Hot(Box<DehydratedOverlay>),
+  /// Tier 2A cold page-arena overlay.
+  Deep(Box<DeepOverlay>),
+}
+
+/// One connection stored inline inside the deterministic `IdleTcpSet`.
+struct BenchSlot {
+  /// Dehydrated session handed back on wake.
+  session: BenchSession,
+  /// Tier 1 hot or Tier 2A cold overlay.
+  overlay: OverlayState,
+  /// Coarse Unix millisecond timestamp when the overlay moves to Tier 2A.
+  deep_at_ms: u64,
+}
+
+impl BenchSlot {
+  /// Dehydrates `session` and builds one inline slot.
+  fn new(mut session: BenchSession, deep_at_ms: u64) -> Self {
+    let overlay = session
+      .dehydrate_overlay()
+      .map_or(OverlayState::None, |mut overlay| {
+        // A protocol encoder may reserve a large scratch block for a tiny
+        // payload; a parked slot must retain only the bytes it uses.
+        overlay.payload.shrink_to_fit();
+        OverlayState::Hot(Box::new(overlay))
+      });
+    Self {
+      session,
+      overlay,
+      deep_at_ms,
+    }
+  }
+
+  /// Archives the hot overlay into Tier 2A when its threshold has passed.
+  fn deep_sleep_if_due(&mut self, now_ms: u64) -> Result<()> {
+    if self.deep_at_ms == 0 || self.deep_at_ms > now_ms {
+      return Ok(());
+    }
+    let OverlayState::Hot(overlay) = &self.overlay else {
+      return Ok(());
+    };
+    let deep = DeepOverlay::from_overlay(overlay)?;
+    self.overlay = OverlayState::Deep(Box::new(deep));
+    Ok(())
+  }
+}
+
+impl OverlayState {
+  /// Releases the retained overlay and returns it for rehydration.
+  fn into_overlay(self) -> Option<DehydratedOverlay> {
+    match self {
+      Self::None => None,
+      Self::Hot(overlay) => Some(*overlay),
+      Self::Deep(deep) => Some(deep.into_overlay()),
+    }
+  }
+}
+
+/// Pool measurements shared by both pipelines.
+pub(crate) struct PoolOut {
+  /// Parked connection count.
+  pub parked_cnt: usize,
+  /// Slab pages allocated while parked.
+  pub page_cnt: usize,
+  /// Park latency.
+  pub park: LatSummary,
+  /// Cold-to-hot wake-up latency.
+  pub wake: LatSummary,
+  /// Pages released after every connection was resumed.
+  pub reclaimed_page_cnt: usize,
+  /// Duration of the reclamation pass.
+  pub reclaim: Duration,
+  /// Whether the set was empty before reclamation.
+  pub empty: bool,
+  /// Process RSS before parking.
+  pub rss_base_byte: Option<usize>,
+  /// Process RSS after Tier 1 parking.
+  pub rss_hot_byte: Option<usize>,
+  /// Process RSS after Tier 2A promotion.
+  pub rss_deep_byte: Option<usize>,
+  /// Process RSS after wake and reclamation.
+  pub rss_after_byte: Option<usize>,
+}
+
+/// Size of the real inline slot carrying the benchmark session.
+#[must_use]
+pub(crate) fn slot_byte() -> usize {
+  size_of::<IdleSlot<BenchSession>>()
+}
+
+/// Process resident set size read from the kernel.
+///
+/// Returns `None` on hosts without `/proc/self/statm`; the idle report then
+/// keeps only the slab-derived metadata figure.
+#[must_use]
+pub(crate) fn rss_byte() -> Option<usize> {
+  #[cfg(target_os = "linux")]
+  {
+    let raw = fs::read_to_string(RSS_STAT_PATH).ok()?;
+    let resident_page = raw.split_whitespace().nth(1)?.parse::<usize>().ok()?;
+    Some(resident_page.saturating_mul(page_byte()))
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    None
+  }
+}
+
+/// Runs `conn_cnt` parked connections through `anydb_net::IdleConnPool`.
+pub(crate) fn run_real(conn_cnt: usize) -> Result<PoolOut> {
+  let rt = RuntimeBuilder::new()
+    .build()
+    .map_err(|err| Error::Idle(format!("idle runtime: {err}")))?;
+  rt.block_on(real_body(conn_cnt))
+}
+
+/// Real-pool body running on one operating-system core.
+async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
+  let core = current_net_core();
+  let listener = TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
+    .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?;
+  let addr = listener
+    .local_addr()
+    .map_err(|err| Error::Idle(format!("idle listener address: {err:?}")))?;
+  let mut pool = IdleConnPool::<BenchSession>::new(Duration::from_millis(50), 64)
+    .map_err(|err| Error::Idle(format!("idle pool: {err:?}")))?;
+  let abort = AbortSource::new();
+  let now = unix_now_ms().max(1_000);
+  let mut client_li = Vec::with_capacity(conn_cnt);
+  let mut key_li = Vec::with_capacity(conn_cnt);
+  let mut park_hist = Hist::new()?;
+  let rss_base_byte = rss_byte();
+  for index in 0..conn_cnt {
+    let (client, (server, _peer)) =
+      try_join(TcpStream::connect(core.clone(), addr), listener.accept())
+        .await
+        .map_err(|err| Error::Idle(format!("idle loopback pair: {err:?}")))?;
+    client_li.push(client);
+    let deep_at_ms = if index < DEEP_SAMPLE_CNT { now } else { 0 };
+    let begin = Instant::now();
+    let key = pool
+      .park_keyed(IdleParkReq {
+        id: index as u64 + 1,
+        io: server,
+        tls: IdleTls::from_parts(IdleTlsMode::Plain, None),
+        abort: abort.token(),
+        session: BenchSession::new(index as u64),
+        deep_at_ms,
+      })
+      .map_err(|err| Error::Idle(format!("idle park: {err:?}")))?;
+    park_hist.record_duration(begin.elapsed())?;
+    key_li.push(key);
+  }
+  let parked_cnt = pool.len();
+  let rss_hot_byte = rss_byte();
+  let sweep = pool.sweep(now + 1);
+  if let Some(err) = sweep.first_err {
+    return Err(Error::Idle(format!("idle sweep: {err:?}")));
+  }
+  if !sweep.resumed_li.is_empty() {
+    return Err(Error::Idle(format!(
+      "idle sweep resumed {} unexpected connections",
+      sweep.resumed_li.len()
+    )));
+  }
+  let rss_deep_byte = rss_byte();
+
+  let mut wake_hist = Hist::new()?;
+  let mut restored_byte = 0_usize;
+  for key in key_li {
+    let begin = Instant::now();
+    let outcome = pool.resume_event(IdleEvent { key, hup: false });
+    wake_hist.record_duration(begin.elapsed())?;
+    if let Some(err) = outcome.err {
+      return Err(Error::Idle(format!("idle resume: {err:?}")));
+    }
+    match outcome.take {
+      Some(IdleTake::Resumed(conn)) => {
+        restored_byte = restored_byte.saturating_add(conn.session.rehydrated_byte);
+        drop(conn);
+      }
+      Some(IdleTake::Closed(id)) => {
+        return Err(Error::Idle(format!(
+          "idle connection {id} closed while parked"
+        )));
+      }
+      None => {
+        return Err(Error::Idle(String::from(
+          "idle resume produced no connection",
+        )));
+      }
+    }
+  }
+  black_box(restored_byte);
+  let empty = pool.is_empty();
+  let begin = Instant::now();
+  let reclaimed_page_cnt = pool.reclaim_idle();
+  let reclaim = begin.elapsed();
+  let rss_after_byte = rss_byte();
+  drop(client_li);
+  Ok(PoolOut {
+    parked_cnt,
+    page_cnt: reclaimed_page_cnt.max(conn_cnt.div_ceil(PAGE_SLOT_CNT)),
+    park: park_hist.summary(),
+    wake: wake_hist.summary(),
+    reclaimed_page_cnt,
+    reclaim,
+    empty,
+    rss_base_byte,
+    rss_hot_byte,
+    rss_deep_byte,
+    rss_after_byte,
+  })
+}
+
+/// Runs `conn_cnt` parked connections through the deterministic `IdleTcpSet`.
+pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
+  let (driver, _wake) = MockDriver::new(&DriverCfg::new())?;
+  let core = NetCore::new(driver);
+  let mut set = IdleTcpSet::<MockDriver, BenchSlot>::new(core.clone())?;
+  let now = unix_now_ms().max(1_000);
+  let mut peer_li = Vec::with_capacity(conn_cnt);
+  let mut key_li = Vec::with_capacity(conn_cnt);
+  let mut park_hist = Hist::new()?;
+  let rss_base_byte = rss_byte();
+  for index in 0..conn_cnt {
+    let (sock, peer) = core.driver().uds_pair()?;
+    peer_li.push(peer);
+    let deep_at_ms = if index < DEEP_SAMPLE_CNT { now } else { 0 };
+    let slot = BenchSlot::new(BenchSession::new(index as u64), deep_at_ms);
+    let stream = MockTcpStream::from_raw_sock(core.clone(), sock);
+    let begin = Instant::now();
+    let key = set
+      .park_with(stream, slot)
+      .map_err(|(_stream, err)| Error::Idle(format!("idle park: {err:?}")))?;
+    park_hist.record_duration(begin.elapsed())?;
+    key_li.push(key);
+  }
+  let parked_cnt = set.len();
+  let page_cnt = set.page_cnt();
+  let rss_hot_byte = rss_byte();
+  for &key in &key_li {
+    if let Some(slot) = set.get_mut(key) {
+      slot.deep_sleep_if_due(now + 1)?;
+    }
+  }
+  let rss_deep_byte = rss_byte();
+
+  let mut wake_hist = Hist::new()?;
+  let mut restored_byte = 0_usize;
+  for key in key_li {
+    let begin = Instant::now();
+    let (stream, slot) = set
+      .unpark_with(key)
+      .map_err(|err| Error::Idle(format!("idle unpark: {err:?}")))?;
+    let BenchSlot {
+      mut session,
+      overlay,
+      ..
+    } = slot;
+    if let Some(overlay) = overlay.into_overlay() {
+      session
+        .rehydrate_overlay(overlay)
+        .map_err(|err| Error::Idle(format!("idle rehydrate: {err:?}")))?;
+    }
+    restored_byte = restored_byte.saturating_add(session.rehydrated_byte);
+    wake_hist.record_duration(begin.elapsed())?;
+    drop(stream);
+  }
+  black_box(restored_byte);
+  let empty = set.is_empty();
+  let begin = Instant::now();
+  let reclaimed_page_cnt = set.reclaim_idle();
+  let reclaim = begin.elapsed();
+  let rss_after_byte = rss_byte();
+  drop(peer_li);
+  Ok(PoolOut {
+    parked_cnt,
+    page_cnt,
+    park: park_hist.summary(),
+    wake: wake_hist.summary(),
+    reclaimed_page_cnt,
+    reclaim,
+    empty,
+    rss_base_byte,
+    rss_hot_byte,
+    rss_deep_byte,
+    rss_after_byte,
+  })
+}
