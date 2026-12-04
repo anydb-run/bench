@@ -1,11 +1,40 @@
 //! High-scale idle dehydration memory and cold-to-hot wake-up SLA.
+//!
+//! Every scenario samples process-wide RSS, so one test runs all of them in
+//! sequence; concurrent libtest threads inside this binary would perturb each
+//! other's snapshots.
 
 use std::time::Duration;
 
 use anydb_bench::{BenchReport, Scale, idle};
 use hio::MockRuntime;
 
+/// Deep RSS sample from the reviewed reclaim run, in bytes.
+const RSS_DEEP_BYTE: usize = 32_894_976;
+/// Post-reclaim RSS sample from the reviewed reclaim run, in bytes.
+const RSS_AFTER_BYTE: usize = 28_798_976;
+
 #[test]
+fn rss_reclaim_metric_reports_shrink() {
+  // The deep-to-after shrink observed during reclaim must be reported in full,
+  // not collapsed to the growth in the opposite direction.
+  assert_eq!(
+    idle::rss_reclaim_byte(RSS_DEEP_BYTE, RSS_AFTER_BYTE),
+    RSS_DEEP_BYTE - RSS_AFTER_BYTE
+  );
+  // A process that retained memory reports no reclaim instead of a wrapped
+  // positive delta.
+  assert_eq!(idle::rss_reclaim_byte(RSS_AFTER_BYTE, RSS_DEEP_BYTE), 0);
+}
+
+#[test]
+fn idle_dehydration_sequence() {
+  // Sequential by design: every scenario samples process-wide RSS.
+  idle_smoke_runs_the_real_pool_inside_a_mock_runtime();
+  idle_dehydration_holds_twenty_thousand_connections();
+  idle_1m_scale_runs_dehydration_pipeline();
+}
+
 fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   let rt = MockRuntime::new().expect("mock runtime");
   let mut report = BenchReport::new("idle smoke test", "smoke", false);
@@ -17,10 +46,14 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   assert_eq!(out.wake.count, scale.idle_conn_cnt as u64);
   assert!(out.page_cnt > 0);
   assert!(out.reclaimed_page_cnt > 0);
+  assert!(
+    out.rss_reclaim_delta_byte > 0,
+    "sampled reclamation must release deep RSS, released {} B",
+    out.rss_reclaim_delta_byte
+  );
   assert!(report.passed(), "{:?}", report.check_li);
 }
 
-#[test]
 fn idle_dehydration_holds_twenty_thousand_connections() {
   let mut report = BenchReport::new("idle dehydration test", "idle-scale", false);
   let mut scale = Scale::smoke();
@@ -40,10 +73,14 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
   );
   assert!(out.reclaimed_page_cnt > 0);
   assert!(out.reclaim > Duration::ZERO);
+  assert!(
+    out.rss_reclaim_delta_byte > 0,
+    "sampled reclamation must release deep RSS, released {} B",
+    out.rss_reclaim_delta_byte
+  );
   assert!(report.passed(), "{:?}", report.check_li);
 }
 
-#[test]
 fn idle_1m_scale_runs_dehydration_pipeline() {
   let mut report = BenchReport::new("idle one-million dehydration test", "idle-1m", false);
   let scale = Scale::idle_1m();
@@ -65,6 +102,11 @@ fn idle_1m_scale_runs_dehydration_pipeline() {
   assert!(
     out.rss_hot_delta_byte > 0,
     "sampled Tier 1 RSS growth must be observable at one million connections"
+  );
+  assert!(
+    out.rss_reclaim_delta_byte > 0,
+    "sampled reclamation must release deep RSS, released {} B",
+    out.rss_reclaim_delta_byte
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }

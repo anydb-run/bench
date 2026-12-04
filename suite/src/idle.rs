@@ -199,6 +199,15 @@ fn rss_delta(start: Option<usize>, end: Option<usize>) -> usize {
     .map_or(0, |(start, end)| end.saturating_sub(start))
 }
 
+/// RSS released between a peak sample and a later sample.
+///
+/// Saturates at zero so a process that retained or grew memory reports no
+/// reclaim instead of wrapping into a huge positive delta.
+#[must_use]
+pub fn rss_reclaim_byte(peak_byte: usize, after_byte: usize) -> usize {
+  peak_byte.saturating_sub(after_byte)
+}
+
 /// Runs the idle-memory and metering dimension.
 ///
 /// # Errors
@@ -234,7 +243,9 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     rss_hot_delta_byte as f64 / parked_cnt as f64
   };
   let rss_deep_delta_byte = rss_delta(rss_hot_byte, rss_deep_byte);
-  let rss_reclaim_delta_byte = rss_delta(rss_deep_byte, rss_after_byte);
+  let rss_reclaim_delta_byte = rss_deep_byte
+    .zip(rss_after_byte)
+    .map_or(0, |(deep, after)| rss_reclaim_byte(deep, after));
 
   let (meter_on, meter_off) = timed_pair(
     || metering_loop(true, REQUEST_CNT),
@@ -438,6 +449,15 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     !cfg!(target_os = "linux") || rss_base_byte.is_some(),
     format!(
       "RSS samples: base {rss_base_byte:?}, hot {rss_hot_byte:?}, deep {rss_deep_byte:?}, after {rss_after_byte:?}"
+    ),
+  );
+  report.check(
+    "idle_rss_reclaim",
+    rss_deep_byte
+      .zip(rss_after_byte)
+      .is_none_or(|(deep, after)| rss_reclaim_byte(deep, after) > 0),
+    format!(
+      "released {rss_reclaim_delta_byte} B: deep {rss_deep_byte:?} -> after {rss_after_byte:?}"
     ),
   );
   report.check(
