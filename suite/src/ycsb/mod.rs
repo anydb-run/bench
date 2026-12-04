@@ -1,0 +1,33 @@
+//! Head-to-head `go-ycsb` harness for `anydbd` against `tidb-server`.
+//!
+//! The two endpoints share one TiKV 9 / PD cluster, so only the wire driver
+//! differs: `anydbd` speaks PostgreSQL v3 on 5432 and `tidb-server` speaks the
+//! MySQL protocol on 14000. Every workload parameter, from the record count to
+//! the thread list, comes from one [`YcsbConfig`], and the generated
+//! invocations only swap the connection properties. [`Plan`] therefore proves
+//! the runs are comparable before the live runner in `src/bin/ycsb.rs` spawns
+//! a single `go-ycsb` process.
+//!
+//! `go-ycsb` reports HDR-histogram percentiles through its
+//! `measurementtype=histogram` measurer. [`Measurement`] parses the JSON form of
+//! that output, [`YcsbReport`] pairs the two targets per workload and thread
+//! count, and renders both machine-readable JSON and a Markdown comparison.
+//! [`WorkDir`] owns the per-run temporary directory so no `/tmp` artifact
+//! survives a failed run.
+
+pub mod cleanup;
+pub mod measurement;
+pub mod plan;
+pub mod report;
+pub mod target;
+pub mod workload;
+
+pub use cleanup::WorkDir;
+pub use measurement::{Measurement, OpLatency};
+pub use plan::{Invocation, Phase, Plan, YcsbConfig};
+pub use report::{PairRow, Sample, YcsbReport};
+pub use target::Target;
+pub use workload::Workload;
+
+/// Upstream `go-ycsb` release used by every comparison.
+pub const GO_YCSB_VERSION: &str = "v1.0.3";

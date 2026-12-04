@@ -31,9 +31,12 @@ hio = { workspace = true, features = [
   "sync",
   "mesh",
   "idle-poll",
-  "mock"
+  "mock",
+  "proc",
+  "watch"
 ] }
 hio_mock.workspace = true
+hio_trait.workspace = true
 hipstr = "0.8.2"
 itoa = "1.0.19"
 anydb.workspace = true

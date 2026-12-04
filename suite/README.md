@@ -21,6 +21,36 @@ ANYDB_BENCH_OUT=target/bench/baseline cargo bench -p anydb_bench
 
 `ANYDB_BENCH_OUT` 是文件基名：`x.json` 与 `x.md` 会同时写入；传入已带扩展名的路径时保留该扩展名。
 
+## 对标 tidb-server 的 go-ycsb 运行器
+
+`cargo run -p anydb_bench --bin ycsb` 在同一个 TiKV 9 / PD 集群上，用同一套负载参数分别驱动已启动的 `anydbd`（PostgreSQL 线协议，5432）与 `tidb-server`（MySQL 线协议，14000）。每个负载先 `load` 建表灌数，再按 8、16、32 线程逐档执行 A/B/C/F，最后输出吞吐、p50/p95/p99 与配对比值的 JSON 和 Markdown。
+
+运行前需在两端创建同名数据库并授予登录用户建表与读写权限；两端必须连接同一个 TiKV 9 / PD 集群，否则比值没有意义。
+
+```bash
+# 两端已启动，快速验证
+cargo run -p anydb_bench --bin ycsb -- --smoke --out target/ycsb
+
+# 由运行器拉起服务，结束后回收子进程
+cargo run -p anydb_bench --bin ycsb -- \
+  --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' \
+  --tidb-cmd '../tidb/bin/tidb-server -P 14000' \
+  --flamegraph anydbd
+```
+
+- `--smoke`：1 万行、2 万次操作、8 线程。
+- `--recordcount` / `--operationcount` / `--threads` / `--warmup`：覆盖默认规模、线程列表与预热秒数；线程列表必须严格递增并落在 8 到 32。
+- `--workloads`：逗号分隔的 `A,B,C,F` 子集。
+- `--go-ycsb` / `--workload-dir`：指向 `../ref/bench/go_ycsb` 构建出的二进制与负载目录。
+- `--out`：报告基名，写入 `<基名>.json` 与 `<基名>.md`。
+- `--work-dir`：指定临时目录；目录必须不存在，默认在系统临时目录下随机生成。
+- `--anydbd-cmd` / `--tidb-cmd`：由运行器启动并在结束时停止的服务命令；未给出时要求端口已有服务。
+- `--anydbd-pid` / `--tidb-pid`：已有服务的进程号，供采样使用。
+- `--flamegraph`：`off`、`anydbd`、`tidb` 或 `both`；每次测量执行都用 `perf record -F 99 -g -p` 采样服务端，数据写入 `<基名>.perf/`。
+- `--keep`：保留随机临时目录，默认在结束时删除。
+
+两端只在数据库驱动与连接属性上不同，`recordcount`、`operationcount`、字段宽度、表名、预热时间与每个线程档位完全一致；计划生成与结果解析由 `tests/ycsb.rs` 覆盖。
+
 ## 输出开关
 
 - `--smoke`：快速规模，用于回归与 CI。
@@ -106,9 +136,11 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/billing.rs` | 虚拟视图投影与角色钳制 |
 | `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
 | `src/live.rs` | 真实 PD 端点的 SQL 路径 |
+| `src/ycsb/` | 对标计划、HDR 结果解析、配对报告与临时目录清理 |
 | `src/alloc.rs` | 线程内堆计数分配器 |
+| `src/bin/ycsb.rs` | go-ycsb 实时入口：进程编排、服务启停与 perf 采样 |
 | `benches/suite.rs` | 命令行入口与输出 |
-| `tests/` | 九个维度、直方图不变量、序列化与 gzip 回环 |
+| `tests/` | 九个维度、直方图不变量、序列化、gzip 回环与 go-ycsb 对标 |
 
 ## 测试
 

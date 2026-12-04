@@ -1,0 +1,248 @@
+//! Invocation parity, HDR measurement parsing and report projection.
+
+use std::{env, fs, path::Path};
+
+use anydb_bench::{
+  Error,
+  ycsb::{Measurement, Phase, Plan, Sample, Target, WorkDir, Workload, YcsbConfig, YcsbReport},
+};
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
+
+type TestResult = Result<(), Error>;
+
+/// Smoke configuration with the full compared thread list.
+fn config() -> YcsbConfig {
+  let mut config = YcsbConfig::smoke();
+  config.thread_li = vec![8, 16, 32];
+  config
+}
+
+/// One measurement row with explicit aggregate values.
+fn measurement_text(count: u64, ops: f64, p50: f64, p95: f64, p99: f64) -> String {
+  let row = |op: &str, count: u64, ops: f64, p50: f64, p95: f64, p99: f64| {
+    format!(
+      r#"{{"Operation":"{op}","Takes(s)":"1.0","Count":"{count}","OPS":"{ops}","Avg(us)":"10","Min(us)":"1","Max(us)":"900","50th(us)":"{p50}","90th(us)":"20","95th(us)":"{p95}","99th(us)":"{p99}","99.9th(us)":"900","99.99th(us)":"900"}}"#
+    )
+  };
+  format!(
+    "[{},{}]",
+    row("READ", count, ops, p50, p95, p99),
+    row("TOTAL", count, ops, p50, p95, p99)
+  )
+}
+
+/// Builds one report sample with explicit throughput and tail latency.
+fn sample_with(
+  target: Target,
+  workload: Workload,
+  thread_cnt: u32,
+  count: u64,
+  ops: f64,
+  p99_us: f64,
+) -> Sample {
+  let measurement =
+    Measurement::parse(&measurement_text(count, ops, 10.0, 20.0, p99_us)).expect("measurement");
+  Sample::from_measurement(
+    target,
+    workload,
+    thread_cnt,
+    format!("{}-{}-{thread_cnt}t.json", target.name(), workload.name()),
+    measurement,
+  )
+  .expect("sample")
+}
+
+/// Builds one report sample with the default throughput and tail latency.
+fn sample(target: Target, workload: Workload, thread_cnt: u32, count: u64) -> Sample {
+  sample_with(target, workload, thread_cnt, count, 100_000.0, 30.0)
+}
+
+#[test]
+fn plan_pairs_identical_workloads_across_targets() -> TestResult {
+  let plan = Plan::new(config(), Workload::LIST.to_vec())?;
+  let out_dir = env::temp_dir().join("ycsb-plan-test");
+  let inv_li = plan.invocation_li(&out_dir);
+  let workload_cnt = Workload::LIST.len();
+  let thread_cnt = plan.config().thread_li.len();
+  assert_eq!(
+    inv_li.len(),
+    workload_cnt * Target::LIST.len() + workload_cnt * thread_cnt * Target::LIST.len()
+  );
+
+  let group = Target::LIST.len() + thread_cnt * Target::LIST.len();
+  for (idx, workload) in Workload::LIST.iter().enumerate() {
+    let anydb = &inv_li[idx * group];
+    let tidb = &inv_li[idx * group + 1];
+    assert_eq!(anydb.phase, Phase::Load);
+    assert_eq!(anydb.target, Target::AnyDb);
+    assert_eq!(tidb.phase, Phase::Load);
+    assert_eq!(tidb.target, Target::TiDb);
+    assert_eq!(anydb.workload, *workload);
+    assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
+    // The load phase must create the schema before any measured run.
+    assert!(anydb.workload_fingerprint().contains("dropdata=true"));
+  }
+
+  let mut pair_cnt = 0;
+  for idx in 0..inv_li.len() {
+    let anydb = &inv_li[idx];
+    if anydb.phase != Phase::Run || anydb.target != Target::AnyDb {
+      continue;
+    }
+    let tidb = &inv_li[idx + 1];
+    assert_eq!(tidb.phase, Phase::Run);
+    assert_eq!(tidb.target, Target::TiDb);
+    assert_eq!(anydb.workload, tidb.workload);
+    assert_eq!(anydb.thread_cnt, tidb.thread_cnt);
+    assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
+    assert!(
+      anydb
+        .workload_fingerprint()
+        .contains(&format!("threadcount={}", anydb.thread_cnt))
+    );
+    assert!(
+      anydb
+        .workload_fingerprint()
+        .contains(&format!("operationcount={}", plan.config().op_cnt))
+    );
+    assert!(
+      anydb
+        .workload_fingerprint()
+        .contains(&format!("warmuptime={}", plan.config().warmup_s))
+    );
+    assert!(anydb.command_line(Path::new("go-ycsb")).contains(" pg "));
+    assert!(tidb.command_line(Path::new("go-ycsb")).contains(" mysql "));
+    assert_ne!(anydb.file_name(), tidb.file_name());
+    for inv in [anydb, tidb] {
+      let output = format!(
+        "measurement.output_file={}",
+        out_dir.join(inv.file_name()).display()
+      );
+      assert!(
+        inv.arg_li.contains(&output),
+        "measurement path must match the runner file name"
+      );
+    }
+    pair_cnt += 1;
+  }
+  assert_eq!(pair_cnt, workload_cnt * thread_cnt);
+  Ok(())
+}
+
+#[test]
+fn plan_rejects_invalid_thread_list() {
+  for thread_li in [vec![4_u32], vec![64], vec![32, 8], vec![8, 8], Vec::new()] {
+    let mut config = YcsbConfig::smoke();
+    config.thread_li = thread_li;
+    assert!(
+      Plan::new(config, Workload::LIST.to_vec()).is_err(),
+      "thread list must be rejected"
+    );
+  }
+  let mut config = YcsbConfig::smoke();
+  config.thread_li = vec![8];
+  config.op_cnt = 4;
+  assert!(
+    Plan::new(config, Workload::LIST.to_vec()).is_err(),
+    "fewer operations than workers must be rejected"
+  );
+}
+
+#[test]
+fn measurement_parses_hdr_percentiles_and_errors() -> TestResult {
+  let text = measurement_text(20_000, 123_456.0, 11.0, 22.0, 33.0);
+  let measurement = Measurement::parse(&text)?;
+  let total = measurement.required_total()?;
+  assert_eq!(total.count, 20_000);
+  assert!((total.ops - 123_456.0).abs() <= f64::EPSILON);
+  assert!((total.p50_us - 11.0).abs() <= f64::EPSILON);
+  assert!((total.p95_us - 22.0).abs() <= f64::EPSILON);
+  assert!((total.p99_us - 33.0).abs() <= f64::EPSILON);
+  assert_eq!(measurement.error_li().count(), 0);
+
+  let with_error = text.replace(r#""Operation":"READ","#, r#""Operation":"READ_ERROR","#);
+  let measurement = Measurement::parse(&with_error)?;
+  assert_eq!(measurement.error_li().count(), 1);
+
+  assert!(Measurement::parse("").is_err());
+  assert!(Measurement::parse("{}").is_err());
+  assert!(Measurement::parse("[]").is_err());
+  assert!(Measurement::parse(r#"[{"Operation":"READ"}]"#).is_err());
+  Ok(())
+}
+
+#[test]
+fn report_projects_paired_comparison_to_json_and_markdown() -> TestResult {
+  let mut report = YcsbReport::new(10_000, 20_000, 2);
+  let anydb = sample_with(Target::AnyDb, Workload::A, 8, 20_000, 120.0, 30.0);
+  let tidb = sample_with(Target::TiDb, Workload::A, 8, 20_000, 100.0, 20.0);
+  report.push_pair(anydb, tidb)?;
+  assert_eq!(report.pair_cnt(), 1);
+  assert!(report.passed());
+  let row = &report.row_li[0];
+  assert!((row.ops_ratio - 1.2).abs() <= 1e-9);
+  assert!((row.p99_ratio - 1.5).abs() <= 1e-9);
+
+  let json: Value = from_str(&report.to_json()?).expect("report json");
+  assert_eq!(json["row_li"].as_array().map(|array| array.len()), Some(1));
+  assert_eq!(json["row_li"][0]["workload"].as_str(), Some("A"));
+  assert_eq!(json["row_li"][0]["thread_cnt"].as_u64(), Some(8));
+  assert_eq!(json["row_li"][0]["anydb"]["ops"].as_f64(), Some(120.0));
+  assert_eq!(
+    json["row_li"][0]["anydb"]["op_li"]
+      .as_array()
+      .map(|array| array.len()),
+    Some(2)
+  );
+  assert_eq!(json["check_li"][0]["passed"].as_bool(), Some(true));
+
+  let markdown = report.to_markdown();
+  assert!(markdown.contains("# go-ycsb v1.0.3 anydbd vs tidb-server"));
+  assert!(markdown.contains("## Throughput"));
+  assert!(markdown.contains("## Tail latency (microseconds)"));
+  assert!(markdown.contains("## Latency ratios"));
+  assert!(markdown.contains("| A | 8 |"));
+  assert!(markdown.contains("| identical_operation_count | PASS |"));
+  Ok(())
+}
+
+#[test]
+fn report_fails_on_operation_count_mismatch() -> TestResult {
+  let mut report = YcsbReport::new(10_000, 20_000, 2);
+  report.push_pair(
+    sample(Target::AnyDb, Workload::C, 16, 19_999),
+    sample(Target::TiDb, Workload::C, 16, 20_000),
+  )?;
+  assert!(!report.passed());
+  let check = report
+    .check_li
+    .iter()
+    .find(|check| check.name == "identical_operation_count")
+    .expect("count check");
+  assert!(!check.passed);
+  assert!(check.detail.contains("anydbd 19999"));
+  Ok(())
+}
+
+#[test]
+fn work_dir_removes_artifacts_unless_kept() -> TestResult {
+  let base = env::temp_dir();
+  let mut removed = WorkDir::create(&base, "anydb-ycsb-test")?;
+  let removed_path = removed.path().to_path_buf();
+  fs::write(removed.file("measurement.json"), b"[]").expect("write artifact");
+  assert!(removed_path.exists());
+  assert!(
+    WorkDir::at(removed_path.clone()).is_err(),
+    "an existing directory must not be adopted"
+  );
+  removed.finish()?;
+  assert!(!removed_path.exists());
+
+  let mut kept = WorkDir::create(&base, "anydb-ycsb-test-keep")?;
+  let kept_path = kept.path().to_path_buf();
+  kept.keep();
+  drop(kept);
+  assert!(kept_path.exists());
+  fs::remove_dir_all(&kept_path).expect("remove kept dir");
+  Ok(())
+}

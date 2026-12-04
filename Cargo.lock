@@ -140,6 +140,7 @@ dependencies = [
  "hdrhistogram",
  "hio",
  "hio_mock",
+ "hio_trait",
  "hipstr",
  "ipnet",
  "itoa",
@@ -1368,6 +1369,7 @@ dependencies = [
  "hio_posix",
  "hio_slab",
  "hio_trait",
+ "ihash",
  "libc",
  "parking_lot",
 ]
