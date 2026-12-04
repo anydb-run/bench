@@ -56,3 +56,4 @@ sonic-rs = "0.5.12"
 thiserror = "2.0.21"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }
 zmij = "1.0.23"
+anydb_index.workspace = true

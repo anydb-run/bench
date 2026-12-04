@@ -106,6 +106,7 @@ dependencies = [
  "hipstr",
  "ihash",
  "ipnet",
+ "itoa",
  "jiff",
  "roaring",
  "serde",
@@ -114,6 +115,7 @@ dependencies = [
  "strum",
  "thiserror",
  "uuid",
+ "zmij",
 ]
 
 [[package]]
@@ -126,6 +128,7 @@ dependencies = [
  "anydb_exec",
  "anydb_expr",
  "anydb_fts",
+ "anydb_index",
  "anydb_kv",
  "anydb_pg_proto",
  "anydb_pg_server",
@@ -773,6 +776,7 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_tuple",
  "bigdecimal",
+ "hio",
  "ihash",
  "phf",
  "thiserror",

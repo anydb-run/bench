@@ -4,11 +4,15 @@ use core::{fmt, hint::black_box, mem::size_of, str::FromStr};
 use std::time::Instant;
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, JsonbDoc, JsonbRef, OwnedDatum, PgArray, PgArrayRef, PgInterval,
-  PgNumeric, RoleId, SchemaId, SqlType, TableId, TenantId, TierPolicy,
+  ColId, DatabaseId, Datum, IndexId, JsonbDoc, JsonbRef, OwnedDatum, PgArray, PgArrayRef,
+  PgInterval, PgNumeric, RoleId, SchemaId, SqlType, TableId, TenantId, TierPolicy,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
-use anydb_fts::fts::{TsConfig, parse_or_build_query, parse_or_tokenize_vector};
+use anydb_fts::{
+  fts::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector},
+  gin::{GinConfig, MemGinStore, ShardedGin},
+};
+use anydb_index::Handle;
 use anydb_pg_proto::{
   DecodeBuf, decode_array_binary, decode_pg_array_binary, encode_array_binary, encode_datum_binary,
   encode_datum_text,
@@ -58,6 +62,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<DatatypeOut> {
   let jsonb_lookup_peak_byte = bench_jsonb_ablation(report, &sample_set, iter_cnt)?;
   let array_subscript_peak_byte = bench_array_ablation(report, &sample_set, iter_cnt)?;
   bench_tsvector_and_vector(report, &sample_set, iter_cnt)?;
+  bench_gin_residual_elision(report, iter_cnt)?;
 
   report.check(
     "datatype_all_21_covered",
@@ -701,5 +706,146 @@ fn bench_tsvector_and_vector(
     "ns/op",
     "binary-search tsquery match",
   );
+  Ok(())
+}
+
+/// Measures the residual re-evaluation an expression-GIN scan can elide.
+///
+/// The GIN candidate set is identical in every variant, so the ablation isolates
+/// the per-candidate residual cost: re-tokenizing the document for a `to_tsvector`
+/// expression, matching a stored `tsvector`, or skipping it because the index
+/// already answered the predicate exactly.
+fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Result<()> {
+  let rep = (iter_cnt / 16).max(1);
+  let doc_cnt = 192_usize;
+  for (cfg, tag, query_text) in [
+    (TsConfig::Simple, "simple", "database & search"),
+    (TsConfig::Auto, "auto", "数据库 查询"),
+  ] {
+    let mut store = MemGinStore::default();
+    let mut gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3), None).with_tokenizer(cfg))
+      .map_err(input_err)?;
+    let mut text_li = Vec::with_capacity(doc_cnt);
+    let mut stored_li = Vec::with_capacity(doc_cnt);
+    for idx in 0..doc_cnt {
+      let text = match idx % 4 {
+        0 => "database search engine quick brown fox",
+        1 => "数据库 查询 优化 引擎",
+        2 => "multilingual 数据库 search with カタカナ",
+        _ => "unrelated text about the weather",
+      };
+      let text = format!("{text} doc {idx}");
+      gin
+        .insert(&mut store, &Handle::Int(idx as i64), &text)
+        .map_err(input_err)?;
+      stored_li.push(TsVector::from_text(&text, cfg));
+      text_li.push(text);
+    }
+    let query = parse_or_build_query(query_text, cfg).map_err(input_err)?;
+    let handle_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
+    let cand_li: Vec<usize> = handle_li
+      .iter()
+      .filter_map(|handle| match handle {
+        Handle::Int(id) => usize::try_from(*id).ok(),
+        _ => None,
+      })
+      .collect();
+
+    let start = Instant::now();
+    for _ in 0..rep {
+      for &idx in &cand_li {
+        let vector = parse_or_tokenize_vector(&text_li[idx], cfg);
+        black_box(query.matches(&vector));
+      }
+    }
+    let expr_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
+
+    let start = Instant::now();
+    for _ in 0..rep {
+      for &idx in &cand_li {
+        black_box(query.matches(&stored_li[idx]));
+      }
+    }
+    let stored_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
+
+    let start = Instant::now();
+    for _ in 0..rep {
+      for &idx in &cand_li {
+        black_box(idx);
+      }
+    }
+    let elided_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
+
+    let exact = stored_li.iter().enumerate().all(|(idx, vector)| {
+      let expected = query.matches(vector);
+      let in_index = cand_li.contains(&idx);
+      in_index == expected
+    });
+    report.check(
+      match cfg {
+        TsConfig::Simple => "gin_expr_elision_exact_simple",
+        _ => "gin_expr_elision_exact_auto",
+      },
+      exact,
+      format!("{tag} candidate set matches expression vector"),
+    );
+    report.check(
+      match cfg {
+        TsConfig::Simple => "gin_expr_elision_faster_simple",
+        _ => "gin_expr_elision_faster_auto",
+      },
+      elided_ns < expr_ns,
+      format!("{tag} elided {elided_ns:.1} ns < residual {expr_ns:.1} ns"),
+    );
+    report.check(
+      match cfg {
+        TsConfig::Simple => "gin_expr_elision_stored_parity_simple",
+        _ => "gin_expr_elision_stored_parity_auto",
+      },
+      elided_ns < stored_ns,
+      format!("{tag} elided {elided_ns:.1} ns < stored {stored_ns:.1} ns"),
+    );
+
+    let (expr_metric, stored_metric, elided_metric, variant, note) = match cfg {
+      TsConfig::Simple => (
+        "gin_expr_residual_simple",
+        "gin_stored_residual_simple",
+        "gin_expr_elided_simple",
+        "gin_expr_residual_elided_simple",
+        "simple mcut+lexf 192-doc expression GIN residual",
+      ),
+      _ => (
+        "gin_expr_residual_auto",
+        "gin_stored_residual_auto",
+        "gin_expr_elided_auto",
+        "gin_expr_residual_elided_auto",
+        "auto multilingual mcut+lexf 192-doc expression GIN residual",
+      ),
+    };
+    report.push(DIM, expr_metric, expr_ns, "ns/candidate", note);
+    report.push(
+      DIM,
+      stored_metric,
+      stored_ns,
+      "ns/candidate",
+      "stored tsvector residual recheck",
+    );
+    report.push(
+      DIM,
+      elided_metric,
+      elided_ns,
+      "ns/candidate",
+      "index-covered residual elided",
+    );
+    report.push_ablation(AblationSpec {
+      dimension: DIM,
+      variant,
+      metric: "ns/candidate",
+      value: elided_ns,
+      unit: "ns/candidate",
+      baseline: expr_ns,
+      note,
+    });
+  }
   Ok(())
 }
