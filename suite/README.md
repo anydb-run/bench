@@ -21,6 +21,17 @@ ANYDB_BENCH_OUT=target/bench/baseline cargo bench -p anydb_bench
 
 `ANYDB_BENCH_OUT` 是文件基名：`x.json` 与 `x.md` 会同时写入；传入已带扩展名的路径时保留该扩展名。
 
+## 百万空闲连接脱水
+
+`--idle-1m` 只运行空闲连接脱水维度，规模为 100 万连接：
+
+```bash
+cargo bench -p anydb_bench -- --idle-1m
+cargo bench -p anydb_bench -- --idle-1m --json
+```
+
+报告给出 Tier 0/1/2A 固定槽位元数据、每连接页均摊字节、1 Hz 回收耗时与每秒释放页数、冷到热唤醒 p50/p99，并断言固定槽位不超过 112 字节、唤醒 p99 不超过 1 毫秒、回收在单个 1 Hz 周期内完成。
+
 ## 对标 tidb-server 的 go-ycsb 运行器
 
 `cargo run -p anydb_bench --bin ycsb` 在同一个 TiKV 9 / PD 集群上，用同一套负载参数分别驱动已启动的 `anydbd`（PostgreSQL 线协议，5432）与 `tidb-server`（MySQL 线协议，14000）。每个负载先 `load` 建表灌数，再按 8、16、32 线程逐档执行 A/B/C/F，最后输出吞吐、p50/p95/p99 与配对比值的 JSON 和 Markdown。

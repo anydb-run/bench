@@ -11,6 +11,10 @@
 //! `deep`), transport/TLS state, the peer address and the buffer pool are
 //! excluded because they are shared or arena-backed rather than part of the
 //! per-connection slab slot.
+//!
+//! The cold-to-hot unpark latency and the 1 Hz reclamation pass are measured
+//! over the same parked set, so one run covers footprint, reclamation and
+//! wake-up SLA.
 
 use core::mem::size_of;
 use std::{
@@ -23,7 +27,7 @@ use anydb_exec::UsageAccumulator;
 use anydb_kv::RpcUsage;
 use anydb_pg_server::IdleConn;
 use anydb_store::encode_row;
-use hio::{DriverCfg, idle::IdlePollDriver};
+use hio::{DriverCfg, buf::page_byte, idle::IdlePollDriver};
 use hio_mock::MockDriver;
 use hipstr::LocalHipStr;
 
@@ -38,8 +42,17 @@ use crate::{
 pub const DIM: &str = "idle";
 /// Slots in one paged-generation slab page (`hio_slab::PAGE_SLOT_CNT`).
 const PAGE_SLOT_CNT: usize = 64;
-/// Per-connection user-space metadata ceiling from the issue.
+/// Per-connection real `IdleConn` ceiling, including boxed session pointers.
 pub const META_LIMIT_BYTE: usize = 256;
+/// Fixed Tier 1/2A slot metadata ceiling from the architecture target.
+pub const SLOT_META_LIMIT_BYTE: usize = 112;
+/// Userland cold-to-hot wake-up p99 ceiling.
+///
+/// The measurement covers only unpark and metadata handoff; the query that
+/// follows the wake is timed by the OLTP dimensions instead.
+pub const WAKE_P99_LIMIT_US: f64 = 1_000.0;
+/// Period of the executor reclaim tick.
+pub const RECLAIM_TICK: Duration = Duration::from_secs(1);
 /// Metering overhead ceiling from the issue.
 pub const METER_LIMIT: f64 = 0.01;
 
@@ -81,14 +94,22 @@ pub struct IdleMeta {
 pub struct IdleOut {
   /// Park latency.
   pub park: LatSummary,
+  /// Cold-to-hot wake-up latency.
+  pub wake: LatSummary,
   /// Parked connection count.
   pub parked_cnt: usize,
   /// Slab pages in use.
   pub page_cnt: usize,
+  /// Fixed idle slot metadata bytes.
+  pub slot_meta_byte: usize,
+  /// Tier 2A cold page granule per deep overlay.
+  pub deep_page_byte: usize,
   /// Metadata bytes per parked connection.
   pub meta_byte_per_conn: f64,
   /// Pages released after every connection closed.
   pub reclaimed_page_cnt: usize,
+  /// Duration of the 1 Hz reclamation pass.
+  pub reclaim: Duration,
   /// Metering-on duration.
   pub meter_on: Duration,
   /// Metering-off duration.
@@ -234,10 +255,21 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
       / parked_cnt as f64
   };
 
+  // Cold-to-hot userland wake: unpark every parked socket and hand its
+  // metadata back, the same work the core loop does before a resumed session
+  // re-enters the reactor.
+  let mut wake_hist = Hist::new()?;
   for key in key_li {
-    let _ = driver.idle_close(&mut set, key);
+    let begin = Instant::now();
+    let (sock, _meta) = driver
+      .idle_unpark(&mut set, key)
+      .map_err(|err| Error::Input(format!("idle unpark failed: {err:?}")))?;
+    wake_hist.record_duration(begin.elapsed())?;
+    drop(sock);
   }
+  let reclaim_begin = Instant::now();
   let reclaimed_page_cnt = driver.idle_reclaim(&mut set);
+  let reclaim = reclaim_begin.elapsed();
   let empty = <MockDriver as IdlePollDriver>::idle_len(&set) == 0;
 
   let (meter_on, meter_off) = timed_pair(
@@ -252,6 +284,14 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   };
 
   let park = park_hist.summary();
+  let wake = wake_hist.summary();
+  let slot_meta_byte = slot_byte;
+  let deep_page_byte = page_byte();
+  let reclaim_page_per_s = if reclaim.is_zero() {
+    0.0
+  } else {
+    reclaimed_page_cnt as f64 * 1_000_000_000.0 / reclaim.as_nanos() as f64
+  };
   report.push(DIM, "parked_cnt", parked_cnt as f64, "conn", String::new());
   report.push(
     DIM,
@@ -262,6 +302,20 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   );
   report.push(
     DIM,
+    "tier1_slot_meta_byte",
+    slot_meta_byte as f64,
+    "B",
+    "fixed idle slot metadata",
+  );
+  report.push(
+    DIM,
+    "tier2a_page_byte",
+    deep_page_byte as f64,
+    "B",
+    "cold page granule per deep overlay",
+  );
+  report.push(
+    DIM,
     "meta_byte_per_conn",
     meta_byte_per_conn,
     "B/conn",
@@ -269,6 +323,28 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   );
   report.push(DIM, "park_p50", park.p50_us, "us", "park into idle set");
   report.push(DIM, "park_p99", park.p99_us, "us", String::new());
+  report.push(
+    DIM,
+    "wake_p50",
+    wake.p50_us,
+    "us",
+    "cold-to-hot unpark and metadata handoff",
+  );
+  report.push(DIM, "wake_p99", wake.p99_us, "us", "target < 1 ms");
+  report.push(
+    DIM,
+    "reclaim_ns",
+    reclaim.as_nanos() as f64,
+    "ns",
+    "1 Hz page reclamation pass",
+  );
+  report.push(
+    DIM,
+    "reclaim_page_per_s",
+    reclaim_page_per_s,
+    "page/s",
+    "pages released per second",
+  );
   report.push(
     DIM,
     "reclaimed_page_cnt",
@@ -325,16 +401,41 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     "sizeof(anydb_pg_server::IdleConn)",
   );
   report.check(
+    "idle_slot_meta_budget",
+    slot_meta_byte <= SLOT_META_LIMIT_BYTE,
+    format!("{slot_meta_byte} B <= {SLOT_META_LIMIT_BYTE} B"),
+  );
+  report.check(
     "idle_meta_budget",
-    meta_byte_per_conn <= META_LIMIT_BYTE as f64 && real_idle_conn_byte <= META_LIMIT_BYTE,
+    meta_byte_per_conn <= SLOT_META_LIMIT_BYTE as f64 && real_idle_conn_byte <= META_LIMIT_BYTE,
     format!(
-      "{meta_byte_per_conn} B/conn (IdleConn {real_idle_conn_byte} B) <= {META_LIMIT_BYTE} B"
+      "{meta_byte_per_conn} B/conn <= {SLOT_META_LIMIT_BYTE} B (IdleConn {real_idle_conn_byte} B)"
+    ),
+  );
+  report.check(
+    "idle_wake_p99",
+    wake.count == parked_cnt as u64 && wake.p99_us <= WAKE_P99_LIMIT_US,
+    format!(
+      "{} wakes, p99 {:.3} us <= {WAKE_P99_LIMIT_US} us",
+      wake.count, wake.p99_us
     ),
   );
   report.check(
     "idle_reclaim_pages",
-    empty && reclaimed_page_cnt > 0,
-    format!("reclaimed {reclaimed_page_cnt} pages"),
+    empty && reclaimed_page_cnt > 0 && !reclaim.is_zero(),
+    format!(
+      "reclaimed {reclaimed_page_cnt} pages in {} ns",
+      reclaim.as_nanos()
+    ),
+  );
+  report.check(
+    "idle_reclaim_tick_budget",
+    reclaim < RECLAIM_TICK,
+    format!(
+      "{} us < {} us per 1 Hz tick",
+      reclaim.as_micros(),
+      RECLAIM_TICK.as_micros()
+    ),
   );
   report.check(
     "metering_overhead",
@@ -348,10 +449,14 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
 
   Ok(IdleOut {
     park,
+    wake,
     parked_cnt,
     page_cnt,
+    slot_meta_byte,
+    deep_page_byte,
     meta_byte_per_conn,
     reclaimed_page_cnt,
+    reclaim,
     meter_on,
     meter_off,
     meter_overhead,

@@ -3,6 +3,7 @@
 //! ```text
 //! cargo bench -p anydb_bench -- --smoke
 //! cargo bench -p anydb_bench -- --json
+//! cargo bench -p anydb_bench -- --idle-1m
 //! ANYDB_BENCH_OUT=target/bench-baseline cargo bench -p anydb_bench
 //! ANYDB_BENCH_SMOKE=1 cargo bench -p anydb_bench
 //! ```
@@ -17,7 +18,7 @@ use std::{
   process::ExitCode,
 };
 
-use anydb_bench::{BenchReport, Scale, live, run_all};
+use anydb_bench::{BenchReport, Scale, idle, live, run_all};
 use hio::{MockRuntime, RuntimeBuilder};
 
 /// Output selection for standard output.
@@ -33,6 +34,8 @@ enum Format {
 struct Cli {
   /// Fast smoke sizes.
   smoke: bool,
+  /// Run only the one-million-idle-connection dehydration dimension.
+  idle_1m: bool,
   /// Use the live TiKV endpoint instead of the mock cluster.
   live: bool,
   /// Standard-output format.
@@ -45,6 +48,7 @@ struct Cli {
 fn parse_cli() -> Cli {
   let mut cli = Cli {
     smoke: env::var("ANYDB_BENCH_SMOKE").is_ok_and(|value| value == "1"),
+    idle_1m: false,
     live: env::var("ANYDB_BENCH_LIVE").is_ok_and(|value| value == "1"),
     format: Format::Markdown,
     out: env::var("ANYDB_BENCH_OUT").ok(),
@@ -55,6 +59,7 @@ fn parse_cli() -> Cli {
     };
     match arg {
       "--smoke" => cli.smoke = true,
+      "--idle-1m" => cli.idle_1m = true,
       "--live" => cli.live = true,
       "--json" => cli.format = Format::Json,
       "--md" | "--markdown" => cli.format = Format::Markdown,
@@ -94,7 +99,9 @@ fn persist(base: &str, report: &BenchReport) -> io::Result<(String, String)> {
 /// Runs the harness.
 fn real_main() -> Result<(), String> {
   let cli = parse_cli();
-  let scale = if cli.smoke {
+  let scale = if cli.idle_1m {
+    Scale::idle_1m()
+  } else if cli.smoke {
     Scale::smoke()
   } else {
     Scale::full()
@@ -108,6 +115,10 @@ fn real_main() -> Result<(), String> {
     let mut report = BenchReport::new("anydb live benchmark suite", "live", true);
     rt.block_on(live::run(&mut report, scale, &pd))
       .map_err(|err| format!("live benchmark: {err}"))?;
+    report
+  } else if cli.idle_1m {
+    let mut report = BenchReport::new("anydb 1M idle dehydration benchmark", "idle-1m", false);
+    let _ = idle::run(&mut report, scale).map_err(|err| format!("idle benchmark: {err}"))?;
     report
   } else {
     let rt = MockRuntime::new().map_err(|err| format!("mock runtime: {err}"))?;

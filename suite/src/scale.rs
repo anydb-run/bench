@@ -4,6 +4,9 @@
 //! is capped well below the 100k-tenant target to keep the in-process run
 //! under the 256 MiB assertion. The tenant dimension itself reaches 100k.
 
+/// Idle connections exercised by the dedicated dehydration benchmark.
+pub const IDLE_1M_CONN_CNT: usize = 1_000_000;
+
 /// One workload size set.
 #[derive(Debug, Clone, Copy)]
 pub struct Scale {
@@ -86,6 +89,17 @@ impl Scale {
       lookup_cnt: 500_000,
       datatype_iter_cnt: 20_000,
     }
+  }
+
+  /// Sizes for the dedicated one-million-idle-connection run.
+  ///
+  /// Every other dimension keeps its smoke size so `--idle-1m` measures only
+  /// the dehydration path and stays independent of the analytical workloads.
+  #[must_use]
+  pub const fn idle_1m() -> Self {
+    let mut scale = Self::smoke();
+    scale.idle_conn_cnt = IDLE_1M_CONN_CNT;
+    scale
   }
 
   /// Number of dimensions reported by the harness.
