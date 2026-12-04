@@ -709,14 +709,14 @@ fn bench_tsvector_and_vector(
   Ok(())
 }
 
-/// Measures the residual re-evaluation an expression-GIN scan can elide.
+/// Measures the end-to-end cost an expression-GIN scan can elide.
 ///
-/// The GIN candidate set is identical in every variant, so the ablation isolates
-/// the per-candidate residual cost: re-tokenizing the document for a `to_tsvector`
-/// expression, matching a stored `tsvector`, or skipping it because the index
-/// already answered the predicate exactly. The elided variant measures the real
-/// `ShardedGin::search_handles` lookup, and the residual comparisons charge the
-/// same lookup to their end-to-end path.
+/// Every variant starts from a real `ShardedGin::search_handles` lookup and
+/// consumes the returned candidate handles. The elided path stops there; the
+/// expression path re-tokenizes each candidate with `parse_or_tokenize_vector`
+/// and matches the query; the stored path matches the persisted `tsvector`.
+/// Comparing these totals shows the real saving instead of adding the elided
+/// time to both sides of the inequality.
 fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Result<()> {
   let rep = (iter_cnt / 16).max(1);
   let doc_cnt = 192_usize;
@@ -753,37 +753,64 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
       })
       .collect();
 
-    let start = Instant::now();
-    for _ in 0..rep {
-      for &idx in &cand_li {
-        let vector = parse_or_tokenize_vector(&text_li[idx], cfg);
-        black_box(query.matches(&vector));
+    let cand_cnt = cand_li.len().max(1);
+    let handle_idx = |handle: &Handle| match handle {
+      Handle::Int(id) => usize::try_from(*id).ok(),
+      _ => None,
+    };
+    // Each round measures one full end-to-end path. Keeping the per-round
+    // minimum removes scheduler noise from the comparison.
+    let mut measure = || -> Result<(f64, f64, f64)> {
+      // Elided path: one index lookup plus consuming the returned handles.
+      let start = Instant::now();
+      for _ in 0..rep {
+        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
+        for handle in &found_li {
+          black_box(handle);
+        }
       }
-    }
-    let expr_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
+      let elided = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
 
-    let start = Instant::now();
-    for _ in 0..rep {
-      for &idx in &cand_li {
-        black_box(query.matches(&stored_li[idx]));
+      // Expression residual: the same lookup, then re-tokenize and match every
+      // candidate to verify the index answer.
+      let start = Instant::now();
+      for _ in 0..rep {
+        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
+        for handle in &found_li {
+          let Some(idx) = handle_idx(handle) else {
+            continue;
+          };
+          if let Some(text) = text_li.get(idx) {
+            let vector = parse_or_tokenize_vector(text, cfg);
+            black_box(query.matches(&vector));
+          }
+        }
       }
-    }
-    let stored_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
+      let expr = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
 
-    // The elided path still pays the GIN lookup that produces the candidate
-    // handles; it only skips the per-candidate residual re-evaluation.
-    let start = Instant::now();
-    for _ in 0..rep {
-      let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
-      for handle in &found_li {
-        black_box(handle);
+      // Stored residual: the same lookup, then match the persisted vector.
+      let start = Instant::now();
+      for _ in 0..rep {
+        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
+        for handle in &found_li {
+          let Some(idx) = handle_idx(handle) else {
+            continue;
+          };
+          if let Some(vector) = stored_li.get(idx) {
+            black_box(query.matches(vector));
+          }
+        }
       }
+      let stored = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
+      Ok((elided, expr, stored))
+    };
+    let (mut elided_ns, mut expr_path_ns, mut stored_path_ns) = measure()?;
+    for _ in 0..4 {
+      let (elided, expr, stored) = measure()?;
+      elided_ns = elided_ns.min(elided);
+      expr_path_ns = expr_path_ns.min(expr);
+      stored_path_ns = stored_path_ns.min(stored);
     }
-    let elided_ns = start.elapsed().as_nanos() as f64 / (rep * cand_li.len()) as f64;
-    // Every variant pays the same index lookup, so the end-to-end comparison
-    // charges it to the residual paths as well.
-    let expr_path_ns = expr_ns + elided_ns;
-    let stored_path_ns = stored_ns + elided_ns;
 
     let exact = stored_li.iter().enumerate().all(|(idx, vector)| {
       let expected = query.matches(vector);
@@ -798,13 +825,17 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
       exact,
       format!("{tag} candidate set matches expression vector"),
     );
+    let expr_ratio = expr_path_ns / elided_ns.max(1.0);
+    let stored_ratio = stored_path_ns / elided_ns.max(1.0);
     report.check(
       match cfg {
         TsConfig::Simple => "gin_expr_elision_faster_simple",
         _ => "gin_expr_elision_faster_auto",
       },
       elided_ns < expr_path_ns,
-      format!("{tag} elided {elided_ns:.1} ns < expression path {expr_path_ns:.1} ns"),
+      format!(
+        "{tag} elided {elided_ns:.1} ns < expression path {expr_path_ns:.1} ns ({expr_ratio:.2}x)"
+      ),
     );
     report.check(
       match cfg {
@@ -812,7 +843,9 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
         _ => "gin_expr_elision_stored_parity_auto",
       },
       elided_ns < stored_path_ns,
-      format!("{tag} elided {elided_ns:.1} ns < stored path {stored_path_ns:.1} ns"),
+      format!(
+        "{tag} elided {elided_ns:.1} ns < stored path {stored_path_ns:.1} ns ({stored_ratio:.2}x)"
+      ),
     );
 
     let (expr_metric, stored_metric, elided_metric, variant, note) = match cfg {
@@ -821,30 +854,30 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
         "gin_stored_residual_simple",
         "gin_expr_elided_simple",
         "gin_expr_residual_elided_simple",
-        "simple mcut+lexf 192-doc expression GIN residual",
+        "simple mcut+lexf 192-doc expression GIN end-to-end",
       ),
       _ => (
         "gin_expr_residual_auto",
         "gin_stored_residual_auto",
         "gin_expr_elided_auto",
         "gin_expr_residual_elided_auto",
-        "auto multilingual mcut+lexf 192-doc expression GIN residual",
+        "auto multilingual mcut+lexf 192-doc expression GIN end-to-end",
       ),
     };
-    report.push(DIM, expr_metric, expr_ns, "ns/candidate", note);
+    report.push(DIM, expr_metric, expr_path_ns, "ns/candidate", note);
     report.push(
       DIM,
       stored_metric,
-      stored_ns,
+      stored_path_ns,
       "ns/candidate",
-      "stored tsvector residual recheck",
+      "GIN lookup + stored tsvector residual recheck",
     );
     report.push(
       DIM,
       elided_metric,
       elided_ns,
       "ns/candidate",
-      "index-covered residual elided",
+      "GIN lookup only, residual elided",
     );
     report.push_ablation(AblationSpec {
       dimension: DIM,
@@ -852,7 +885,7 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
       metric: "ns/candidate",
       value: elided_ns,
       unit: "ns/candidate",
-      baseline: expr_ns,
+      baseline: expr_path_ns,
       note,
     });
   }
