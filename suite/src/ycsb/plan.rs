@@ -433,13 +433,14 @@ impl Plan {
   /// Returns an input error when any pair differs beyond connection keys.
   pub fn verify_pair_parity(&self, out_dir: &Path) -> Result<()> {
     let inv_li = self.invocation_li(out_dir);
-    let expected_record = format!("recordcount={}", self.record_cnt);
-    let expected_op = format!("operationcount={}", self.op_cnt);
-    let expected_warmup = format!("warmuptime={}", self.warmup_s);
-    for pair in inv_li.chunks_exact(2) {
-      let [anydb, tidb] = pair else {
-        continue;
-      };
+    let expected_record = format!("recordcount={}", self.config.record_cnt);
+    let expected_op = format!("operationcount={}", self.config.op_cnt);
+    let expected_warmup = format!("warmuptime={}", self.config.warmup_s);
+    let (pair_li, rem) = inv_li.as_chunks::<2>();
+    if !rem.is_empty() {
+      return Err(Error::Input(String::from("unpaired plan invocation")));
+    }
+    for [anydb, tidb] in pair_li {
       if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
         return Err(Error::Input(String::from(
           "plan pair target order mismatch",

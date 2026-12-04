@@ -24,7 +24,9 @@ use std::{
 };
 
 use anydb_bench::ycsb::{
-  Invocation, Measurement, Phase, Plan, Sample, Target, WorkDir, Workload, YcsbConfig, YcsbReport,
+  Invocation, Measurement, Phase, Plan, RunParam, Sample, Target, WorkDir, Workload, YcsbConfig,
+  YcsbReport, build_go_ycsb_arg_li,
+  plan::{DEFAULT_GO_YCSB, DEFAULT_GO_YCSB_SRC},
 };
 use hio::{
   Runtime, RuntimeBuilder,
@@ -46,6 +48,46 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const PERF_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Sampling frequency passed to `perf record`.
 const PERF_SAMPLE_HZ: &str = "99";
+/// Usage message printed on `-h` / `--help`.
+const USAGE: &str = "\
+Usage: ycsb [OPTIONS]
+
+Compare live anydbd (PostgreSQL wire, 5432) against tidb-server (MySQL wire, 14000)
+using identical go-ycsb v1.0.3 workloads on a shared TiKV 9 / PD cluster.
+
+Options:
+  -h, --help                 Show this help message and exit
+      --build-go-ycsb        Build ../ref/bench/go_ycsb into --go-ycsb (default bin/go-ycsb)
+      --smoke                Use fast smoke sizing (10k rows, 20k ops, 1s warm-up, 8 threads)
+      --keep                 Keep the temporary measurement directory on exit
+      --out <base>           Output path base for <base>.json and <base>.md (default target/ycsb-report)
+      --work-dir <dir>       Explicit non-existent directory for raw go-ycsb outputs
+      --go-ycsb <path>       go-ycsb binary path (default bin/go-ycsb)
+      --workload-dir <dir>   Workload directory (default ../ref/bench/go_ycsb/workloads)
+      --workloads <list>     Comma-separated subset of A,B,C,F (default A,B,C,F)
+      --threads <list>       Strictly ascending thread counts in 8..=32 (default 8,16,32)
+      --recordcount <n>      Rows loaded per workload
+      --operationcount <n>   Measured operations per invocation
+      --warmup <sec>         Warm-up seconds excluded from histograms
+      --host <host>          Shared server host (default 127.0.0.1)
+      --db <name>            Override database name for both targets
+      --user <name>          Override login user for both targets
+      --password <pass>      Override login password for both targets
+      --anydb-port <port>    anydbd wire port (default 5432)
+      --anydb-db <name>      anydbd database name (default anydb)
+      --anydb-user <name>    anydbd login user (default anydb)
+      --anydb-password <pw>  anydbd login password (default secret)
+      --tidb-port <port>     tidb-server wire port (default 14000)
+      --tidb-db <name>       tidb-server database name (default test)
+      --tidb-user <name>     tidb-server login user (default root)
+      --tidb-password <pw>   tidb-server login password (default empty)
+      --table <name>         Benchmark table name (default usertable)
+      --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
+      --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
+      --anydbd-pid <pid>     Existing anydbd PID for --flamegraph
+      --tidb-pid <pid>       Existing tidb-server PID for --flamegraph
+      --flamegraph <mode>    off, anydbd, tidb, or both (default off)
+";
 
 /// Server selected by `--flamegraph`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +141,20 @@ struct ServerProc {
   pid: u32,
 }
 
+/// Top-level command action parsed from CLI flags.
+enum CliAction {
+  /// Print usage text and exit zero.
+  Help,
+  /// Compile `go-ycsb` from `../ref/bench/go_ycsb` into `out_bin`.
+  BuildGoYcsb {
+    /// Upstream `go-ycsb` source directory.
+    src_dir: PathBuf,
+    /// Output binary path.
+    out_bin: PathBuf,
+  },
+  /// Execute the live comparative benchmark.
+  Run(Box<Cli>),
+}
 /// Parsed command line.
 struct Cli {
   /// Keep the temporary work directory.
@@ -204,6 +260,7 @@ impl RunCtx<'_> {
     let text = fs::read_to_string(&path)
       .map_err(|err| format!("read measurement {}: {err}", path.display()))?;
     let measurement = Measurement::parse(&text).map_err(|err| err.to_string())?;
+    let config = self.plan.config();
     Sample::from_measurement(
       inv.target,
       inv.workload,
@@ -211,6 +268,13 @@ impl RunCtx<'_> {
       path.display().to_string(),
       measurement,
     )
+    .map(|sample| {
+      sample.with_run_param(RunParam {
+        record_cnt: config.record_cnt,
+        op_cnt: config.op_cnt,
+        warmup_s: config.warmup_s,
+      })
+    })
     .map_err(|err| err.to_string())
   }
 
@@ -224,10 +288,14 @@ impl RunCtx<'_> {
   }
 }
 
-/// Parses the command line, ignoring flags the harness does not own.
-fn parse_cli() -> Result<Cli, String> {
+/// Parses the command line, returning early for `--help` or `--build-go-ycsb`.
+fn parse_cli() -> Result<CliAction, String> {
   let raw_li: Vec<String> = env::args().skip(1).collect();
+  if raw_li.iter().any(|arg| arg == "-h" || arg == "--help") {
+    return Ok(CliAction::Help);
+  }
   let smoke = raw_li.iter().any(|arg| arg == "--smoke");
+  let build_only = raw_li.iter().any(|arg| arg == "--build-go-ycsb");
   let mut cli = Cli {
     keep: false,
     out: String::from("target/ycsb-report"),
@@ -246,6 +314,7 @@ fn parse_cli() -> Result<Cli, String> {
   while idx < raw_li.len() {
     let arg = raw_li[idx].as_str();
     match arg {
+      "--build-go-ycsb" | "--smoke" => {}
       "--keep" => cli.keep = true,
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
@@ -263,9 +332,27 @@ fn parse_cli() -> Result<Cli, String> {
       }
       "--warmup" => cli.config.warmup_s = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?,
       "--host" => cli.config.host = take_value(&raw_li, &mut idx, arg)?,
-      "--db" => cli.config.db = take_value(&raw_li, &mut idx, arg)?,
-      "--user" => cli.config.user = take_value(&raw_li, &mut idx, arg)?,
-      "--password" => cli.config.password = take_value(&raw_li, &mut idx, arg)?,
+      "--db" => {
+        let val = take_value(&raw_li, &mut idx, arg)?;
+        cli.config.anydb_db = val.clone();
+        cli.config.tidb_db = val;
+      }
+      "--user" => {
+        let val = take_value(&raw_li, &mut idx, arg)?;
+        cli.config.anydb_user = val.clone();
+        cli.config.tidb_user = val;
+      }
+      "--password" => {
+        let val = take_value(&raw_li, &mut idx, arg)?;
+        cli.config.anydb_password = val.clone();
+        cli.config.tidb_password = val;
+      }
+      "--anydb-db" => cli.config.anydb_db = take_value(&raw_li, &mut idx, arg)?,
+      "--anydb-user" => cli.config.anydb_user = take_value(&raw_li, &mut idx, arg)?,
+      "--anydb-password" => cli.config.anydb_password = take_value(&raw_li, &mut idx, arg)?,
+      "--tidb-db" => cli.config.tidb_db = take_value(&raw_li, &mut idx, arg)?,
+      "--tidb-user" => cli.config.tidb_user = take_value(&raw_li, &mut idx, arg)?,
+      "--tidb-password" => cli.config.tidb_password = take_value(&raw_li, &mut idx, arg)?,
       "--table" => cli.config.table = take_value(&raw_li, &mut idx, arg)?,
       "--anydb-port" => {
         cli.config.anydb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
@@ -299,7 +386,18 @@ fn parse_cli() -> Result<Cli, String> {
     }
     idx += 1;
   }
-  Ok(cli)
+  if build_only {
+    let out_bin = if cli.config.go_ycsb.as_os_str().is_empty() {
+      PathBuf::from(DEFAULT_GO_YCSB)
+    } else {
+      cli.config.go_ycsb
+    };
+    return Ok(CliAction::BuildGoYcsb {
+      src_dir: PathBuf::from(DEFAULT_GO_YCSB_SRC),
+      out_bin,
+    });
+  }
+  Ok(CliAction::Run(Box::new(cli)))
 }
 
 /// Consumes the value of `flag`.
@@ -365,7 +463,7 @@ fn validate_input(plan: &Plan) -> Result<(), String> {
   let config = plan.config();
   if !config.go_ycsb.is_file() {
     return Err(format!(
-      "go-ycsb {} not found; build it with `make -C ../ref/bench/go_ycsb build`",
+      "go-ycsb {} not found; build it with `./docker/build_go_ycsb.sh` or `cargo run -p anydb_bench --bin ycsb -- --build-go-ycsb`",
       config.go_ycsb.display()
     ));
   }
@@ -376,6 +474,43 @@ fn validate_input(plan: &Plan) -> Result<(), String> {
     }
   }
   Ok(())
+}
+
+/// Compiles `go-ycsb` from `src_dir` into `out_bin`.
+async fn build_go_ycsb(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
+  let cwd = env::current_dir().map_err(|err| format!("cwd: {err}"))?;
+  let abs_out = if out_bin.is_absolute() {
+    out_bin.to_path_buf()
+  } else {
+    cwd.join(out_bin)
+  };
+  if let Some(parent) = abs_out.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
+  }
+  let arg_li = build_go_ycsb_arg_li(src_dir, &abs_out);
+  progress(&format!(
+    "building {} -> {}",
+    src_dir.display(),
+    abs_out.display()
+  ));
+  let pid = spawn(
+    rt,
+    Path::new("go"),
+    &arg_li,
+    StdioMode::Inherit,
+    StdioMode::Inherit,
+  )?;
+  match wait_proc_exit(pid).await {
+    Ok(ProcExitStatus::Exited(0)) => {
+      progress(&format!("built {}", abs_out.display()));
+      Ok(())
+    }
+    Ok(ProcExitStatus::Exited(code)) => Err(format!("go build exited with {code}")),
+    Ok(ProcExitStatus::Signaled(signal)) => Err(format!("go build killed by signal {signal}")),
+    Err(err) => Err(format!("go build wait: {err}")),
+  }
 }
 
 /// Spawns one child through the `hio` process contract.
@@ -558,6 +693,20 @@ async fn run_all(
   };
   let config = plan.config();
   let mut report = YcsbReport::new(config.record_cnt, config.op_cnt, config.warmup_s);
+  let parity_err = plan.verify_pair_parity(work_dir.path()).err();
+  report.check(
+    "plan_config_parity",
+    parity_err.is_none(),
+    parity_err.map_or_else(
+      || {
+        format!(
+          "record_cnt={}, op_cnt={}, warmup_s={}, thread_li={:?}",
+          config.record_cnt, config.op_cnt, config.warmup_s, config.thread_li
+        )
+      },
+      |err| err.to_string(),
+    ),
+  );
   let mut pending = None;
   for inv in plan.invocation_li(work_dir.path()) {
     match inv.phase {
@@ -628,11 +777,26 @@ fn progress(text: &str) {
 
 /// Runs the harness and returns a process-level error message on failure.
 fn real_main() -> Result<(), String> {
-  let cli = parse_cli()?;
-  let rt = RuntimeBuilder::new()
-    .build()
-    .map_err(|err| format!("runtime: {err}"))?;
-  rt.block_on(run_cli(&rt, cli))
+  match parse_cli()? {
+    CliAction::Help => {
+      let mut out = io::stdout().lock();
+      write!(out, "{USAGE}").map_err(|err| format!("stdout: {err}"))?;
+      out.flush().map_err(|err| format!("stdout: {err}"))?;
+      Ok(())
+    }
+    CliAction::BuildGoYcsb { src_dir, out_bin } => {
+      let rt = RuntimeBuilder::new()
+        .build()
+        .map_err(|err| format!("runtime: {err}"))?;
+      rt.block_on(build_go_ycsb(&rt, &src_dir, &out_bin))
+    }
+    CliAction::Run(cli) => {
+      let rt = RuntimeBuilder::new()
+        .build()
+        .map_err(|err| format!("runtime: {err}"))?;
+      rt.block_on(run_cli(&rt, *cli))
+    }
+  }
 }
 
 /// Runs one comparison session on the supplied runtime.

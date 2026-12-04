@@ -1,0 +1,23 @@
+# TiKV 9 benchmark configuration shared by anydbd and tidb-server.
+
+[server]
+status-addr = "0.0.0.0:20180"
+
+[storage]
+# API v2 isolates keyspaces and is required by anydbd.
+api-version = 2
+enable-ttl = true
+
+[in-memory-engine]
+enable = true
+capacity = "1GB"
+
+[cdc]
+min-ts-interval = "50ms"
+
+[coprocessor]
+region-split-size = "96MiB"
+region-split-keys = 960_000
+
+[resource-control]
+enabled = true

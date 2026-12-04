@@ -1,0 +1,7 @@
+# TiDB configuration template connected to the shared TiKV 9 / PD cluster.
+
+[log]
+level = "warn"
+
+[performance]
+max-procs = 0

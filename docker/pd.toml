@@ -1,0 +1,7 @@
+# PD 9 single-node benchmark configuration.
+
+[log]
+level = "info"
+
+[replication]
+max-replicas = 1

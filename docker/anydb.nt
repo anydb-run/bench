@@ -1,0 +1,12 @@
+# anydbd configuration template matching bench/docker/docker-compose.yml.
+
+keyspace_prefix: anydb
+auto_create_keyspace: true
+worker_core_cnt: 4
+
+pg:
+  enabled: true
+  plain_listen: 127.0.0.1:5432
+
+tikv:
+  pd_endpoint_li: 127.0.0.1:12379

@@ -4,7 +4,14 @@ use std::{env, fs, path::Path};
 
 use anydb_bench::{
   Error,
-  ycsb::{Measurement, Phase, Plan, Sample, Target, WorkDir, Workload, YcsbConfig, YcsbReport},
+  ycsb::{
+    Measurement, Phase, Plan, RunParam, Sample, Target, WorkDir, Workload, YcsbConfig, YcsbReport,
+    build_go_ycsb_arg_li,
+    plan::{
+      DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER, DEFAULT_GO_YCSB,
+      DEFAULT_GO_YCSB_SRC, DEFAULT_TIDB_DB, DEFAULT_TIDB_USER,
+    },
+  },
 };
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
@@ -15,6 +22,15 @@ fn config() -> YcsbConfig {
   let mut config = YcsbConfig::smoke();
   config.thread_li = vec![8, 16, 32];
   config
+}
+
+/// Shared run parameter matching `config()`.
+fn run_param(record_cnt: u64, op_cnt: u64, warmup_s: u64) -> RunParam {
+  RunParam {
+    record_cnt,
+    op_cnt,
+    warmup_s,
+  }
 }
 
 /// One measurement row with explicit aggregate values.
@@ -126,6 +142,31 @@ fn plan_pairs_identical_workloads_across_targets() -> TestResult {
     pair_cnt += 1;
   }
   assert_eq!(pair_cnt, workload_cnt * thread_cnt);
+  plan.verify_pair_parity(&out_dir)?;
+
+  let smoke = YcsbConfig::smoke();
+  assert_eq!(smoke.db(Target::AnyDb), DEFAULT_ANYDB_DB);
+  assert_eq!(smoke.user(Target::AnyDb), DEFAULT_ANYDB_USER);
+  assert_eq!(smoke.password(Target::AnyDb), DEFAULT_ANYDB_PASSWORD);
+  assert_eq!(smoke.db(Target::TiDb), DEFAULT_TIDB_DB);
+  assert_eq!(smoke.user(Target::TiDb), DEFAULT_TIDB_USER);
+  assert_eq!(smoke.password(Target::TiDb), "");
+  assert_eq!(smoke.go_ycsb, Path::new(DEFAULT_GO_YCSB));
+  assert!(smoke.op_cnt >= 10_000 * smoke.warmup_s);
+
+  let build_arg_li =
+    build_go_ycsb_arg_li(Path::new(DEFAULT_GO_YCSB_SRC), Path::new(DEFAULT_GO_YCSB));
+  assert_eq!(
+    build_arg_li,
+    vec![
+      "build",
+      "-C",
+      DEFAULT_GO_YCSB_SRC,
+      "-o",
+      DEFAULT_GO_YCSB,
+      "./cmd/go-ycsb",
+    ]
+  );
   Ok(())
 }
 
@@ -173,9 +214,11 @@ fn measurement_parses_hdr_percentiles_and_errors() -> TestResult {
 
 #[test]
 fn report_projects_paired_comparison_to_json_and_markdown() -> TestResult {
-  let mut report = YcsbReport::new(10_000, 20_000, 2);
-  let anydb = sample_with(Target::AnyDb, Workload::A, 8, 20_000, 120.0, 30.0);
-  let tidb = sample_with(Target::TiDb, Workload::A, 8, 20_000, 100.0, 20.0);
+  let mut report = YcsbReport::new(10_000, 20_000, 1);
+  let param = run_param(10_000, 20_000, 1);
+  // Warm-up exclusions and RMW calls cause TOTAL.Count to differ from op_cnt.
+  let anydb = sample_with(Target::AnyDb, Workload::A, 8, 15_400, 120.0, 30.0).with_run_param(param);
+  let tidb = sample_with(Target::TiDb, Workload::A, 8, 16_200, 100.0, 20.0).with_run_param(param);
   report.push_pair(anydb, tidb)?;
   assert_eq!(report.pair_cnt(), 1);
   assert!(report.passed());
@@ -202,25 +245,70 @@ fn report_projects_paired_comparison_to_json_and_markdown() -> TestResult {
   assert!(markdown.contains("## Tail latency (microseconds)"));
   assert!(markdown.contains("## Latency ratios"));
   assert!(markdown.contains("| A | 8 |"));
-  assert!(markdown.contains("| identical_operation_count | PASS |"));
+  assert!(markdown.contains("| measured_operation_count | PASS |"));
+  assert!(markdown.contains("| no_operation_error | PASS |"));
+  assert!(markdown.contains("| identical_workload_config | PASS |"));
   Ok(())
 }
 
 #[test]
-fn report_fails_on_operation_count_mismatch() -> TestResult {
-  let mut report = YcsbReport::new(10_000, 20_000, 2);
+fn report_fails_on_zero_measured_count() -> TestResult {
+  let mut report = YcsbReport::new(10_000, 20_000, 1);
   report.push_pair(
-    sample(Target::AnyDb, Workload::C, 16, 19_999),
-    sample(Target::TiDb, Workload::C, 16, 20_000),
+    sample(Target::AnyDb, Workload::C, 16, 0),
+    sample(Target::TiDb, Workload::C, 16, 18_000),
   )?;
   assert!(!report.passed());
   let check = report
     .check_li
     .iter()
-    .find(|check| check.name == "identical_operation_count")
+    .find(|check| check.name == "measured_operation_count")
     .expect("count check");
   assert!(!check.passed);
-  assert!(check.detail.contains("anydbd 19999"));
+  assert!(check.detail.contains("anydbd 0"));
+  Ok(())
+}
+
+#[test]
+fn report_fails_on_operation_error() -> TestResult {
+  let mut report = YcsbReport::new(10_000, 20_000, 1);
+  let err_json = measurement_text(18_000, 100_000.0, 10.0, 20.0, 30.0)
+    .replace(r#""Operation":"READ","#, r#""Operation":"READ_ERROR","#);
+  let err_measurement = Measurement::parse(&err_json)?;
+  let anydb = Sample::from_measurement(
+    Target::AnyDb,
+    Workload::B,
+    8,
+    String::from("anydbd-B-8t.json"),
+    err_measurement,
+  )?;
+  report.push_pair(anydb, sample(Target::TiDb, Workload::B, 8, 18_000))?;
+  assert!(!report.passed());
+  let check = report
+    .check_li
+    .iter()
+    .find(|check| check.name == "no_operation_error")
+    .expect("error check");
+  assert!(!check.passed);
+  assert!(check.detail.contains("1 error rows"));
+  Ok(())
+}
+
+#[test]
+fn report_fails_on_workload_config_mismatch() -> TestResult {
+  let mut report = YcsbReport::new(10_000, 20_000, 1);
+  let anydb =
+    sample(Target::AnyDb, Workload::F, 8, 25_000).with_run_param(run_param(10_000, 20_000, 1));
+  let tidb =
+    sample(Target::TiDb, Workload::F, 8, 25_000).with_run_param(run_param(10_000, 10_000, 1));
+  report.push_pair(anydb, tidb)?;
+  assert!(!report.passed());
+  let check = report
+    .check_li
+    .iter()
+    .find(|check| check.name == "identical_workload_config")
+    .expect("config check");
+  assert!(!check.passed);
   Ok(())
 }
 
