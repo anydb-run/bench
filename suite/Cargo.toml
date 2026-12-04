@@ -1,0 +1,58 @@
+[package]
+name = "anydb_bench"
+description = "hio-native OLTP, HTAP, Vector, Multi-Tenant, Idle Connection and Chaos Benchmark Suite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+# The harness entry is `benches/suite.rs`; the library must not be registered
+# as a second libtest benchmark target, which would reject `--smoke` and
+# `--json` before the real harness starts.
+[lib]
+bench = false
+
+[[bench]]
+name = "suite"
+harness = false
+
+[dependencies]
+hdrhistogram = "7.6.0"
+hio = { workspace = true, features = [
+  "tcp",
+  "tls",
+  "dns",
+  "chan",
+  "sync",
+  "mesh",
+  "idle-poll",
+  "mock"
+] }
+hio_mock.workspace = true
+hipstr = "0.8.2"
+itoa = "1.0.19"
+anydb.workspace = true
+anydb_base.workspace = true
+anydb_catalog.workspace = true
+anydb_exec.workspace = true
+anydb_expr.workspace = true
+anydb_fts.workspace = true
+anydb_kv.workspace = true
+anydb_pg_proto.workspace = true
+anydb_pg_server.workspace = true
+anydb_plan.workspace = true
+anydb_store.workspace = true
+anydb_sysview.workspace = true
+anydb_tuple.workspace = true
+bigdecimal = "0.4.11"
+ipnet = "2.12.3"
+jiff = "1.1.0"
+sonic-rs = "0.5.12"
+thiserror = "2.0.21"
+uuid = { version = "1.29.3", features = ["v4", "v7"] }
+zmij = "1.0.23"

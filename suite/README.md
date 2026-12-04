@@ -1,0 +1,118 @@
+# anydb 基准套件
+
+`anydb_bench` 在同进程内驱动真实的 `hio` 运行时、SQL 会话、TiKV 9 客户端与确定性模拟集群，覆盖 OLTP、批量写入、HTAP 下推、超大规模多租户、CDC、超时与双 Keyspace、空闲连接、SaaS 计费与 gRPC 压缩九个维度。
+
+所有延迟使用 HDR Histogram 以纳秒记录，输出 Markdown 与 JSON；每个维度同时给出基线与消融对照，断言失败时进程以非零状态退出。
+
+## 快速开始
+
+```bash
+# 完整基线（默认）
+cargo bench -p anydb_bench
+
+# 快速冒烟，适合 CI
+cargo bench -p anydb_bench -- --smoke
+ANYDB_BENCH_SMOKE=1 cargo bench -p anydb_bench
+
+# JSON 输出到标准输出，并写入文件
+cargo bench -p anydb_bench -- --json
+ANYDB_BENCH_OUT=target/bench/baseline cargo bench -p anydb_bench
+```
+
+`ANYDB_BENCH_OUT` 是文件基名：`x.json` 与 `x.md` 会同时写入；传入已带扩展名的路径时保留该扩展名。
+
+## 输出开关
+
+- `--smoke`：快速规模，用于回归与 CI。
+- `--json`：标准输出改为 JSON；`--md` 为默认的 Markdown。
+- `--live` / `ANYDB_BENCH_LIVE=1`：改用真实 TiKV/PD 端点，需同时设置 `ANYDB_BENCH_PD`。
+- `ANYDB_BENCH_TRACE=1`：向标准错误打印维度进度。
+- `ANYDB_BENCH_SMOKE=1`：等价于 `--smoke`。
+
+## 九个维度
+
+| 维度 | 度量 |
+|---|---|
+| OLTP | 开环限速点查、1PC、pipelined 2PC、单键 `WakeUpModeForceLock`，以及逐键 `GetReq` 与一次携带 32 键的请求（`BatchCommands` 合流单元）的 key/s 消融 |
+| 批量写入 | `kv_flush` 流水线导入与单事务缓冲导入的吞吐和堆峰值；两种形状每 chunk 都做一次 `buffer_batch_get` / `batch_get` RYOW 回读 |
+| HTAP | 聚合与分区 TopN 下推对比客户端回退、1536 维向量 TopN、CopCache、分页、Region 桶、副本读 |
+| 多租户 | 10 万租户与 40 万库名目录的查询延迟、堆斜率与固定容量目录缓存 |
+| CDC | 持续写入下的轮询、行编码延迟与事件吞吐 |
+| 超时与隔离 | 五种超时 SQLSTATE、四级 `min_nonzero` 解析、`42501` 子层限额拒绝、`UnsafeDestroyRange` 跨 Keyspace 守卫、双 Keyspace GC safe point 隔离、取消检查与双 Keyspace 扫描 |
+| 空闲连接 | 空闲槽位内存、页回收与 `UsageAccumulator` 在真实 Row V2 tuple 编码热路径上的开关开销 |
+| 计费 | `pg_roles` / `pg_billing_current` 虚拟视图投影与 `RoleScope` 钳制（计时循环内零名称分配） |
+| 压缩 | 1 KiB 阈值跳过、gzip level 2 的带宽比与编码开销 |
+
+## 参考结果
+
+Linux x86_64、release LTO、模拟后端的一次全量运行：
+
+| 场景 | 数值 |
+|---|---:|
+| 点查 p50 | 0.16 us |
+| 嵌入 SQL 点查 p50 | 38.5 us |
+| 1PC / 2PC / 加锁 p50 | 4.1 / 4.5 / 5.0 ms（含开环排队） |
+| 1PC / 2PC / 加锁实际 TPS | 170 万 / 106 万 / 84 万 |
+| 流水线批量导入 | 115 万行/s |
+| 客户端事务缓冲峰值 | 26.7 MB |
+| 线程堆峰值（含 mock 存储） | 160 MiB |
+| 10 万租户 + 40 万库名查询 p99 | 0.36 us |
+| 每租户目录内存 | 516 B |
+| 目录缓存 p99 | 0.03 us |
+| CDC 事件吞吐 / 轮询 p99 | 20.7 万事件/s / 8.1 us |
+| 双 Keyspace 扫描 p50 | 124 us |
+| 空闲元数据 | 100 B/连接 |
+| 计量开销 | 0.73% |
+| 64 KiB Coprocessor 帧 gzip 比 | 6.5% |
+
+开环目标速率是 200 万次/秒。点查能跟上目标，1PC/2PC/加锁超过模拟后端容量，p50 因此包含排队时间；报告同时给出各形状的实际 TPS， backlog 超过 10 ms 时时刻表按当前时间重置。
+
+## 设计要点
+
+- 开环时刻表以 `min(意图开始, 实际开始)` 为计时起点，慢请求造成的排队时间计入后续请求，避免 Coordinated Omission。
+- 批量写与租户维度的内存数字来自进程内计数分配器，只统计当前线程的真实堆增长；批量写断言峰值低于 256 MiB。
+- 流水线批量导入每写满一个 chunk 只采样一次事务缓冲峰值，复杂度是 $O(N)$ 而不是 $O(N \cdot chunk)$；两种导入形状每个 chunk 都回读一行以验证 RYOW，因此吞吐对比包含同样的读己之写工作。
+- 空闲连接复用 `hio` 分页槽表；真实服务把完整的 `IdleConn` 内联存放在 `IdleTcpSet<IdleConn>`，本基准用 `IdleTcpSet<IdleMeta>` 存放镜像，`IdleMeta` 只保留其中的定长标量字段（pid、`conn_epoch`、协议版本、复制标志、取消密钥、tenant/database/role 与两个 deadline），`auth`/`guc`/`prep`/`deep` 等 boxed 会话状态、TLS、peer 与 buffer pool 不计入槽位。报告的单连接字节数只含用户态元数据，内核 socket 与页表地板不混入。
+- 计量开销与真实的 Row V2 tuple 编码热路径对比（每个计量请求编码一个 4096 行的批量投影，每次事务提交一次 usage 桶），而不是 LCG 空转；release 全量运行目标低于 1%。
+- gzip 使用 RFC 1952 封装与固定 Huffman DEFLATE，编码结果由测试中的解码器逐字节回读校验。
+- 模拟路径是默认值；`--live` 才会连接真实 PD，并只运行 SQL 热路径，避免把存储噪声混入客户端基准。
+- `BatchCommands` 合流消融在 mock 客户端上比较「一次多键 `GetReq`」与「逐键 `GetReq`」的 key/s，衡量的是客户端请求合流单元；真实 gRPC `BatchCmdMux` 与按 Region 拆分的 `BatchGet` 只在 `--live` 端点路径运行，mock 不模拟线缆复用。
+
+## 范围与限制
+
+- 默认后端是确定性模拟集群：`*_peak_heap` 含 mock 存储本身，`*_buffer_byte` 才是客户端事务缓冲；全量批量导入上限 20 万行，未达到 issue 的千万行规模。
+- 模拟 CopCache 在开启时直接标记命中；报告同时给出 warm 调用是否为单 Region unary，命中率不能等同于真实 TiKV 缓存效果。
+- 模拟后端不分页，`paging_size` 只反映请求值与自适应窗口 clamp；`RegionBuckets` 只覆盖 Region 计数与 `StoreBatchTask` 合流，不含 IME、`IndexLookUp` 与 `BatchCmdMux` 的独立消融。
+- gzip 是 RFC 1952 代理实现（固定 Huffman），只保证阈值、封装开销与 CPU 量级可信；压缩比不能与生产 zlib 直接比较。
+- CDC 是逐次写入后轮询的串行管线，不是 10k TPS 持续写入，也没有 PG 19 从库 Apply 时延。
+- 计费维度使用与 sysview 同构的本地 `RoleScope` 钳制模型与只读 OID 守卫；`anydb_sysview` 不是本 crate 的直接依赖，因此未跑真实 `42501` E2E。隔离维度则通过真实 `anydb_catalog` 覆盖了 Database/Role 子层超过 Tenant ceiling 的 `42501` 拒绝。
+- 超时维度断言的是 `TimeoutKind` 到 `57014`/`55P03`/`25P04`/`25P03`/`57P05` 的 SQLSTATE、致命性与消息映射，以及在 `TimeoutBudget` 上实际触发的 statement/transaction deadline；它不在 mock 上休眠等待五条真实连接超时。
+- 双 Keyspace GC 使用真实 `GcCoordinator::advance` 与 mock `GcPd`：两个 keyspace 的 service/GC safe point 分别推进且互不覆盖。
+- 开环提供速率高于模拟后端容量时，排队会超过 10 ms 上限并按当前时刻重置；此时以各形状的实际 TPS 为准。
+
+## 模块
+
+| 文件 | 职责 |
+|---|---|
+| `src/hist.rs` | HDR Histogram、百分位摘要、开环时刻表 |
+| `src/report.rs` | `BenchReport`、Markdown/JSON 投影、消融与断言 |
+| `src/oltp.rs` | 四种 OLTP 形状 |
+| `src/batch.rs` | 流水线与缓冲批量导入 |
+| `src/htap.rs` | 下推消融、向量 TopN、缓存/分页/Region 桶/副本读 |
+| `src/tenant.rs` | 名称目录与有界目录缓存 |
+| `src/cdc.rs` | CDC 轮询与行编码 |
+| `src/isolation.rs` | 四级超时与双 Keyspace |
+| `src/idle.rs` | 空闲槽位、页回收、计量开销 |
+| `src/billing.rs` | 虚拟视图投影与角色钳制 |
+| `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
+| `src/live.rs` | 真实 PD 端点的 SQL 路径 |
+| `src/alloc.rs` | 线程内堆计数分配器 |
+| `benches/suite.rs` | 命令行入口与输出 |
+| `tests/` | 九个维度、直方图不变量、序列化与 gzip 回环 |
+
+## 测试
+
+```bash
+cargo nextest run --offline -p anydb_bench
+cargo clippy -p anydb_bench --all-targets -- -D warnings
+```

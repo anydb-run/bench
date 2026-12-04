@@ -1,0 +1,258 @@
+cargo-features = ["panic-immediate-abort"]
+
+[workspace]
+resolver = "3"
+members = ["suite"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MulanPSL-2.0"
+repository = "https://atomgit.com/anydb/bench"
+homepage = "https://anydb.run"
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_unsafe = "deny"
+
+[workspace.lints.clippy]
+disallowed_types = "deny"
+disallowed_methods = "deny"
+disallowed_macros = "deny"
+undocumented_unsafe_blocks = "deny"
+absolute_paths = "deny"
+ptr_as_ptr = "deny"
+ptr_cast_constness = "deny"
+ref_as_ptr = "deny"
+borrow_as_ptr = "deny"
+as_ptr_cast_mut = "deny"
+cast_ptr_alignment = "deny"
+transmute_ptr_to_ptr = "deny"
+useless_transmute = "deny"
+transmutes_expressible_as_ptr_casts = "deny"
+
+[workspace.dependencies.anydb_int]
+path = "../anydb/core/int"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_base]
+path = "../anydb/core/base"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_tuple]
+path = "../anydb/core/tuple"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_expr]
+path = "../anydb/core/expr"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_fory]
+path = "../anydb/codec/fory"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_fdl]
+path = "../anydb/codec/fdl"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_flow]
+path = "../anydb/kv/flow"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_kv_proto]
+path = "../anydb/kv/proto"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_grpc]
+path = "../anydb/kv/grpc"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_kv]
+path = "../anydb/kv/tikv"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_proto]
+path = "../anydb/pg/proto"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_net]
+path = "../anydb/pg/net"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_spi]
+path = "../anydb/pg/spi"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_repl]
+path = "../anydb/pg/repl"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_server]
+path = "../anydb/pg/server"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_parser]
+path = "../anydb/sql/parser"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_catalog]
+path = "../anydb/engine/catalog"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_autoid]
+path = "../anydb/engine/autoid"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plan]
+path = "../anydb/sql/plan"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_index]
+path = "../anydb/engine/index"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_gen]
+path = "../anydb/sql/gen"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_sysview]
+path = "../anydb/sql/sysview"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_store]
+path = "../anydb/engine/store"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_ddl]
+path = "../anydb/engine/ddl"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_partition]
+path = "../anydb/engine/partition"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_fts]
+path = "../anydb/engine/fts"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_exec]
+path = "../anydb/sql/exec"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plpgsql]
+path = "../anydb/sql/plpgsql"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_trigger]
+path = "../anydb/sql/trigger"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_spi]
+path = "../anydb/plugin/spi"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_abi]
+path = "../anydb/plugin/pg_abi"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_trgm]
+path = "../anydb/plugin/trgm"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_crypto]
+path = "../anydb/plugin/crypto"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_text]
+path = "../anydb/plugin/text"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_vector]
+path = "../anydb/plugin/vector"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin_hstore]
+path = "../anydb/plugin/hstore"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_plugin]
+path = "../anydb/plugin/hub"
+version = "0.1.0"
+
+[workspace.dependencies.anydb]
+path = "../anydb/app/embed"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_srv]
+path = "../anydb/app/srv"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_cli]
+path = "../anydb/app/cli"
+version = "0.1.0"
+
+[workspace.dependencies.hio]
+version = "0.1.6"
+
+[workspace.dependencies.hio_buf]
+version = "0.1.9"
+
+[workspace.dependencies.hio_mock]
+version = "0.1.6"
+
+[workspace.dependencies.hio_req]
+version = "0.1.7"
+
+[workspace.dependencies.hio_slab]
+version = "0.1.8"
+
+[workspace.dependencies.hio_sync]
+version = "0.1.6"
+
+[workspace.dependencies.hio_tls]
+version = "0.1.6"
+
+[workspace.dependencies.hio_trait]
+version = "0.1.7"
+
+[workspace.dependencies.hio_tcp]
+version = "0.1.4"
+
+[workspace.dependencies.hio_chan]
+version = "0.1.8"
+
+[workspace.dependencies.hio_uds]
+version = "0.1.4"
+
+[workspace.dependencies.hio_net]
+version = "0.1.6"
+
+[workspace.dependencies.hio_mesh]
+version = "0.1.4"
+
+[workspace.dependencies.hio_idle]
+version = "0.1.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+incremental = false
+panic = "immediate-abort"
+overflow-checks = false
+debug = false
+strip = "symbols"
+split-debuginfo = "off"
+
+[profile.bench]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+incremental = false
+debug = "line-tables-only"
+strip = "none"
+panic = "unwind"

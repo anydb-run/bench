@@ -1,0 +1,157 @@
+//! Harness entrypoint for `cargo bench -p anydb_bench`.
+//!
+//! ```text
+//! cargo bench -p anydb_bench -- --smoke
+//! cargo bench -p anydb_bench -- --json
+//! ANYDB_BENCH_OUT=target/bench-baseline cargo bench -p anydb_bench
+//! ANYDB_BENCH_SMOKE=1 cargo bench -p anydb_bench
+//! ```
+//!
+//! Cargo appends `--bench` and an optional name filter; unknown flags are
+//! ignored so the harness stays callable from `cargo bench` and from CI.
+
+use std::{
+  env,
+  fs::File,
+  io::{self, BufWriter, Write},
+  process::ExitCode,
+};
+
+use anydb_bench::{BenchReport, Scale, live, run_all};
+use hio::{MockRuntime, RuntimeBuilder};
+
+/// Output selection for standard output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+  /// Markdown tables.
+  Markdown,
+  /// Pretty JSON.
+  Json,
+}
+
+/// Parsed command line.
+struct Cli {
+  /// Fast smoke sizes.
+  smoke: bool,
+  /// Use the live TiKV endpoint instead of the mock cluster.
+  live: bool,
+  /// Standard-output format.
+  format: Format,
+  /// Output base path.
+  out: Option<String>,
+}
+
+/// Parses the known flags and ignores cargo's own arguments.
+fn parse_cli() -> Cli {
+  let mut cli = Cli {
+    smoke: env::var("ANYDB_BENCH_SMOKE").is_ok_and(|value| value == "1"),
+    live: env::var("ANYDB_BENCH_LIVE").is_ok_and(|value| value == "1"),
+    format: Format::Markdown,
+    out: env::var("ANYDB_BENCH_OUT").ok(),
+  };
+  for arg in env::args_os().skip(1) {
+    let Some(arg) = arg.to_str() else {
+      continue;
+    };
+    match arg {
+      "--smoke" => cli.smoke = true,
+      "--live" => cli.live = true,
+      "--json" => cli.format = Format::Json,
+      "--md" | "--markdown" => cli.format = Format::Markdown,
+      // Cargo and libtest flags carry no meaning for a custom harness.
+      "--bench" | "--profile" | "--test" | "--nocapture" | "--list" | "--ignored" => {}
+      _ => {}
+    }
+  }
+  cli
+}
+
+/// Writes one file and reports the path.
+fn write_file(path: &str, data: &[u8]) -> io::Result<()> {
+  let file = File::create(path)?;
+  let mut out = BufWriter::new(file);
+  out.write_all(data)?;
+  out.flush()
+}
+
+/// Persists JSON and Markdown next to `base` and returns both paths.
+fn persist(base: &str, report: &BenchReport) -> io::Result<(String, String)> {
+  let (json_path, md_path) = if let Some(stem) = base.strip_suffix(".json") {
+    (format!("{stem}.json"), format!("{stem}.md"))
+  } else if let Some(stem) = base.strip_suffix(".md") {
+    (format!("{stem}.json"), format!("{stem}.md"))
+  } else {
+    (format!("{base}.json"), format!("{base}.md"))
+  };
+  let json = report
+    .to_json()
+    .map_err(|err| io::Error::other(err.to_string()))?;
+  write_file(&json_path, json.as_bytes())?;
+  write_file(&md_path, report.to_markdown().as_bytes())?;
+  Ok((json_path, md_path))
+}
+
+/// Runs the harness.
+fn real_main() -> Result<(), String> {
+  let cli = parse_cli();
+  let scale = if cli.smoke {
+    Scale::smoke()
+  } else {
+    Scale::full()
+  };
+  let report = if cli.live {
+    let pd = env::var("ANYDB_BENCH_PD")
+      .map_err(|_| String::from("ANYDB_BENCH_PD must name a PD endpoint when --live is set"))?;
+    let rt = RuntimeBuilder::new()
+      .build()
+      .map_err(|err| format!("runtime: {err}"))?;
+    let mut report = BenchReport::new("anydb live benchmark suite", "live", true);
+    rt.block_on(live::run(&mut report, scale, &pd))
+      .map_err(|err| format!("live benchmark: {err}"))?;
+    report
+  } else {
+    let rt = MockRuntime::new().map_err(|err| format!("mock runtime: {err}"))?;
+    rt.block_on(run_all(scale, cli.smoke))
+      .map_err(|err| format!("benchmark: {err}"))?
+  };
+  let stdout = io::stdout();
+  let mut out = BufWriter::new(stdout.lock());
+  match cli.format {
+    Format::Json => {
+      let json = report.to_json().map_err(|err| err.to_string())?;
+      writeln!(out, "{json}").map_err(|err| format!("stdout: {err}"))?;
+    }
+    Format::Markdown => {
+      write!(out, "{}", report.to_markdown()).map_err(|err| format!("stdout: {err}"))?;
+    }
+  }
+  out.flush().map_err(|err| format!("stdout: {err}"))?;
+  if let Some(base) = cli.out.as_deref() {
+    let (json_path, md_path) =
+      persist(base, &report).map_err(|err| format!("write {base}: {err}"))?;
+    let mut err_out = BufWriter::new(io::stderr());
+    let _ = writeln!(err_out, "wrote {json_path} and {md_path}");
+  }
+  if !report.passed() {
+    let mut err_out = BufWriter::new(io::stderr());
+    for check in &report.check_li {
+      if !check.passed {
+        let _ = writeln!(err_out, "FAIL {}: {}", check.name, check.detail);
+      }
+    }
+    return Err(String::from("benchmark assertions failed"));
+  }
+  Ok(())
+}
+
+fn main() -> ExitCode {
+  match real_main() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(message) => {
+      let mut out = BufWriter::new(io::stderr());
+      let _ = writeln!(out, "anydb_bench: {message}");
+      let _ = out.flush();
+      ExitCode::FAILURE
+    }
+  }
+}

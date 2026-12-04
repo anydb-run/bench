@@ -1,0 +1,309 @@
+//! Structured benchmark report with Markdown and JSON projections.
+
+use std::{
+  fmt::Write,
+  time::{SystemTime, UNIX_EPOCH},
+};
+
+use sonic_rs::{Array, Object, Value, to_string_pretty};
+use zmij::Buffer as FloatBuffer;
+
+use crate::error::Result;
+
+/// One measured metric.
+#[derive(Debug, Clone)]
+pub struct BenchRow {
+  /// Benchmark dimension.
+  pub dimension: &'static str,
+  /// Metric name.
+  pub metric: &'static str,
+  /// Numeric value.
+  pub value: f64,
+  /// Unit of `value`.
+  pub unit: &'static str,
+  /// Human-readable qualifier.
+  pub note: String,
+}
+
+/// One ablation variant compared with a baseline.
+#[derive(Debug, Clone)]
+pub struct AblationRow {
+  /// Benchmark dimension.
+  pub dimension: &'static str,
+  /// Variant name.
+  pub variant: &'static str,
+  /// Metric name.
+  pub metric: &'static str,
+  /// Numeric value.
+  pub value: f64,
+  /// Unit of `value`.
+  pub unit: &'static str,
+  /// Ratio against the baseline, or `1.0` for the baseline row.
+  pub ratio: f64,
+  /// Whether this row is the baseline.
+  pub baseline: bool,
+  /// Human-readable qualifier.
+  pub note: String,
+}
+
+/// One ablation row to append to a [`BenchReport`].
+#[derive(Debug, Clone, Copy)]
+pub struct AblationSpec<'a> {
+  /// Benchmark dimension.
+  pub dimension: &'static str,
+  /// Variant name.
+  pub variant: &'static str,
+  /// Metric name.
+  pub metric: &'static str,
+  /// Numeric value.
+  pub value: f64,
+  /// Unit of `value`.
+  pub unit: &'static str,
+  /// Value of the baseline variant for the same metric.
+  pub baseline: f64,
+  /// Human-readable qualifier.
+  pub note: &'a str,
+}
+
+/// One correctness or budget assertion.
+#[derive(Debug, Clone)]
+pub struct CheckRow {
+  /// Assertion name.
+  pub name: &'static str,
+  /// Whether the assertion passed.
+  pub passed: bool,
+  /// Measured evidence.
+  pub detail: String,
+}
+
+/// Complete run report.
+#[derive(Debug, Clone, Default)]
+pub struct BenchReport {
+  /// Report title.
+  pub title: String,
+  /// `smoke` or `full`.
+  pub mode: String,
+  /// Unix timestamp of the run.
+  pub generated_unix_s: u64,
+  /// Measured metrics.
+  pub row_li: Vec<BenchRow>,
+  /// Ablation comparison rows.
+  pub ablation_li: Vec<AblationRow>,
+  /// Assertions executed by the run.
+  pub check_li: Vec<CheckRow>,
+  /// `true` when the harness used live endpoints instead of the mock.
+  pub live: bool,
+}
+
+/// Encodes one finite float, keeping the document valid for a non-finite input.
+fn float_value(value: f64) -> Value {
+  Value::new_f64(value).unwrap_or_else(Value::new_null)
+}
+
+impl BenchRow {
+  /// Builds the JSON object of one metric.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("dimension", self.dimension);
+    obj.insert("metric", self.metric);
+    obj.insert("value", float_value(self.value));
+    obj.insert("unit", self.unit);
+    obj.insert("note", self.note.as_str());
+    obj.into_value()
+  }
+}
+
+impl AblationRow {
+  /// Builds the JSON object of one ablation variant.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("dimension", self.dimension);
+    obj.insert("variant", self.variant);
+    obj.insert("metric", self.metric);
+    obj.insert("value", float_value(self.value));
+    obj.insert("unit", self.unit);
+    obj.insert("ratio", float_value(self.ratio));
+    obj.insert("baseline", self.baseline);
+    obj.insert("note", self.note.as_str());
+    obj.into_value()
+  }
+}
+
+impl CheckRow {
+  /// Builds the JSON object of one assertion.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("name", self.name);
+    obj.insert("passed", self.passed);
+    obj.insert("detail", self.detail.as_str());
+    obj.into_value()
+  }
+}
+
+impl BenchReport {
+  /// Builds the JSON document.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("title", self.title.as_str());
+    obj.insert("mode", self.mode.as_str());
+    obj.insert("generated_unix_s", self.generated_unix_s);
+    obj.insert("live", self.live);
+    let mut row_li = Array::new();
+    for row in &self.row_li {
+      row_li.push(row.to_value());
+    }
+    obj.insert("row_li", row_li);
+    let mut ablation_li = Array::new();
+    for row in &self.ablation_li {
+      ablation_li.push(row.to_value());
+    }
+    obj.insert("ablation_li", ablation_li);
+    let mut check_li = Array::new();
+    for check in &self.check_li {
+      check_li.push(check.to_value());
+    }
+    obj.insert("check_li", check_li);
+    obj.into_value()
+  }
+
+  /// Builds an empty report stamped with the current time.
+  #[must_use]
+  pub fn new(title: impl Into<String>, mode: impl Into<String>, live: bool) -> Self {
+    let generated_unix_s = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map(|dur| dur.as_secs())
+      .unwrap_or_default();
+    Self {
+      title: title.into(),
+      mode: mode.into(),
+      generated_unix_s,
+      live,
+      ..Self::default()
+    }
+  }
+
+  /// Appends one metric.
+  pub fn push(
+    &mut self,
+    dimension: &'static str,
+    metric: &'static str,
+    value: f64,
+    unit: &'static str,
+    note: impl Into<String>,
+  ) {
+    self.row_li.push(BenchRow {
+      dimension,
+      metric,
+      value,
+      unit,
+      note: note.into(),
+    });
+  }
+
+  /// Appends one assertion.
+  pub fn check(&mut self, name: &'static str, passed: bool, detail: impl Into<String>) {
+    self.check_li.push(CheckRow {
+      name,
+      passed,
+      detail: detail.into(),
+    });
+  }
+
+  /// Appends one ablation row and records its ratio against the baseline.
+  pub fn push_ablation(&mut self, spec: AblationSpec<'_>) {
+    let ratio = if spec.baseline == 0.0 {
+      1.0
+    } else {
+      spec.value / spec.baseline
+    };
+    self.ablation_li.push(AblationRow {
+      dimension: spec.dimension,
+      variant: spec.variant,
+      metric: spec.metric,
+      value: spec.value,
+      unit: spec.unit,
+      ratio,
+      baseline: (spec.value - spec.baseline).abs() <= f64::EPSILON,
+      note: spec.note.to_owned(),
+    });
+  }
+
+  /// Whether every assertion passed.
+  #[must_use]
+  pub fn passed(&self) -> bool {
+    self.check_li.iter().all(|check| check.passed)
+  }
+
+  /// Renders the report as a Markdown document.
+  #[must_use]
+  pub fn to_markdown(&self) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# {}", self.title);
+    let _ = writeln!(out);
+    let _ = writeln!(
+      out,
+      "- mode: `{}`\n- live: `{}`\n- generated_unix_s: `{}`\n- assertions: `{}/{}`",
+      self.mode,
+      self.live,
+      self.generated_unix_s,
+      self.check_li.iter().filter(|check| check.passed).count(),
+      self.check_li.len()
+    );
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "## Baseline metrics");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "| dimension | metric | value | unit | note |");
+    let _ = writeln!(out, "|---|---|---:|---|---|");
+    let mut fmt = FloatBuffer::new();
+    for row in &self.row_li {
+      let _ = writeln!(
+        out,
+        "| {} | {} | {} | {} | {} |",
+        row.dimension,
+        row.metric,
+        fmt.format(row.value),
+        row.unit,
+        row.note
+      );
+    }
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "## Ablation study");
+    let _ = writeln!(out);
+    let _ = writeln!(
+      out,
+      "| dimension | variant | metric | value | unit | ratio | note |"
+    );
+    let _ = writeln!(out, "|---|---|---|---:|---|---:|---|");
+    for row in &self.ablation_li {
+      let value = fmt.format(row.value).to_owned();
+      let ratio = fmt.format(row.ratio).to_owned();
+      let _ = writeln!(
+        out,
+        "| {} | {} | {} | {} | {} | {} | {} |",
+        row.dimension, row.variant, row.metric, value, row.unit, ratio, row.note
+      );
+    }
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "## Assertions");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "| assertion | status | detail |");
+    let _ = writeln!(out, "|---|---|---|");
+    for check in &self.check_li {
+      let status = if check.passed { "PASS" } else { "FAIL" };
+      let _ = writeln!(out, "| {} | {} | {} |", check.name, status, check.detail);
+    }
+    out
+  }
+
+  /// Renders the report as pretty JSON.
+  ///
+  /// # Errors
+  ///
+  /// Returns a serialization failure.
+  pub fn to_json(&self) -> Result<String> {
+    Ok(to_string_pretty(&self.to_value())?)
+  }
+}
