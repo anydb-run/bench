@@ -1,0 +1,29 @@
+//! Head-to-head `ClickBench` harness for `anydbd` against `tidb-server`.
+//!
+//! The 43 official queries are executed over the PostgreSQL wire on 5432 and
+//! the MySQL wire on 14000. Both targets receive the same deterministic
+//! synthetic `hits` table, so the order-independent checksum of every result
+//! set is directly comparable. Each query contributes one cold sample
+//! (the first execution after seeding) and a warm HDR distribution. Q24 and
+//! Q29, the two heaviest scans, are marked in the report. Q18 has no
+//! deterministic `ORDER BY`, Q19 groups tied bucket counts by minute, Q26
+//! orders by a phrase value shared by several rows, and Q41/Q42 select sparse
+//! hash matches with an `OFFSET`, so those five are compared by row count
+//! instead of by strict checksum.
+
+pub mod checksum;
+pub mod client;
+pub mod config;
+pub mod measure;
+pub mod query;
+pub mod report;
+pub mod run;
+pub mod schema;
+
+pub use checksum::Checksum;
+pub use client::{Client, ClientCfg, QueryOut};
+pub use config::ClickBenchConfig;
+pub use measure::ClickBenchSample;
+pub use query::{ClickBenchQuery, HIGHLIGHT_LI, QUERY_CNT, catalog, query};
+pub use report::{ClickBenchPairRow, ClickBenchParam, ClickBenchReport};
+pub use run::run;

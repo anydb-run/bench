@@ -88,6 +88,37 @@ sysbench 先清表并灌入 `sbtest`，再对两个负载逐线程档位执行�
 
 两端只在数据库驱动与连接参数上不同，仓库、线程、表规模、预热与测量窗口完全一致。计划一致性与输出解析由 `tests/tpcc_sysbench.rs` 覆盖。
 
+## 对标 tidb-server 的 TPC-H 与 ClickBench 分析型运行器
+
+`cargo run -p anydb_bench --bin analytic` 在同一套 TiKV 9 / PD 集群上，对 `anydbd`（5432）与 `tidb-server`（14000）执行相同的 22 条 TPC-H 查询与全部 43 条 ClickBench 查询。
+
+TPC-H 由 `go-tpc tpch` 负责建表、灌数与答案校验。计划先清表并 `prepare --analyze`，再用 `--count 22` 让每条查询恰好执行一次形成冷启动样本，随后按 `--count 22 × 重复次数` 采集热样本，最后清表。规模因子为 1 时每次测量都带 `--check=true`，答案不一致会使报告失败。查询名、多路连接标记与 SQL 方言都由 `go-tpc` 维护。
+
+上游在 PostgreSQL 驱动下仍用 MySQL 的 `date_add` 创建 `revenue0` 视图。运行器在 anydbd 灌数后安装等价的 `date_add(timestamp, interval)` 函数，并在结束时清理该视图与函数；TiDB 自带 `date_add`，无需安装。
+
+ClickBench 使用内置的 PostgreSQL 与 MySQL 简易查询客户端，按官方 43 条查询顺序执行。两端灌入同一份确定性合成 `hits` 表：三角形分桶让每个分组有唯一计数，使带 `LIMIT` 的分组查询在两端返回同一批行；Q20、Q41、Q42 的固定取值也会命中。合成数据用于两端可重复的对照与校验，不代表官方 ClickBench 榜单。每条查询第一次执行记为冷启动，其余重复形成热直方图。结果集先做数值规范化，再用交换律摘要比较，因此浮点格式与并列行顺序不影响结论；Q18 没有 `ORDER BY`、Q19 的分组计数并列、Q26 的排序值被多行共享、Q41 与 Q42 的稀疏哈希匹配带 `OFFSET`，这五条只比较行数。Q24 与 Q29 在报告中标记为高开销扫描。
+
+```bash
+# 两端已启动，快速验证
+cargo run -p anydb_bench --bin analytic -- --smoke
+
+# 先构建 go-tpc，再输出 Markdown 报告
+./docker/build_go_tpc.sh
+cargo run -p anydb_bench --bin analytic -- --out target/analytic
+```
+
+- `--smoke`：TPC-H 每条查询热执行一次；ClickBench 灌 2000 行、每条查询热执行一次。完整运行默认灌 60 万行、每条查询热执行三次。
+- `--tpch-sf` / `--tpch-warm-reps` / `--tpch-no-check`：规模因子、每条查询热执行次数与答案校验开关。
+- `--clickbench-rows` / `--clickbench-chunk` / `--clickbench-warm`：合成行数、单条 `INSERT` 行数与每条查询热执行次数。
+- `--skip-tpch` / `--skip-clickbench`：只执行其中一段。
+- `--build-go-tpc`：构建 `../ref/bench/go_tpc` 到 `--go-tpc` 指定的路径后退出。
+- `--host` / `--anydb-*` / `--tidb-*`：两端连接参数；默认数据库为 `anydb` 与 `test`。
+- `--out` / `--work-dir` / `--keep`：报告基名、TPC-H 原始输出的临时目录与保留开关。
+- `--tpch-keep-data` / `--clickbench-keep-data`：跳过结束时的清表。
+- `--json`：标准输出改为 JSON。
+
+报告写入 `<基名>-tpch.{json,md}` 与 `<基名>-clickbench.{json,md}`。两端只在驱动与连接参数上不同，执行顺序、查询文本、数据与重复次数完全一致；计划一致性、查询目录、校验和与协议解析由 `tests/analytic.rs` 覆盖。
+
 ## 输出开关
 
 - `--smoke`：快速规模，用于回归与 CI。
@@ -178,11 +209,14 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/ycsb/` | go-ycsb 对标计划、HDR 结果解析与配对报告 |
 | `src/tpcc/` | go-tpc TPC-C 计划、直方图解析、严格校验与配对报告 |
 | `src/sysbench/` | sysbench 计划、统计解析与配对报告 |
+| `src/tpch/` | go-tpc TPC-H 计划、测量解析与冷热配对报告 |
+| `src/clickbench/` | 43 条查询、确定性 `hits` 数据、PostgreSQL/MySQL 文本协议客户端、校验和与配对报告 |
 | `src/alloc.rs` | 线程内堆计数分配器 |
 | `src/bin/ycsb.rs` | go-ycsb 实时入口：进程编排、服务启停与 perf 采样 |
 | `src/bin/tpcc_sysbench.rs` | TPC-C 与 sysbench 实时入口：进程编排、服务启停与报告输出 |
+| `src/bin/analytic.rs` | TPC-H 与 ClickBench 实时入口：go-tpc 编排、兼容 shim 与报告输出 |
 | `benches/suite.rs` | 命令行入口与输出 |
-| `tests/` | 九个维度、直方图不变量、序列化、gzip 回环与三种对标工具 |
+| `tests/` | 九个维度、直方图不变量、序列化、gzip 回环与五种对标工具 |
 
 ## 测试
 

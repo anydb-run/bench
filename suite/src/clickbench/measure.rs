@@ -1,0 +1,67 @@
+//! Cold and warm latency collection for one `ClickBench` query.
+
+use std::time::Instant;
+
+use crate::{
+  clickbench::{checksum::Checksum, client::Client, query::ClickBenchQuery},
+  error::Result,
+  hist::{Hist, LatSummary},
+  target::Target,
+};
+
+/// One measured query on one target.
+#[derive(Debug, Clone, Copy)]
+pub struct ClickBenchSample {
+  /// Measured endpoint.
+  pub target: Target,
+  /// One-based query number.
+  pub query_index: u8,
+  /// Whether the query is a highlighted heavy scan.
+  pub highlight: bool,
+  /// First execution after seeding, in microseconds.
+  pub cold_us: f64,
+  /// Warm repetition summary in microseconds.
+  pub warm: LatSummary,
+  /// Rows returned by the first execution.
+  pub row_cnt: u64,
+  /// Order-independent checksum of the first execution.
+  pub checksum: Checksum,
+}
+
+/// Runs one query once cold and `warm_cnt` times warm.
+///
+/// # Errors
+///
+/// Returns a query, histogram or checksum failure.
+pub fn measure_query(
+  client: &mut Client,
+  target: Target,
+  query: ClickBenchQuery,
+  warm_cnt: u32,
+) -> Result<ClickBenchSample> {
+  let begin = Instant::now();
+  let out = client.query(query.sql)?;
+  let cold_us = begin.elapsed().as_secs_f64() * 1_000_000.0;
+  let mut checksum = Checksum::default();
+  for row in &out.row_li {
+    checksum.push_row(row);
+  }
+  let row_cnt = out.row_li.len() as u64;
+
+  let mut hist = Hist::new()?;
+  for _ in 0..warm_cnt {
+    let begin = Instant::now();
+    let _ = client.query(query.sql)?;
+    hist.record_duration(begin.elapsed())?;
+  }
+
+  Ok(ClickBenchSample {
+    target,
+    query_index: query.index,
+    highlight: query.highlight,
+    cold_us,
+    warm: hist.summary(),
+    row_cnt,
+    checksum,
+  })
+}

@@ -12,6 +12,12 @@
 //! measurement parsers and reports are deterministic; the live `ycsb` and
 //! `tpcc_sysbench` binaries drive them through `hio` process primitives.
 //!
+//! [`tpch`] drives `go-tpc tpch` with exact cold and warm execution counts.
+//! [`clickbench`] ships the 43 official queries and its own PostgreSQL/MySQL
+//! text-protocol clients, seeds one deterministic `hits` table on both
+//! endpoints, and compares order-independent result checksums. The `analytic`
+//! binary runs both sections.
+//!
 //! ```text
 //! oltp  batch  htap  tenant  cdc  isolation  idle  billing  gzip
 //!          \      \     |      /      |        /      /
@@ -27,6 +33,7 @@ pub mod alloc;
 pub mod batch;
 pub mod billing;
 pub mod cdc;
+pub mod clickbench;
 pub mod datatype;
 pub mod error;
 pub mod gzip;
@@ -42,6 +49,7 @@ pub mod sysbench;
 pub mod target;
 pub mod tenant;
 pub mod tpcc;
+pub mod tpch;
 pub mod work_dir;
 pub mod ycsb;
 

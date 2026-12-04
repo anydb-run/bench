@@ -1,6 +1,7 @@
 //! Error type shared by every benchmark dimension.
 
 use core::result::Result as CoreResult;
+use std::io;
 
 use thiserror::Error;
 
@@ -28,6 +29,12 @@ pub enum Error {
   /// Invalid benchmark input.
   #[error("input: {0}")]
   Input(String),
+  /// Wire-protocol failure of the analytical client.
+  #[error("wire: {0}")]
+  Wire(String),
+  /// Network failure of the analytical client.
+  #[error("net: {0}")]
+  Net(#[from] io::Error),
 }
 
 impl From<sonic_rs::Error> for Error {
