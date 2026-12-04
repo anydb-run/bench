@@ -26,7 +26,7 @@ use std::{
 use anydb_bench::{
   sysbench::{
     DEFAULT_SYSBENCH_SRC, Phase as SysPhase, SysConfig, SysInvocation, SysParam, SysPlan,
-    SysReport, SysSample, SysStat, SysWorkload,
+    SysReport, SysSample, SysStat, SysWorkload, failure_line_li as sys_failure_line_li,
   },
   target::Target,
   tpcc::{
@@ -884,12 +884,13 @@ fn require_sys_clean(outcome: &ProcOutcome, inv: &SysInvocation) -> Result<(), S
 }
 
 /// Rejects a clean exit whose transcript reports a fatal error.
+///
+/// The ignored-error counter is only a failure when positive, and only the
+/// `FATAL:`, `ALERT:` and `ERROR:` prefixes mark a genuine failure; a healthy
+/// summary still prints `ignored errors: 0 (0.00 per sec.)`.
 fn require_sys_no_failure(outcome: &ProcOutcome, inv: &SysInvocation) -> Result<(), String> {
-  let failure = outcome.text.lines().find(|line| {
-    let upper = line.to_ascii_uppercase();
-    upper.contains("FATAL") || upper.contains("ERROR")
-  });
-  if let Some(first) = failure {
+  let failure_li = sys_failure_line_li(&outcome.text);
+  if let Some(first) = failure_li.first() {
     return Err(format!(
       "sysbench {} {} {}T: {first}",
       inv.phase.name(),

@@ -19,7 +19,7 @@ pub use config::{
   DEFAULT_SYSBENCH, DEFAULT_SYSBENCH_LUA_DIR, DEFAULT_SYSBENCH_SRC, Phase, SysConfig,
   SysInvocation, SysPlan,
 };
-pub use measurement::SysStat;
+pub use measurement::{SysStat, failure_line_li};
 pub use report::{SysPairRow, SysParam, SysReport, SysSample};
 pub use workload::SysWorkload;
 

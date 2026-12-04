@@ -11,6 +11,44 @@ use crate::error::{Error, Result};
 /// Header of the cumulative latency histogram block.
 pub const HISTOGRAM_HEADER: &str = "Latency histogram";
 
+/// Prefixes emitted by `sysbench` for genuine failures.
+const FAILURE_PREFIX_LI: [&str; 3] = ["FATAL:", "ALERT:", "ERROR:"];
+
+/// Label of the ignored-error counter in the SQL statistics block.
+const IGNORED_ERROR_LABEL: &str = "ignored errors:";
+
+/// Collects transcript lines that report a genuine `sysbench` failure.
+///
+/// A healthy `prepare` or `warm_up` summary always prints
+/// `ignored errors: 0 (0.00 per sec.)`, so that counter only fails a run when
+/// it is positive. Driver failures carry a `FATAL:` or `ALERT:` prefix and
+/// internal errors an `ERROR:` prefix, while the lowercase statistics label
+/// stays harmless.
+#[must_use]
+pub fn failure_line_li(text: &str) -> Vec<String> {
+  text
+    .lines()
+    .filter(|line| {
+      let line = line.trim();
+      FAILURE_PREFIX_LI
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+        || ignored_error_cnt(line).is_some_and(|cnt| cnt > 0)
+    })
+    .map(str::to_owned)
+    .collect()
+}
+
+/// Parses the ignored-error count of one statistics line.
+fn ignored_error_cnt(line: &str) -> Option<u64> {
+  line
+    .strip_prefix(IGNORED_ERROR_LABEL)?
+    .split_whitespace()
+    .next()?
+    .parse()
+    .ok()
+}
+
 /// Aggregate statistics of one sysbench run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SysStat {

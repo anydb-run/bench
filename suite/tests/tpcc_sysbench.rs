@@ -7,7 +7,7 @@ use anydb_bench::{
   Error,
   sysbench::{
     DEFAULT_SYSBENCH_LUA_DIR, Phase as SysPhase, SysConfig, SysParam, SysPlan, SysReport,
-    SysSample, SysStat, SysWorkload,
+    SysSample, SysStat, SysWorkload, failure_line_li as sys_failure_line_li,
   },
   target::Target,
   tpcc::{
@@ -534,6 +534,47 @@ fn sysbench_measurement_parses_rate_latency_and_histogram() -> TestResult {
   assert!(SysStat::parse("").is_err());
   assert!(SysStat::parse("General statistics:\n").is_err());
   Ok(())
+}
+
+#[test]
+fn sysbench_failure_detector_ignores_zero_errors_and_flags_real_ones() {
+  let prepare_text = "\
+sysbench 1.0.20 (using system LuaJIT 2.1.0-beta3)
+Creating table 'sbtest1'...
+Inserting 10000 records into 'sbtest1'
+Creating secondary indexes on 'sbtest1'...
+
+SQL statistics:
+    queries performed:
+        read:                            0
+        write:                           10000
+        other:                           0
+        total:                           10000
+    ignored errors:                      0      (0.00 per sec.)
+    reconnects:                          0      (0.00 per sec.)
+";
+  for clean in [
+    sysbench_text(1_000, 199.95, 7.5),
+    String::from(prepare_text),
+  ] {
+    assert!(
+      sys_failure_line_li(&clean).is_empty(),
+      "healthy transcript must not report a failure"
+    );
+  }
+
+  let clean = sysbench_text(1_000, 199.95, 7.5);
+  for marker in [
+    r#"FATAL: database "sbtest" does not exist"#,
+    "ALERT: wrong number of parameters in prepared statement",
+    "ERROR: exiting mysql_drv_execute(), uninitialized statement",
+    "    ignored errors:                      3      (1.50 per sec.)",
+  ] {
+    let text = format!("{clean}{marker}\n");
+    let failure_li = sys_failure_line_li(&text);
+    assert_eq!(failure_li.len(), 1, "marker {marker}");
+    assert!(failure_li[0].contains(marker.trim()));
+  }
 }
 
 #[test]
