@@ -19,6 +19,17 @@ use crate::{
   ycsb::{GO_YCSB_VERSION, Measurement, OpLatency, Target, Workload},
 };
 
+/// Shared workload sizing parameters attached to a measured sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunParam {
+  /// Rows loaded before measurement.
+  pub record_cnt: u64,
+  /// Target operations per measured run.
+  pub op_cnt: u64,
+  /// Warm-up window in seconds.
+  pub warmup_s: u64,
+}
+
 /// One measured target sample.
 #[derive(Debug, Clone)]
 pub struct Sample {
@@ -34,6 +45,8 @@ pub struct Sample {
   pub op_li: Vec<OpLatency>,
   /// Measurement file of this run.
   pub output_path: String,
+  /// Shared workload sizing parameters recorded by the runner.
+  pub param: Option<RunParam>,
 }
 
 impl Sample {
@@ -57,7 +70,15 @@ impl Sample {
       total,
       op_li: measurement.op_li,
       output_path,
+      param: None,
     })
+  }
+
+  /// Attaches the shared workload sizing parameters of this invocation.
+  #[must_use]
+  pub const fn with_run_param(mut self, param: RunParam) -> Self {
+    self.param = Some(param);
+    self
   }
 }
 
@@ -142,32 +163,58 @@ impl YcsbReport {
     }
     let workload = anydb.workload;
     let thread_cnt = anydb.thread_cnt;
-    let sample_ok = anydb.total.count == self.op_cnt && tidb.total.count == self.op_cnt;
+    // Upstream go-ycsb discards warm-up operations from TOTAL.Count and
+    // records multiple DB calls per RMW transaction, so TOTAL.Count does not
+    // equal operationcount; require both targets to emit positive samples.
+    let sample_ok = anydb.total.count > 0 && tidb.total.count > 0;
     self.check(
-      "identical_operation_count",
+      "measured_operation_count",
       sample_ok,
       format!(
-        "{} {}T: anydbd {}, tidb-server {}, expected {}",
+        "{} {}T: anydbd {}, tidb-server {}",
         workload.name(),
         thread_cnt,
         anydb.total.count,
-        tidb.total.count,
-        self.op_cnt
+        tidb.total.count
       ),
     );
-    let error_cnt = anydb
-      .op_li
-      .iter()
-      .chain(tidb.op_li.iter())
-      .filter(|row| row.is_error())
-      .count();
+    let mut error_row_cnt = 0_usize;
+    let mut error_op_cnt = 0_u64;
+    for row in anydb.op_li.iter().chain(tidb.op_li.iter()) {
+      if row.is_error() {
+        error_row_cnt += 1;
+        error_op_cnt += row.count;
+      }
+    }
     self.check(
       "no_operation_error",
-      error_cnt == 0,
+      error_row_cnt == 0 && error_op_cnt == 0,
       format!(
-        "{} {}T: {error_cnt} error rows",
+        "{} {}T: {error_row_cnt} error rows, {error_op_cnt} failed ops",
         workload.name(),
         thread_cnt
+      ),
+    );
+    let expected_param = RunParam {
+      record_cnt: self.record_cnt,
+      op_cnt: self.op_cnt,
+      warmup_s: self.warmup_s,
+    };
+    let config_ok = match (anydb.param, tidb.param) {
+      (Some(left), Some(right)) => left == right && left == expected_param,
+      (None, None) => true,
+      _ => false,
+    };
+    self.check(
+      "identical_workload_config",
+      config_ok,
+      format!(
+        "{} {}T: record_cnt={}, op_cnt={}, warmup_s={}",
+        workload.name(),
+        thread_cnt,
+        self.record_cnt,
+        self.op_cnt,
+        self.warmup_s
       ),
     );
     self.row_li.push(PairRow {

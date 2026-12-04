@@ -24,8 +24,8 @@ pub mod workload;
 
 pub use cleanup::WorkDir;
 pub use measurement::{Measurement, OpLatency};
-pub use plan::{Invocation, Phase, Plan, YcsbConfig};
-pub use report::{PairRow, Sample, YcsbReport};
+pub use plan::{Invocation, Phase, Plan, YcsbConfig, build_go_ycsb_arg_li};
+pub use report::{PairRow, RunParam, Sample, YcsbReport};
 pub use target::Target;
 pub use workload::Workload;
 

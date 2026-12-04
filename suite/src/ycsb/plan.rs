@@ -13,7 +13,9 @@ use crate::{
 };
 
 /// Default `go-ycsb` binary built from `../ref/bench/go_ycsb`.
-pub const DEFAULT_GO_YCSB: &str = "../ref/bench/go_ycsb/bin/go-ycsb";
+pub const DEFAULT_GO_YCSB: &str = "bin/go-ycsb";
+/// Default upstream `go-ycsb` source directory.
+pub const DEFAULT_GO_YCSB_SRC: &str = "../ref/bench/go_ycsb";
 /// Default upstream workload property directory.
 pub const DEFAULT_WORKLOAD_DIR: &str = "../ref/bench/go_ycsb/workloads";
 /// Lowest compared thread count.
@@ -34,8 +36,8 @@ pub const FULL_WARMUP_S: u64 = 30;
 pub const SMOKE_RECORD_CNT: u64 = 10_000;
 /// Smoke measured operations per invocation.
 pub const SMOKE_OP_CNT: u64 = 20_000;
-/// Smoke warm-up seconds excluded from the histograms.
-pub const SMOKE_WARMUP_S: u64 = 2;
+/// Smoke warm-up seconds kept short so warm-up never exhausts `SMOKE_OP_CNT`.
+pub const SMOKE_WARMUP_S: u64 = 1;
 /// Fixed YCSB field count.
 pub const DEFAULT_FIELD_CNT: u64 = 10;
 /// Fixed YCSB field width in bytes.
@@ -44,10 +46,16 @@ pub const DEFAULT_FIELD_LEN: u64 = 100;
 pub const DEFAULT_TABLE: &str = "usertable";
 /// Default loopback host shared by both servers.
 pub const DEFAULT_HOST: &str = "127.0.0.1";
-/// Default database created by the operator.
-pub const DEFAULT_DB: &str = "ycsb";
-/// Default login user.
-pub const DEFAULT_USER: &str = "root";
+/// Default `anydbd` database seeded on bootstrap.
+pub const DEFAULT_ANYDB_DB: &str = "anydb";
+/// Default `anydbd` login role seeded on bootstrap.
+pub const DEFAULT_ANYDB_USER: &str = "anydb";
+/// Default `anydbd` password when `ANYDB_PASSWORD` is unset.
+pub const DEFAULT_ANYDB_PASSWORD: &str = "secret";
+/// Default `tidb-server` database present on bootstrap.
+pub const DEFAULT_TIDB_DB: &str = "test";
+/// Default `tidb-server` login user.
+pub const DEFAULT_TIDB_USER: &str = "root";
 /// Default request distribution, matching the upstream workload files.
 pub const DEFAULT_REQUEST_DISTRIBUTION: &str = "uniform";
 
@@ -64,12 +72,18 @@ pub struct YcsbConfig {
   pub anydb_port: u16,
   /// `tidb-server` wire port.
   pub tidb_port: u16,
-  /// Database name.
-  pub db: String,
-  /// Login user.
-  pub user: String,
-  /// Login password.
-  pub password: String,
+  /// `anydbd` database name.
+  pub anydb_db: String,
+  /// `anydbd` login user.
+  pub anydb_user: String,
+  /// `anydbd` login password.
+  pub anydb_password: String,
+  /// `tidb-server` database name.
+  pub tidb_db: String,
+  /// `tidb-server` login user.
+  pub tidb_user: String,
+  /// `tidb-server` login password.
+  pub tidb_password: String,
   /// Table name.
   pub table: String,
   /// Rows loaded before the measured phase.
@@ -102,9 +116,12 @@ impl YcsbConfig {
       host: String::from(DEFAULT_HOST),
       anydb_port: Target::AnyDb.port(),
       tidb_port: Target::TiDb.port(),
-      db: String::from(DEFAULT_DB),
-      user: String::from(DEFAULT_USER),
-      password: String::new(),
+      anydb_db: String::from(DEFAULT_ANYDB_DB),
+      anydb_user: String::from(DEFAULT_ANYDB_USER),
+      anydb_password: String::from(DEFAULT_ANYDB_PASSWORD),
+      tidb_db: String::from(DEFAULT_TIDB_DB),
+      tidb_user: String::from(DEFAULT_TIDB_USER),
+      tidb_password: String::new(),
       table: String::from(DEFAULT_TABLE),
       record_cnt: SMOKE_RECORD_CNT,
       op_cnt: SMOKE_OP_CNT,
@@ -140,6 +157,33 @@ impl YcsbConfig {
     }
   }
 
+  /// Database name of `target`.
+  #[inline]
+  pub fn db(&self, target: Target) -> &str {
+    match target {
+      Target::AnyDb => &self.anydb_db,
+      Target::TiDb => &self.tidb_db,
+    }
+  }
+
+  /// Login user of `target`.
+  #[inline]
+  pub fn user(&self, target: Target) -> &str {
+    match target {
+      Target::AnyDb => &self.anydb_user,
+      Target::TiDb => &self.tidb_user,
+    }
+  }
+
+  /// Login password of `target`.
+  #[inline]
+  pub fn password(&self, target: Target) -> &str {
+    match target {
+      Target::AnyDb => &self.anydb_password,
+      Target::TiDb => &self.tidb_password,
+    }
+  }
+
   /// Upstream property file of `workload`.
   #[inline]
   pub fn workload_path(&self, workload: Workload) -> PathBuf {
@@ -155,8 +199,10 @@ impl YcsbConfig {
   pub fn validate(&self) -> Result<()> {
     for (name, value) in [
       ("host", self.host.as_str()),
-      ("db", self.db.as_str()),
-      ("user", self.user.as_str()),
+      ("anydb_db", self.anydb_db.as_str()),
+      ("anydb_user", self.anydb_user.as_str()),
+      ("tidb_db", self.tidb_db.as_str()),
+      ("tidb_user", self.tidb_user.as_str()),
       ("table", self.table.as_str()),
       ("request_distribution", self.request_distribution.as_str()),
     ] {
@@ -379,6 +425,65 @@ impl Plan {
     out_li
   }
 
+  /// Verifies that every paired invocation shares identical workload, thread,
+  /// record, operation and warm-up parameters across both targets.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error when any pair differs beyond connection keys.
+  pub fn verify_pair_parity(&self, out_dir: &Path) -> Result<()> {
+    let inv_li = self.invocation_li(out_dir);
+    let expected_record = format!("recordcount={}", self.record_cnt);
+    let expected_op = format!("operationcount={}", self.op_cnt);
+    let expected_warmup = format!("warmuptime={}", self.warmup_s);
+    for pair in inv_li.chunks_exact(2) {
+      let [anydb, tidb] = pair else {
+        continue;
+      };
+      if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+        return Err(Error::Input(String::from(
+          "plan pair target order mismatch",
+        )));
+      }
+      if anydb.phase != tidb.phase
+        || anydb.workload != tidb.workload
+        || anydb.thread_cnt != tidb.thread_cnt
+      {
+        return Err(Error::Input(format!(
+          "plan pair metadata mismatch on {} {}",
+          anydb.workload.name(),
+          anydb.phase.name()
+        )));
+      }
+      let anydb_fp = anydb.workload_fingerprint();
+      let tidb_fp = tidb.workload_fingerprint();
+      if anydb_fp != tidb_fp {
+        return Err(Error::Input(format!(
+          "plan pair workload parameters differ on {} {}",
+          anydb.workload.name(),
+          anydb.phase.name()
+        )));
+      }
+      let expected_thread = format!("threadcount={}", anydb.thread_cnt);
+      if !anydb_fp.contains(&expected_record)
+        || !anydb_fp.contains(&expected_op)
+        || !anydb_fp.contains(&expected_thread)
+      {
+        return Err(Error::Input(format!(
+          "plan pair missing record, operation or thread count on {}",
+          anydb.workload.name()
+        )));
+      }
+      if anydb.phase == Phase::Run && !anydb_fp.contains(&expected_warmup) {
+        return Err(Error::Input(format!(
+          "plan pair missing warm-up window on {}",
+          anydb.workload.name()
+        )));
+      }
+    }
+    Ok(())
+  }
+
   /// Builds the schema-load invocation.
   fn load_invocation(&self, target: Target, workload: Workload, out_dir: &Path) -> Invocation {
     let thread_cnt = self.config.load_thread_cnt;
@@ -434,9 +539,9 @@ impl Plan {
     let key_li = target.key_li();
     push_prop(&mut arg_li, key_li[0], &config.host);
     push_prop(&mut arg_li, key_li[1], &config.port(target).to_string());
-    push_prop(&mut arg_li, key_li[2], &config.user);
-    push_prop(&mut arg_li, key_li[3], &config.password);
-    push_prop(&mut arg_li, key_li[4], &config.db);
+    push_prop(&mut arg_li, key_li[2], config.user(target));
+    push_prop(&mut arg_li, key_li[3], config.password(target));
+    push_prop(&mut arg_li, key_li[4], config.db(target));
     for &(key, value) in target.extra_li() {
       push_prop(&mut arg_li, key, value);
     }
@@ -489,4 +594,17 @@ fn output_file_name(target: Target, workload: Workload, phase: Phase, thread_cnt
 fn push_prop(arg_li: &mut Vec<String>, key: &str, value: &str) {
   arg_li.push(String::from("-p"));
   arg_li.push(format!("{key}={value}"));
+}
+
+/// Builds the `go build` argument list compiling `src_dir` into `out_bin`.
+#[must_use]
+pub fn build_go_ycsb_arg_li(src_dir: &Path, out_bin: &Path) -> Vec<String> {
+  vec![
+    String::from("build"),
+    String::from("-C"),
+    src_dir.to_string_lossy().into_owned(),
+    String::from("-o"),
+    out_bin.to_string_lossy().into_owned(),
+    String::from("./cmd/go-ycsb"),
+  ]
 }

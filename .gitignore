@@ -11,6 +11,8 @@ perf.data*
 /sh/
 /skill/*
 /git/
+/bin/
+/dataset/
 /docker/data/
 .DS_Store
 *.swp
