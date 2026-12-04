@@ -7,9 +7,10 @@
 //! `ANYDB_BENCH_LIVE=1` selects the live endpoint path in the binary; the
 //! mock path stays the reproducible default.
 //!
-//! [`ycsb`] adds the head-to-head `go-ycsb` comparison against `tidb-server`.
-//! Its plan, measurement parser and report are deterministic; the live
-//! `ycsb` binary drives them through `hio` process primitives.
+//! [`ycsb`], [`tpcc`] and [`sysbench`] add head-to-head comparisons against
+//! `tidb-server`: `go-ycsb`, `go-tpc` TPC-C and sysbench. Their plans,
+//! measurement parsers and reports are deterministic; the live `ycsb` and
+//! `tpcc_sysbench` binaries drive them through `hio` process primitives.
 //!
 //! ```text
 //! oltp  batch  htap  tenant  cdc  isolation  idle  billing  gzip
@@ -37,7 +38,11 @@ pub mod live;
 pub mod oltp;
 pub mod report;
 pub mod scale;
+pub mod sysbench;
+pub mod target;
 pub mod tenant;
+pub mod tpcc;
+pub mod work_dir;
 pub mod ycsb;
 
 pub use error::{Error, Result};

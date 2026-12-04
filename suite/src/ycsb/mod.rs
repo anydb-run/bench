@@ -15,19 +15,17 @@
 //! [`WorkDir`] owns the per-run temporary directory so no `/tmp` artifact
 //! survives a failed run.
 
-pub mod cleanup;
 pub mod measurement;
 pub mod plan;
 pub mod report;
-pub mod target;
 pub mod workload;
 
-pub use cleanup::WorkDir;
 pub use measurement::{Measurement, OpLatency};
 pub use plan::{Invocation, Phase, Plan, YcsbConfig, build_go_ycsb_arg_li};
 pub use report::{PairRow, RunParam, Sample, YcsbReport};
-pub use target::Target;
 pub use workload::Workload;
+
+pub use crate::{target::Target, work_dir::WorkDir};
 
 /// Upstream `go-ycsb` release used by every comparison.
 pub const GO_YCSB_VERSION: &str = "v1.0.3";

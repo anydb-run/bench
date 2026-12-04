@@ -22,6 +22,11 @@ name = "ycsb"
 bench = false
 test = false
 
+[[bin]]
+name = "tpcc_sysbench"
+bench = false
+test = false
+
 [[bench]]
 name = "suite"
 harness = false

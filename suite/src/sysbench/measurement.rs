@@ -1,0 +1,182 @@
+//! Parser for the aggregate statistics block printed by `sysbench`.
+//!
+//! `sysbench oltp_read_write ... run` writes a general block with the event
+//! count, a SQL block with transaction and query rates, a latency block with
+//! the configured percentile, and, with `--histogram=on`, a cumulative latency
+//! histogram. [`SysStat`] keeps the transaction and query rates, the error and
+//! reconnect counters, and the p50/p99 latencies.
+
+use crate::error::{Error, Result};
+
+/// Header of the cumulative latency histogram block.
+pub const HISTOGRAM_HEADER: &str = "Latency histogram";
+
+/// Aggregate statistics of one sysbench run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SysStat {
+  /// Measured wall time in seconds.
+  pub total_time_s: f64,
+  /// Completed events.
+  pub event_cnt: u64,
+  /// Transactions per second.
+  pub txn_per_s: f64,
+  /// Executed queries.
+  pub query_cnt: u64,
+  /// Queries per second.
+  pub query_per_s: f64,
+  /// Ignored errors.
+  pub ignored_error_cnt: u64,
+  /// Reconnects.
+  pub reconnect_cnt: u64,
+  /// Minimum latency in milliseconds.
+  pub min_ms: f64,
+  /// Mean latency in milliseconds.
+  pub avg_ms: f64,
+  /// Maximum latency in milliseconds.
+  pub max_ms: f64,
+  /// Requested percentile latency in milliseconds.
+  pub p99_ms: f64,
+  /// Median latency estimated from the cumulative histogram.
+  pub p50_ms: Option<f64>,
+}
+
+impl SysStat {
+  /// Parses the aggregate statistics of one transcript.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error when a required block or field is missing.
+  pub fn parse(text: &str) -> Result<Self> {
+    let total_time_s = parse_suffix_f64(text, "total time:", "s")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks total time")))?;
+    let event_cnt = parse_u64_after(text, "total number of events:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks total events")))?;
+    let (_, txn_per_s) = parse_rate_line(text, "transactions:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks transactions")))?;
+    let (query_cnt, query_per_s) = parse_rate_line(text, "queries:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks queries")))?;
+    let ignored_error_cnt = parse_u64_after(text, "ignored errors:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks ignored errors")))?;
+    let reconnect_cnt = parse_u64_after(text, "reconnects:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks reconnects")))?;
+    let min_ms = parse_f64_after(text, "min:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks minimum latency")))?;
+    let avg_ms = parse_f64_after(text, "avg:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks average latency")))?;
+    let max_ms = parse_f64_after(text, "max:")
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks maximum latency")))?;
+    let p99_ms = parse_percentile(text)
+      .or_else(|| histogram_p50(text))
+      .ok_or_else(|| Error::Input(String::from("sysbench lacks percentile latency")))?;
+    Ok(Self {
+      total_time_s,
+      event_cnt,
+      txn_per_s,
+      query_cnt,
+      query_per_s,
+      ignored_error_cnt,
+      reconnect_cnt,
+      min_ms,
+      avg_ms,
+      max_ms,
+      p99_ms,
+      p50_ms: histogram_p50(text),
+    })
+  }
+}
+
+/// Parses a `label value<suffix>` line.
+fn parse_suffix_f64(text: &str, label: &str, suffix: &str) -> Option<f64> {
+  text.lines().find_map(|line| {
+    let rest = line.trim().strip_prefix(label)?.trim();
+    rest.strip_suffix(suffix)?.trim().parse().ok()
+  })
+}
+
+/// Parses an unsigned value after `label`.
+fn parse_u64_after(text: &str, label: &str) -> Option<u64> {
+  text.lines().find_map(|line| {
+    line
+      .trim()
+      .strip_prefix(label)?
+      .split_whitespace()
+      .next()?
+      .parse()
+      .ok()
+  })
+}
+
+/// Parses a floating-point value after `label`.
+fn parse_f64_after(text: &str, label: &str) -> Option<f64> {
+  text.lines().find_map(|line| {
+    line
+      .trim()
+      .strip_prefix(label)?
+      .split_whitespace()
+      .next()?
+      .parse()
+      .ok()
+  })
+}
+
+/// Parses a `label count (rate per sec.)` line and returns count and rate.
+fn parse_rate_line(text: &str, label: &str) -> Option<(u64, f64)> {
+  text.lines().find_map(|line| {
+    let rest = line.trim().strip_prefix(label)?.trim();
+    let mut token_iter = rest.split_whitespace();
+    let count = token_iter.next()?.parse().ok()?;
+    let rate = token_iter.next()?.trim_start_matches('(').parse().ok()?;
+    Some((count, rate))
+  })
+}
+
+/// Parses the requested percentile latency after its `99th percentile:` label.
+fn parse_percentile(text: &str) -> Option<f64> {
+  text.lines().find_map(|line| {
+    let (_, value) = line.trim().rsplit_once("percentile:")?;
+    value.trim().parse().ok()
+  })
+}
+
+/// Estimates the median from the cumulative latency histogram.
+fn histogram_p50(text: &str) -> Option<f64> {
+  let mut in_histogram = false;
+  let mut row_seen = false;
+  let mut sample_li: Vec<(f64, u64)> = Vec::new();
+  for line in text.lines() {
+    let trimmed = line.trim();
+    if trimmed.starts_with(HISTOGRAM_HEADER) {
+      in_histogram = true;
+      continue;
+    }
+    if !in_histogram {
+      continue;
+    }
+    if trimmed.is_empty() {
+      if row_seen {
+        break;
+      }
+      continue;
+    }
+    if trimmed.starts_with("value") {
+      continue;
+    }
+    let mut token_iter = trimmed.split_whitespace();
+    let (Some(value), Some(_), Some(count)) =
+      (token_iter.next(), token_iter.next(), token_iter.next())
+    else {
+      continue;
+    };
+    let (Ok(value), Ok(count)) = (value.parse::<f64>(), count.parse::<u64>()) else {
+      continue;
+    };
+    row_seen = true;
+    sample_li.push((value, count));
+  }
+  let total = sample_li.last().map(|(_, count)| *count)?;
+  let target = total.div_ceil(2);
+  sample_li
+    .iter()
+    .find(|(_, count)| *count >= target)
+    .map(|(value, _)| *value)
+}

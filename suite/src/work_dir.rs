@@ -1,4 +1,4 @@
-//! Temporary artifact lifecycle for the live runner.
+//! Temporary artifact lifecycle for the live runners.
 //!
 //! A [`WorkDir`] removes its directory on drop unless it was explicitly kept,
 //! so a failed load or a panicking benchmark never leaves measurement files or

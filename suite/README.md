@@ -51,6 +51,43 @@ cargo run -p anydb_bench --bin ycsb -- \
 
 两端只在数据库驱动与连接属性上不同，`recordcount`、`operationcount`、字段宽度、表名、预热时间与每个线程档位完全一致；计划生成与结果解析由 `tests/ycsb.rs` 覆盖。
 
+## 对标 tidb-server 的 TPC-C 与 sysbench 运行器
+
+`cargo run -p anydb_bench --bin tpcc_sysbench` 在同一套 TiKV 9 / PD 集群上，用相同参数分别驱动 `anydbd`（5432）与 `tidb-server`（14000）。默认执行 `go-tpc` TPC-C 的 1 仓与 10 仓两档，再执行 `sysbench` 的 `oltp_read_write` 与 `oltp_point_select`。
+
+与 go-ycsb 运行器相同，运行前需在两端创建数据库并授予登录用户建表与读写权限。`sysbench` 构建需要 `libpq` 与 MySQL 客户端开发库；只比较其中一端时可调整 `SYSBENCH_CONFIGURE_ARGS`。
+
+```bash
+# 构建上游工具
+./docker/build_go_tpc.sh
+./docker/build_sysbench.sh
+
+# 两端已启动，快速验证
+cargo run -p anydb_bench --bin tpcc_sysbench -- --smoke
+
+# 由运行器拉起服务，结束后回收子进程
+cargo run -p anydb_bench --bin tpcc_sysbench -- \
+  --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' \
+  --tidb-cmd '../tidb/bin/tidb-server -P 14000'
+```
+
+TPC-C 每档先清表并灌仓，再按线程档位执行一次丢弃的预热与一次正式测量，最后对两端分别执行 `go-tpc tpcc check --check-all`。上游在校验失败时仍以零状态退出，因此运行器逐行检查输出：每个仓库必须覆盖全部十二条一致性条件且不得出现 `failed` 或 `panic`。测量输出解析 `NEW_ORDER` 与 `PAYMENT` 的 p50/p99，并与 tpmC 一起输出配对报告。
+
+sysbench 先清表并灌入 `sbtest`，再对两个负载逐线程档位执行预热与正式测量。运行器解析事务与查询吞吐、忽略错误、重连次数、平均值与 p99，并从累计延迟直方图估算 p50。
+
+报告写入 `<基名>-tpcc.{json,md}` 与 `<基名>-sysbench.{json,md}`，同时打印到标准输出。
+
+- `--warehouses` / `--threads` / `--warmup` / `--time`：仓库列表、线程列表、预热秒数与测量秒数；列表必须严格递增。
+- `--tables` / `--table-size`：sysbench 表数与每表行数。
+- `--sysbench-workloads`：逗号分隔的 `oltp_read_write,oltp_point_select` 子集。
+- `--sysbench-lua-dir`：指向 `../ref/bench/sysbench/src/lua`；运行器通过 `LUA_PATH` 传给子进程。
+- `--skip-tpcc` / `--skip-sysbench`：只执行其中一段。
+- `--build-go-tpc` / `--build-sysbench`：先构建对应工具。
+- `--out` / `--work-dir` / `--keep`：报告基名、原始输出的临时目录与保留开关。
+- `--anydbd-cmd` / `--tidb-cmd`：由运行器启动并在结束时停止的服务命令；未给出时要求端口已有服务。
+
+两端只在数据库驱动与连接参数上不同，仓库、线程、表规模、预热与测量窗口完全一致。计划一致性与输出解析由 `tests/tpcc_sysbench.rs` 覆盖。
+
 ## 输出开关
 
 - `--smoke`：快速规模，用于回归与 CI。
@@ -136,11 +173,16 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/billing.rs` | 虚拟视图投影与角色钳制 |
 | `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
 | `src/live.rs` | 真实 PD 端点的 SQL 路径 |
-| `src/ycsb/` | 对标计划、HDR 结果解析、配对报告与临时目录清理 |
+| `src/target.rs` | 对标端点：名称、端口与线协议 |
+| `src/work_dir.rs` | 每次运行的临时目录生命周期 |
+| `src/ycsb/` | go-ycsb 对标计划、HDR 结果解析与配对报告 |
+| `src/tpcc/` | go-tpc TPC-C 计划、直方图解析、严格校验与配对报告 |
+| `src/sysbench/` | sysbench 计划、统计解析与配对报告 |
 | `src/alloc.rs` | 线程内堆计数分配器 |
 | `src/bin/ycsb.rs` | go-ycsb 实时入口：进程编排、服务启停与 perf 采样 |
+| `src/bin/tpcc_sysbench.rs` | TPC-C 与 sysbench 实时入口：进程编排、服务启停与报告输出 |
 | `benches/suite.rs` | 命令行入口与输出 |
-| `tests/` | 九个维度、直方图不变量、序列化、gzip 回环与 go-ycsb 对标 |
+| `tests/` | 九个维度、直方图不变量、序列化、gzip 回环与三种对标工具 |
 
 ## 测试
 

@@ -96,8 +96,35 @@ pub struct BenchReport {
 }
 
 /// Encodes one finite float, keeping the document valid for a non-finite input.
-fn float_value(value: f64) -> Value {
+pub(crate) fn float_value(value: f64) -> Value {
   Value::new_f64(value).unwrap_or_else(Value::new_null)
+}
+
+/// Formats an optional float, or `n/a` when the sample is absent.
+pub(crate) fn fmt_opt(fmt: &mut FloatBuffer, value: Option<f64>) -> String {
+  value.map_or_else(|| String::from("n/a"), |value| fmt.format(value).to_owned())
+}
+
+/// Builds the JSON array of assertions.
+pub(crate) fn check_value_li(check_li: &[CheckRow]) -> Value {
+  let mut out = Array::new();
+  for check in check_li {
+    out.push(check.to_value());
+  }
+  out.into_value()
+}
+
+/// Writes the Markdown assertion table.
+pub(crate) fn write_check_li(out: &mut String, check_li: &[CheckRow]) {
+  let _ = writeln!(out, "## Assertions");
+  let _ = writeln!(out);
+  let _ = writeln!(out, "| assertion | status | detail |");
+  let _ = writeln!(out, "|---|---|---|");
+  for check in check_li {
+    let status = if check.passed { "PASS" } else { "FAIL" };
+    let _ = writeln!(out, "| {} | {} | {} |", check.name, status, check.detail);
+  }
+  let _ = writeln!(out);
 }
 
 impl BenchRow {
@@ -131,7 +158,7 @@ impl AblationRow {
 
 impl CheckRow {
   /// Builds the JSON object of one assertion.
-  fn to_value(&self) -> Value {
+  pub(crate) fn to_value(&self) -> Value {
     let mut obj = Object::new();
     obj.insert("name", self.name);
     obj.insert("passed", self.passed);
@@ -158,11 +185,7 @@ impl BenchReport {
       ablation_li.push(row.to_value());
     }
     obj.insert("ablation_li", ablation_li);
-    let mut check_li = Array::new();
-    for check in &self.check_li {
-      check_li.push(check.to_value());
-    }
-    obj.insert("check_li", check_li);
+    obj.insert("check_li", check_value_li(&self.check_li));
     obj.into_value()
   }
 
@@ -287,14 +310,7 @@ impl BenchReport {
     }
     let _ = writeln!(out);
 
-    let _ = writeln!(out, "## Assertions");
-    let _ = writeln!(out);
-    let _ = writeln!(out, "| assertion | status | detail |");
-    let _ = writeln!(out, "|---|---|---|");
-    for check in &self.check_li {
-      let status = if check.passed { "PASS" } else { "FAIL" };
-      let _ = writeln!(out, "| {} | {} | {} |", check.name, status, check.detail);
-    }
+    write_check_li(&mut out, &self.check_li);
     out
   }
 

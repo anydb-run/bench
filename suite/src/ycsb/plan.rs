@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{
   error::{Error, Result},
-  ycsb::{Target, Workload},
+  target::Target,
+  ycsb::Workload,
 };
 
 /// Default `go-ycsb` binary built from `../ref/bench/go_ycsb`.
@@ -336,8 +337,8 @@ impl Invocation {
   pub fn workload_fingerprint(&self) -> String {
     let mut skip_li: Vec<&str> = vec!["measurement.output_file"];
     for target in Target::LIST {
-      skip_li.extend(target.key_li());
-      skip_li.extend(target.extra_li().iter().map(|(key, _)| *key));
+      skip_li.extend(ycsb_key_li(target));
+      skip_li.extend(ycsb_extra_li(target).iter().map(|(key, _)| *key));
     }
     let mut out = String::new();
     let mut idx = 0;
@@ -528,7 +529,7 @@ impl Plan {
     let config = &self.config;
     let mut arg_li = Vec::with_capacity(34);
     arg_li.push(String::from(phase.name()));
-    arg_li.push(String::from(target.driver()));
+    arg_li.push(String::from(ycsb_driver(target)));
     arg_li.push(String::from("-P"));
     arg_li.push(
       config
@@ -537,13 +538,13 @@ impl Plan {
         .into_owned(),
     );
 
-    let key_li = target.key_li();
+    let key_li = ycsb_key_li(target);
     push_prop(&mut arg_li, key_li[0], &config.host);
     push_prop(&mut arg_li, key_li[1], &config.port(target).to_string());
     push_prop(&mut arg_li, key_li[2], config.user(target));
     push_prop(&mut arg_li, key_li[3], config.password(target));
     push_prop(&mut arg_li, key_li[4], config.db(target));
-    for &(key, value) in target.extra_li() {
+    for &(key, value) in ycsb_extra_li(target) {
       push_prop(&mut arg_li, key, value);
     }
 
@@ -595,6 +596,35 @@ fn output_file_name(target: Target, workload: Workload, phase: Phase, thread_cnt
 fn push_prop(arg_li: &mut Vec<String>, key: &str, value: &str) {
   arg_li.push(String::from("-p"));
   arg_li.push(format!("{key}={value}"));
+}
+
+/// `go-ycsb` database driver of `target`.
+const fn ycsb_driver(target: Target) -> &'static str {
+  if target.is_pg() { "pg" } else { "mysql" }
+}
+
+/// Connection property keys in host, port, user, password, database order.
+const fn ycsb_key_li(target: Target) -> [&'static str; 5] {
+  if target.is_pg() {
+    ["pg.host", "pg.port", "pg.user", "pg.password", "pg.db"]
+  } else {
+    [
+      "mysql.host",
+      "mysql.port",
+      "mysql.user",
+      "mysql.password",
+      "mysql.db",
+    ]
+  }
+}
+
+/// Driver properties beyond the connection tuple.
+const fn ycsb_extra_li(target: Target) -> &'static [(&'static str, &'static str)] {
+  if target.is_pg() {
+    &[("pg.sslmode", "disable")]
+  } else {
+    &[]
+  }
 }
 
 /// Builds the `go build` argument list compiling `src_dir` into `out_bin`.
