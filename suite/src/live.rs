@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use anydb::{AnyDbConfig, AnyDbInstance};
-use anydb_base::PgDiag;
+use anydb_base::SqlDiag;
 
 use crate::{
   error::{Error, Result},
@@ -34,7 +34,7 @@ pub struct LiveOut {
 }
 
 /// Maps one SPI diagnostic into a benchmark failure.
-fn diag(error: PgDiag) -> Error {
+fn diag(error: SqlDiag) -> Error {
   Error::Input(format!("{} ({})", error.message, error.sqlstate))
 }
 

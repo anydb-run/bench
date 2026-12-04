@@ -96,7 +96,7 @@ path = "../anydb/pg/server"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_parser]
-path = "../anydb/sql/parser"
+path = "../anydb/db/pg/parser"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_catalog]
@@ -120,7 +120,7 @@ path = "../anydb/sql/gen"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_sysview]
-path = "../anydb/sql/sysview"
+path = "../anydb/db/pg/sysview"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_store]
@@ -144,7 +144,47 @@ path = "../anydb/sql/exec"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_plpgsql]
-path = "../anydb/sql/plpgsql"
+path = "../anydb/db/pg/plpgsql"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_err]
+path = "../anydb/db/pg/err"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_binder]
+path = "../anydb/db/pg/binder"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_gen]
+path = "../anydb/db/pg/deparse"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_sql_dialect]
+path = "../anydb/sql/dialect"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_sql_ir]
+path = "../anydb/sql/ir"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_sql_vm]
+path = "../anydb/sql/vm"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_net]
+path = "../anydb/net"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_tenant]
+path = "../anydb/engine/tenant"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_usage]
+path = "../anydb/engine/usage"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_cdc]
+path = "../anydb/engine/cdc"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_trigger]

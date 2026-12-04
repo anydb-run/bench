@@ -38,6 +38,7 @@ dependencies = [
  "anydb_autoid",
  "anydb_base",
  "anydb_catalog",
+ "anydb_cdc",
  "anydb_ddl",
  "anydb_engine_spi",
  "anydb_exec",
@@ -51,6 +52,8 @@ dependencies = [
  "anydb_net",
  "anydb_parser",
  "anydb_partition",
+ "anydb_pg_binder",
+ "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
  "anydb_pg_repl",
@@ -59,9 +62,12 @@ dependencies = [
  "anydb_plpgsql",
  "anydb_plugin",
  "anydb_plugin_spi",
+ "anydb_sql_dialect",
+ "anydb_sql_ir",
  "anydb_store",
  "anydb_sysview",
  "anydb_trigger",
+ "anydb_usage",
  "hio",
  "hio_mesh",
  "hio_sync",
@@ -160,6 +166,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "anydb_cdc"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_engine_spi",
+ "anydb_kv",
+ "hio",
+ "hio_mesh",
+ "hio_sync",
+ "ihash",
+ "thiserror",
+]
+
+[[package]]
 name = "anydb_ddl"
 version = "0.1.0"
 dependencies = [
@@ -179,7 +199,9 @@ name = "anydb_engine_spi"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "hio",
  "hio_sync",
+ "hio_tls",
  "hipstr",
 ]
 
@@ -192,15 +214,14 @@ dependencies = [
  "anydb_catalog",
  "anydb_expr",
  "anydb_fory",
- "anydb_gen",
  "anydb_index",
  "anydb_kv",
  "anydb_kv_proto",
- "anydb_parser",
  "anydb_plan",
  "anydb_plugin_spi",
+ "anydb_sql_dialect",
+ "anydb_sql_ir",
  "anydb_store",
- "anydb_sysview",
  "anydb_tuple",
  "bigdecimal",
  "enum_dispatch",
@@ -327,11 +348,9 @@ name = "anydb_gen"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
- "anydb_catalog",
- "anydb_expr",
- "anydb_parser",
  "anydb_plan",
- "phf",
+ "anydb_sql_dialect",
+ "anydb_sql_ir",
  "thiserror",
 ]
 
@@ -424,6 +443,8 @@ name = "anydb_parser"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "anydb_pg_err",
+ "anydb_sql_ir",
  "hipstr",
  "memchr",
  "phf",
@@ -452,12 +473,47 @@ name = "anydb_pg_abi"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "anydb_pg_err",
  "anydb_plugin_spi",
  "cc",
  "hipstr",
  "ihash",
  "libc",
  "thiserror",
+]
+
+[[package]]
+name = "anydb_pg_binder"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_catalog",
+ "anydb_expr",
+ "anydb_parser",
+ "anydb_plan",
+ "anydb_plugin_spi",
+ "hipstr",
+ "ihash",
+ "phf",
+]
+
+[[package]]
+name = "anydb_pg_err"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+]
+
+[[package]]
+name = "anydb_pg_gen"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_catalog",
+ "anydb_gen",
+ "anydb_parser",
+ "anydb_sql_dialect",
+ "phf",
 ]
 
 [[package]]
@@ -481,6 +537,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_int",
+ "anydb_pg_err",
  "base64 0.23.1",
  "getrandom 0.4.3",
  "hipstr",
@@ -507,10 +564,13 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_cdc",
  "anydb_ddl",
+ "anydb_engine_spi",
  "anydb_fdl",
  "anydb_kv",
  "anydb_kv_proto",
+ "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
  "anydb_pg_spi",
@@ -533,6 +593,7 @@ dependencies = [
  "anydb_engine_spi",
  "anydb_net",
  "anydb_parser",
+ "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
  "anydb_pg_spi",
@@ -552,6 +613,7 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_engine_spi",
+ "anydb_pg_err",
  "anydb_pg_proto",
  "hio_sync",
  "hipstr",
@@ -567,14 +629,13 @@ dependencies = [
  "anydb_catalog",
  "anydb_expr",
  "anydb_index",
- "anydb_parser",
  "anydb_plugin_spi",
+ "anydb_sql_dialect",
+ "anydb_sql_ir",
  "anydb_tuple",
  "hipstr",
  "ihash",
- "phf",
  "smallvec",
- "strum",
  "thiserror",
  "xor_filter",
 ]
@@ -585,6 +646,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_parser",
+ "anydb_pg_err",
  "hio_slab",
  "ihash",
  "log",
@@ -663,6 +725,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "anydb_sql_dialect"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "phf",
+]
+
+[[package]]
+name = "anydb_sql_ir"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "thiserror",
+]
+
+[[package]]
 name = "anydb_store"
 version = "0.1.0"
 dependencies = [
@@ -686,10 +764,15 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_exec",
  "anydb_gen",
  "anydb_parser",
+ "anydb_pg_err",
+ "anydb_pg_gen",
  "anydb_plan",
+ "anydb_sql_dialect",
  "anydb_tuple",
+ "bigdecimal",
  "ihash",
  "phf",
  "thiserror",
@@ -702,6 +785,7 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_fory",
+ "anydb_sql_dialect",
  "hipstr",
  "log",
  "thiserror",
@@ -714,6 +798,18 @@ dependencies = [
  "anydb_base",
  "crc32fast",
  "smallvec",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_usage"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_engine_spi",
+ "anydb_tuple",
+ "hio",
+ "ihash",
  "thiserror",
 ]
 

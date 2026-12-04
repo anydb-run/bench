@@ -4,7 +4,7 @@ use core::{future::Future, hint::spin_loop, slice::from_ref};
 use std::time::{Duration, Instant};
 
 use anydb::{AnyDbConfig, AnyDbInstance};
-use anydb_base::{PgDiag, TimeoutBudget};
+use anydb_base::{SqlDiag, TimeoutBudget};
 use anydb_kv::{
   CommitKind, GetReq, KeyspaceCodec, KvClient, MockCluster, MockTiKvClient, MockTxn, ReadMode,
   TxnCfg, TxnMode,
@@ -236,7 +236,7 @@ async fn batch_get_shape(
 }
 
 /// Maps one PostgreSQL diagnostic into a benchmark failure.
-fn diag(error: PgDiag) -> Error {
+fn diag(error: SqlDiag) -> Error {
   Error::Input(format!("{} ({})", error.message, error.sqlstate))
 }
 
