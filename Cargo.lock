@@ -264,7 +264,6 @@ dependencies = [
  "anydb_fts_core",
  "anydb_int",
  "anydb_tuple",
- "crc32fast",
  "fancy-regex",
  "fastrand",
  "fearless_simd",
