@@ -114,7 +114,6 @@ dependencies = [
  "serde",
  "smallvec",
  "sonic-rs",
- "strum",
  "thiserror",
  "uuid",
  "zmij",
