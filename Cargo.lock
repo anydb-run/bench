@@ -44,6 +44,7 @@ dependencies = [
  "anydb_exec",
  "anydb_expr",
  "anydb_fts",
+ "anydb_fts_core",
  "anydb_gen",
  "anydb_grpc",
  "anydb_index",
@@ -57,7 +58,7 @@ dependencies = [
  "anydb_pg_net",
  "anydb_pg_proto",
  "anydb_pg_repl",
- "anydb_pg_spi",
+ "anydb_pg_server",
  "anydb_plan",
  "anydb_plpgsql",
  "anydb_plugin",
@@ -67,6 +68,7 @@ dependencies = [
  "anydb_store",
  "anydb_sysview",
  "anydb_trigger",
+ "anydb_tuple",
  "anydb_usage",
  "hio",
  "hio_mesh",
@@ -87,7 +89,8 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_kv",
- "anydb_tuple",
+ "anydb_kv_proto",
+ "fastrand",
  "hio",
  "hio_slab",
  "ihash",
@@ -163,6 +166,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_kv",
+ "anydb_kv_proto",
  "anydb_tuple",
  "hio",
  "hio_slab",
@@ -170,7 +174,7 @@ dependencies = [
  "ihash",
  "ipnet",
  "jiff",
- "smallvec",
+ "strum",
  "thiserror",
  "uuid",
 ]
@@ -185,6 +189,7 @@ dependencies = [
  "hio",
  "hio_mesh",
  "hio_sync",
+ "hio_trait",
  "ihash",
  "thiserror",
 ]
@@ -193,14 +198,19 @@ dependencies = [
 name = "anydb_ddl"
 version = "0.1.0"
 dependencies = [
+ "anydb_autoid",
  "anydb_base",
  "anydb_catalog",
+ "anydb_flow",
+ "anydb_grpc",
  "anydb_kv",
+ "anydb_kv_proto",
  "anydb_store",
  "anydb_tuple",
  "hio",
  "hipstr",
  "ihash",
+ "log",
  "thiserror",
 ]
 
@@ -211,7 +221,6 @@ dependencies = [
  "anydb_base",
  "hio",
  "hio_sync",
- "hio_tls",
  "hipstr",
 ]
 
@@ -255,21 +264,19 @@ dependencies = [
  "anydb_fts_core",
  "anydb_int",
  "anydb_tuple",
- "bigdecimal",
  "coarsetime",
  "crc32fast",
  "fancy-regex",
  "fastrand",
  "fearless_simd",
- "hipstr",
  "ihash",
  "ipnet",
  "itoa",
  "jiff",
  "memchr",
- "num-traits",
  "phf",
  "regex",
+ "sha2 0.11.3",
  "smallvec",
  "sonic-rs",
  "strum",
@@ -283,15 +290,11 @@ name = "anydb_fdl"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
- "anydb_int",
+ "anydb_fory",
  "hipstr",
  "ihash",
- "jiff",
  "phf",
- "smallvec",
- "sonic-rs",
  "thiserror",
- "uuid",
 ]
 
 [[package]]
@@ -309,10 +312,7 @@ name = "anydb_fory"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
- "anydb_int",
  "bigdecimal",
- "crc32fast",
- "hipstr",
  "ihash",
  "jiff",
  "lz4_flex",
@@ -326,16 +326,11 @@ dependencies = [
 name = "anydb_fts"
 version = "0.1.0"
 dependencies = [
+ "anydb_autoid",
  "anydb_base",
- "anydb_catalog",
  "anydb_fts_core",
  "anydb_index",
  "anydb_store",
- "anydb_tuple",
- "hio",
- "hio_mesh",
- "hipstr",
- "ihash",
  "log",
  "roaring",
  "thiserror",
@@ -347,6 +342,7 @@ version = "0.1.0"
 dependencies = [
  "hipstr",
  "ihash",
+ "itoa",
  "lexf",
  "mcut",
  "smallvec",
@@ -361,6 +357,8 @@ dependencies = [
  "anydb_plan",
  "anydb_sql_dialect",
  "anydb_sql_ir",
+ "anydb_tuple",
+ "ihash",
  "thiserror",
 ]
 
@@ -372,10 +370,8 @@ dependencies = [
  "anydb_kv_proto",
  "flate2",
  "hio",
- "hio_buf",
  "hio_req",
  "hio_slab",
- "hio_sync",
  "ihash",
  "prost",
  "thiserror",
@@ -388,9 +384,11 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_expr",
+ "anydb_flow",
+ "anydb_grpc",
  "anydb_kv",
+ "anydb_kv_proto",
  "anydb_tuple",
- "hio",
  "hipstr",
  "ihash",
  "smallvec",
@@ -400,6 +398,9 @@ dependencies = [
 [[package]]
 name = "anydb_int"
 version = "0.1.0"
+dependencies = [
+ "itoa",
+]
 
 [[package]]
 name = "anydb_kv"
@@ -409,18 +410,17 @@ dependencies = [
  "anydb_expr",
  "anydb_flow",
  "anydb_grpc",
- "anydb_int",
  "anydb_kv_proto",
  "anydb_tuple",
  "enum_dispatch",
  "hio",
+ "hio_req",
  "hipstr",
  "ihash",
  "prost",
  "smallvec",
  "sonic-rs",
  "thiserror",
- "xor_filter",
 ]
 
 [[package]]
@@ -437,14 +437,14 @@ dependencies = [
  "anydb_base",
  "anydb_engine_spi",
  "hio",
- "hio_buf",
- "hio_tls",
  "hio_trait",
  "hipstr",
  "ihash",
  "log",
+ "ring",
  "rustls",
  "rustls-pemfile",
+ "subtle",
  "thiserror",
 ]
 
@@ -470,6 +470,7 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_flow",
+ "anydb_grpc",
  "anydb_kv",
  "anydb_tuple",
  "hipstr",
@@ -490,6 +491,7 @@ dependencies = [
  "ihash",
  "libc",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -502,9 +504,11 @@ dependencies = [
  "anydb_parser",
  "anydb_plan",
  "anydb_plugin_spi",
+ "anydb_sysview",
  "hipstr",
  "ihash",
  "phf",
+ "thiserror",
 ]
 
 [[package]]
@@ -524,6 +528,7 @@ dependencies = [
  "anydb_parser",
  "anydb_sql_dialect",
  "phf",
+ "thiserror",
 ]
 
 [[package]]
@@ -531,11 +536,10 @@ name = "anydb_pg_net"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "anydb_engine_spi",
  "anydb_net",
  "anydb_pg_proto",
  "hio",
- "hio_tls",
- "hio_trait",
  "hipstr",
  "log",
  "thiserror",
@@ -546,21 +550,23 @@ name = "anydb_pg_proto"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "anydb_engine_spi",
  "anydb_int",
  "anydb_pg_err",
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "hio_sync",
  "hipstr",
- "hmac",
+ "hmac 0.13.0",
  "ihash",
  "ipnet",
  "itoa",
  "jiff",
- "md-5",
+ "md-5 0.11.0",
  "memchr",
  "pbkdf2",
  "phf",
- "sha2",
+ "sha2 0.11.3",
  "smallvec",
  "stringprep",
  "thiserror",
@@ -583,7 +589,6 @@ dependencies = [
  "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
- "anydb_pg_spi",
  "anydb_store",
  "anydb_tuple",
  "hio",
@@ -600,34 +605,23 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_cdc",
  "anydb_engine_spi",
+ "anydb_kv",
  "anydb_net",
  "anydb_parser",
  "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
- "anydb_pg_spi",
+ "anydb_store",
+ "anydb_tuple",
  "fastrand",
  "hio",
  "hio_buf",
+ "hio_mesh",
  "hipstr",
  "ihash",
  "log",
- "thiserror",
-]
-
-[[package]]
-name = "anydb_pg_spi"
-version = "0.1.0"
-dependencies = [
- "anydb_base",
- "anydb_catalog",
- "anydb_engine_spi",
- "anydb_pg_err",
- "anydb_pg_proto",
- "hio_sync",
- "hipstr",
- "ihash",
  "thiserror",
 ]
 
@@ -667,7 +661,6 @@ dependencies = [
 name = "anydb_plugin"
 version = "0.1.0"
 dependencies = [
- "anydb_base",
  "anydb_pg_abi",
  "anydb_plugin_crypto",
  "anydb_plugin_hstore",
@@ -684,10 +677,11 @@ dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
  "getrandom 0.4.3",
- "hmac",
- "md-5",
+ "hmac 0.13.0",
+ "md-5 0.11.0",
  "pbkdf2",
- "sha2",
+ "pwhash",
+ "sha2 0.11.3",
  "uuid",
 ]
 
@@ -697,6 +691,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
+ "ihash",
 ]
 
 [[package]]
@@ -705,7 +700,6 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "ihash",
- "thiserror",
 ]
 
 [[package]]
@@ -714,7 +708,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
- "unicode-normalization",
+ "ihash",
 ]
 
 [[package]]
@@ -724,6 +718,7 @@ dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
  "ihash",
+ "zmij",
 ]
 
 [[package]]
@@ -732,6 +727,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
+ "anydb_tuple",
 ]
 
 [[package]]
@@ -747,6 +743,7 @@ name = "anydb_sql_ir"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "hipstr",
  "thiserror",
 ]
 
@@ -756,9 +753,12 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_flow",
+ "anydb_grpc",
  "anydb_index",
  "anydb_kv",
  "anydb_tuple",
+ "crc32fast",
  "hipstr",
  "ihash",
  "ipnet",
@@ -821,6 +821,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "ihash",
+ "itoa",
  "thiserror",
 ]
 
@@ -884,11 +885,31 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4152116fd6e9dadb291ae18fc1ec3575ed6d84c29642d97890f4b4a3417297e4"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "block-buffer"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "blowfish"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32fa6a061124e37baba002e496d203e23ba3d7b73750be82dbfbc92913048a5b"
+dependencies = [
+ "byteorder",
+ "cipher",
+ "opaque-debug",
 ]
 
 [[package]]
@@ -932,6 +953,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cipher"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12f8e7987cbd042a63249497f41aed09f8e65add917ea6566effbc56578d6801"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -953,6 +983,15 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "cpufeatures"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "cpufeatures"
@@ -997,6 +1036,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-mac"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4857fd85a0c34b3c3297875b747c1e02e06b6a0ea32dd892d8192b9ce0813ea6"
+dependencies = [
+ "generic-array",
+ "subtle",
+]
+
+[[package]]
 name = "ctutils"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1007,11 +1056,20 @@ dependencies = [
 
 [[package]]
 name = "digest"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3dd60d1080a57a05ab032377049e0591415d2b31afd7028356dbf3cc6dcb066"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer",
+ "block-buffer 0.12.1",
  "const-oid",
  "crypto-common",
  "ctutils",
@@ -1144,6 +1202,16 @@ dependencies = [
  "rustversion",
  "windows-link 0.2.1",
  "windows-result",
+]
+
+[[package]]
+name = "generic-array"
+version = "0.14.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bb6743198531e02858aeaea5398fcc883e71851fcbcb5a2f773e2fb6cb1edf2"
+dependencies = [
+ "typenum",
+ "version_check",
 ]
 
 [[package]]
@@ -1630,11 +1698,21 @@ dependencies = [
 
 [[package]]
 name = "hmac"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1441c6b1e930e2817404b5046f1f989899143a12bf92de603b69f4e0aee1e15"
+dependencies = [
+ "crypto-mac",
+ "digest 0.9.0",
+]
+
+[[package]]
+name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
- "digest",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1853,12 +1931,23 @@ checksum = "6df9ee4f17c9bbcd3c5a82cfde665964386e5b9a060c042bfc8bdb66b0c0f382"
 
 [[package]]
 name = "md-5"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b5a279bb9607f9f53c22d496eade00d138d1bdcccd07d74650387cf94942a15"
+dependencies = [
+ "block-buffer 0.9.0",
+ "digest 0.9.0",
+ "opaque-debug",
+]
+
+[[package]]
+name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
- "digest",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1950,6 +2039,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "opaque-debug"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1978,8 +2073,8 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
- "digest",
- "hmac",
+ "digest 0.11.3",
+ "hmac 0.13.0",
 ]
 
 [[package]]
@@ -2047,6 +2142,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ppv-lite86"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+dependencies = [
+ "zerocopy",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2099,6 +2203,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pwhash"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "419a3ad8fa9f9d445e69d9b185a24878ae6e6f55c96e4512f4a0e28cd3bc5c56"
+dependencies = [
+ "blowfish",
+ "byteorder",
+ "hmac 0.10.1",
+ "md-5 0.9.1",
+ "rand",
+ "sha-1",
+ "sha2 0.9.9",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2120,6 +2239,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b534442d0fcdb55d66f373d9cac6d33b6293a2335bc2136dbd06ce0e87d2572"
 dependencies = [
  "ptr_meta",
+]
+
+[[package]]
+name = "rand"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
+dependencies = [
+ "libc",
+ "rand_chacha",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_chacha"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
+dependencies = [
+ "ppv-lite86",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+dependencies = [
+ "getrandom 0.2.17",
 ]
 
 [[package]]
@@ -2333,14 +2482,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha-1"
+version = "0.9.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99cd6713db3cf16b6c84e06321e049a9b9f699826e16096d23bbcc44d15d51a6"
+dependencies = [
+ "block-buffer 0.9.0",
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.9.0",
+ "opaque-debug",
+]
+
+[[package]]
+name = "sha2"
+version = "0.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d58a1e1bf39749807d89cf2d98ac2dfa0ff1cb3faa38fbb64dd88ac8013d800"
+dependencies = [
+ "block-buffer 0.9.0",
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.9.0",
+ "opaque-debug",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures",
- "digest",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
 ]
 
 [[package]]
