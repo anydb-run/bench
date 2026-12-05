@@ -236,7 +236,7 @@ async fn batch_get_shape(
 }
 
 /// Maps one PostgreSQL diagnostic into a benchmark failure.
-fn diag(error: SqlDiag) -> Error {
+fn diag(error: Box<SqlDiag>) -> Error {
   Error::Input(format!("{} ({})", error.message, error.sqlstate))
 }
 
