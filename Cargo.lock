@@ -110,8 +110,6 @@ dependencies = [
  "ipnet",
  "itoa",
  "jiff",
- "roaring",
- "serde",
  "smallvec",
  "sonic-rs",
  "thiserror",
