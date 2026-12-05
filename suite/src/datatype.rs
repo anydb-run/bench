@@ -4,8 +4,8 @@ use core::{cell::Cell, fmt, hint::black_box, mem::size_of, str::FromStr};
 use std::{collections::BTreeMap, ops::Bound, time::Instant};
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, IndexId, JsonbDoc, JsonbRef, OwnedDatum, PgArray, PgArrayRef,
-  PgInterval, PgNumeric, RoleId, SchemaId, SqlType, TableId, TenantId, TierPolicy,
+  ColId, DatabaseId, Datum, IndexId, JsonbDoc, JsonbRef, OwnedDatum, RoleId, SchemaId, SqlArray,
+  SqlArrayRef, SqlDecimal, SqlInterval, SqlType, TableId, TenantId, TierPolicy,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts::{
@@ -41,11 +41,11 @@ pub const DIM: &str = "datatype";
 pub struct DatatypeOut {
   /// Number of PostgreSQL data types exercised across wire & storage codecs.
   pub covered_type_cnt: usize,
-  /// Peak heap delta (bytes) of inline `PgNumeric::Small` arithmetic + binary wire encode.
+  /// Peak heap delta (bytes) of inline `SqlDecimal::Small` arithmetic + binary wire encode.
   pub small_num_peak_byte: usize,
   /// Peak heap delta (bytes) of indexed binary `JsonbRef` lookup.
   pub jsonb_lookup_peak_byte: usize,
-  /// Peak heap delta (bytes) of flat `PgArrayRef` random subscript.
+  /// Peak heap delta (bytes) of flat `SqlArrayRef` random subscript.
   pub array_subscript_peak_byte: usize,
 }
 
@@ -101,21 +101,21 @@ struct SampleSet {
   int8: i64,
   float4: f32,
   float8: f64,
-  num_small: PgNumeric,
-  num_big: PgNumeric,
+  num_small: SqlDecimal,
+  num_big: SqlDecimal,
   text: String,
   bytea: Vec<u8>,
   uuid: Uuid,
   date: i32,
   ts: Timestamp,
   tz: Timestamp,
-  interval: PgInterval,
+  interval: SqlInterval,
   inet: IpNet,
   cidr: IpNet,
   jsonb_raw: String,
   jsonb_doc: JsonbDoc,
-  int4_arr: PgArray,
-  text_arr: PgArray,
+  int4_arr: SqlArray,
+  text_arr: SqlArray,
   int4_vec_datum: Vec<OwnedDatum>,
   text_vec_datum: Vec<OwnedDatum>,
   vector: Vec<f32>,
@@ -124,8 +124,8 @@ struct SampleSet {
 
 impl SampleSet {
   fn build() -> Result<Self> {
-    let num_small = PgNumeric::small(12_345_678_901_234, 4);
-    let num_big = PgNumeric::from_str("9876543210987654321098765432109876543210.0123456789")
+    let num_small = SqlDecimal::small(12_345_678_901_234, 4);
+    let num_big = SqlDecimal::from_str("9876543210987654321098765432109876543210.0123456789")
       .map_err(input_err)?;
     let mut json_raw = String::from("{");
     for idx in 0..32 {
@@ -138,14 +138,14 @@ impl SampleSet {
     let jsonb_doc = JsonbDoc::from_json_str(&json_raw).map_err(input_err)?;
 
     let int_val_li: Vec<i32> = (1..=64).collect();
-    let int4_arr = PgArray::from_i32_slice(&int_val_li);
+    let int4_arr = SqlArray::from_i32_slice(&int_val_li).map_err(input_err)?;
     let int4_vec_datum = int_val_li.iter().map(|&v| OwnedDatum::Int4(v)).collect();
 
     let text_item_li: Vec<String> = (0..64)
       .map(|i| format!("tenant_tag_{i:03}_alpha"))
       .collect();
     let text_slice_li: Vec<&str> = text_item_li.iter().map(String::as_str).collect();
-    let text_arr = PgArray::from_text_slice(&text_slice_li);
+    let text_arr = SqlArray::from_text_slice(&text_slice_li).map_err(input_err)?;
     let text_vec_datum = text_slice_li
       .iter()
       .map(|&s| OwnedDatum::Text(s.into()))
@@ -174,7 +174,7 @@ impl SampleSet {
       date: 20_000_i32,
       ts,
       tz: ts,
-      interval: PgInterval {
+      interval: SqlInterval {
         month: 3,
         day: 14,
         micro: 3_600_000_000,
@@ -461,8 +461,8 @@ fn bench_row_v2(report: &mut BenchReport, sample: &SampleSet, iter_cnt: usize) -
 }
 
 fn bench_numeric_ablation(report: &mut BenchReport, iter_cnt: usize) -> Result<usize> {
-  let small_a = PgNumeric::small(12_345_678, 2);
-  let small_b = PgNumeric::small(987_654, 2);
+  let small_a = SqlDecimal::small(12_345_678, 2);
+  let small_b = SqlDecimal::small(987_654, 2);
   let big_a = BigDecimal::from_str("123456.78").map_err(input_err)?;
   let big_b = BigDecimal::from_str("9876.54").map_err(input_err)?;
   let mut wire_out = Vec::with_capacity(64);
@@ -496,7 +496,7 @@ fn bench_numeric_ablation(report: &mut BenchReport, iter_cnt: usize) -> Result<u
     value: fast_ns,
     baseline: big_ns,
     unit: "ns/op",
-    note: "PgNumeric::Small(i128) add+mul+binary vs BigDecimal",
+    note: "SqlDecimal::Small(i128) add+mul+binary vs BigDecimal",
   });
   report.push_ablation(AblationSpec {
     dimension: DIM,
@@ -596,7 +596,7 @@ fn bench_array_ablation(
     value: flat_dec_ns,
     baseline: vec_dec_ns,
     unit: "ns/op",
-    note: "single-buffer PgArray wire decode vs Vec<OwnedDatum>",
+    note: "single-buffer SqlArray wire decode vs Vec<OwnedDatum>",
   });
   report.push_ablation(AblationSpec {
     dimension: DIM,
@@ -608,10 +608,11 @@ fn bench_array_ablation(
     note: "legacy Vec<OwnedDatum> decode baseline",
   });
 
-  let aref_int: PgArrayRef<'_> = sample.int4_arr.as_ref();
-  let aref_text: PgArrayRef<'_> = sample.text_arr.as_ref();
-  let needle_int = PgArray::from_i32_slice(&[12, 48, 63]);
-  let needle_text = PgArray::from_text_slice(&["tenant_tag_015_alpha", "tenant_tag_048_alpha"]);
+  let aref_int: SqlArrayRef<'_> = sample.int4_arr.as_ref();
+  let aref_text: SqlArrayRef<'_> = sample.text_arr.as_ref();
+  let needle_int = SqlArray::from_i32_slice(&[12, 48, 63]).map_err(input_err)?;
+  let needle_text = SqlArray::from_text_slice(&["tenant_tag_015_alpha", "tenant_tag_048_alpha"])
+    .map_err(input_err)?;
 
   let (sub_ns, peak_byte) = measure_peak(|| -> Result<f64> {
     let start = Instant::now();
@@ -650,14 +651,14 @@ fn bench_array_ablation(
     "array_random_subscript",
     sub_ns,
     "ns/op",
-    "O(1) PgArray int4[64] + text[64] subscript",
+    "O(1) SqlArray int4[64] + text[64] subscript",
   );
   report.push(
     DIM,
     "array_contains_overlap_any",
     op_ns,
     "ns/op",
-    "PgArray @> + && + = ANY combined",
+    "SqlArray @> + && + = ANY combined",
   );
   report.push_ablation(AblationSpec {
     dimension: DIM,
