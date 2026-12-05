@@ -27,7 +27,7 @@ use anydb_base::{ColId, DatabaseId, OwnedDatum, TenantId};
 use anydb_exec::UsageAccumulator;
 use anydb_kv::RpcUsage;
 use anydb_net::IDLE_SLOT_META_BYTE;
-use anydb_pg_server::IdleConn;
+use anydb_pg_server::PgIdleSession;
 use anydb_store::encode_row;
 use hio::buf::page_byte;
 use hio_slab::PAGE_SLOT_CNT;
@@ -43,7 +43,7 @@ use crate::{
 
 /// Report dimension name.
 pub const DIM: &str = "idle";
-/// Per-connection real `IdleConn` ceiling, including boxed session pointers.
+/// Per-connection real `PgIdleSession` ceiling, including boxed session pointers.
 pub const META_LIMIT_BYTE: usize = 256;
 /// Fixed Tier 1/2A slot metadata ceiling from the architecture target.
 pub const SLOT_META_LIMIT_BYTE: usize = 112;
@@ -234,7 +234,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
 
   let slot_meta_byte = IDLE_SLOT_META_BYTE;
   let idle_slot_byte = idle_pool::slot_byte();
-  let real_idle_conn_byte = size_of::<IdleConn>();
+  let real_idle_conn_byte = size_of::<PgIdleSession>();
   let meta_byte_per_conn = meta_byte_per_conn(page_cnt, parked_cnt);
   let rss_hot_delta_byte = rss_delta(rss_base_byte, rss_hot_byte);
   let rss_hot_byte_per_conn = if parked_cnt == 0 {
@@ -385,7 +385,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     "idle_conn_slot_byte",
     real_idle_conn_byte as f64,
     "B",
-    "sizeof(anydb_pg_server::IdleConn)",
+    "sizeof(anydb_pg_server::PgIdleSession)",
   );
 
   report.push_ablation(AblationSpec {
@@ -416,7 +416,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     "idle_meta_budget",
     meta_byte_per_conn <= SLOT_META_LIMIT_BYTE as f64 && real_idle_conn_byte <= META_LIMIT_BYTE,
     format!(
-      "{meta_byte_per_conn} B/conn <= {SLOT_META_LIMIT_BYTE} B (IdleConn {real_idle_conn_byte} B)"
+      "{meta_byte_per_conn} B/conn <= {SLOT_META_LIMIT_BYTE} B (PgIdleSession {real_idle_conn_byte} B)"
     ),
   );
   report.check(

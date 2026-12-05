@@ -60,6 +60,7 @@ anydb_catalog.workspace = true
 anydb_exec.workspace = true
 anydb_expr.workspace = true
 anydb_fts.workspace = true
+anydb_fts_core.workspace = true
 anydb_kv.workspace = true
 anydb_pg_proto.workspace = true
 anydb_pg_server.workspace = true

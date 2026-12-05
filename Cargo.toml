@@ -43,6 +43,10 @@ version = "0.1.0"
 path = "../anydb/core/base"
 version = "0.1.0"
 
+[workspace.dependencies.anydb_fts_core]
+path = "../anydb/core/fts"
+version = "0.1.0"
+
 [workspace.dependencies.anydb_tuple]
 path = "../anydb/core/tuple"
 version = "0.1.0"

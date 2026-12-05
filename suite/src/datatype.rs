@@ -1,7 +1,7 @@
 //! PostgreSQL 21-type codec, storage, in-memory operator, and ablation benchmark dimension.
 
-use core::{fmt, hint::black_box, mem::size_of, str::FromStr};
-use std::time::Instant;
+use core::{cell::Cell, fmt, hint::black_box, mem::size_of, str::FromStr};
+use std::{collections::BTreeMap, ops::Bound, time::Instant};
 
 use anydb_base::{
   ColId, DatabaseId, Datum, IndexId, JsonbDoc, JsonbRef, OwnedDatum, PgArray, PgArrayRef,
@@ -9,9 +9,10 @@ use anydb_base::{
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts::{
-  fts::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector},
-  gin::{GinConfig, MemGinStore, ShardedGin},
+  KvPair,
+  gin::{GinConfig, GinDocAlloc, GinDocKey, GinStore, GinWriteKey, ShardedGin},
 };
+use anydb_fts_core::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector};
 use anydb_index::Handle;
 use anydb_pg_proto::{
   DecodeBuf, decode_array_binary, decode_pg_array_binary, encode_array_binary, encode_datum_binary,
@@ -19,6 +20,7 @@ use anydb_pg_proto::{
 };
 use anydb_store::{decode_row, encode_row};
 use bigdecimal::BigDecimal;
+use hio::MockRuntime;
 use ipnet::IpNet;
 use jiff::Timestamp;
 use sonic_rs::{JsonValueTrait, Value};
@@ -709,9 +711,64 @@ fn bench_tsvector_and_vector(
   Ok(())
 }
 
+#[derive(Default)]
+struct BenchGinStore {
+  map: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl GinStore for BenchGinStore {
+  async fn get(&mut self, key: &[u8]) -> anydb_fts::Result<Option<Vec<u8>>> {
+    Ok(self.map.get(key).cloned())
+  }
+
+  async fn batch_get(&mut self, key_li: &[Vec<u8>]) -> anydb_fts::Result<Vec<Option<Vec<u8>>>> {
+    Ok(key_li.iter().map(|k| self.map.get(k).cloned()).collect())
+  }
+
+  async fn put(&mut self, key: &[u8], value: &[u8]) -> anydb_fts::Result<()> {
+    self.map.insert(key.to_vec(), value.to_vec());
+    Ok(())
+  }
+
+  async fn delete(&mut self, key: &[u8]) -> anydb_fts::Result<()> {
+    self.map.remove(key);
+    Ok(())
+  }
+
+  async fn scan(&mut self, begin: &[u8], end: &[u8], limit: u32) -> anydb_fts::Result<Vec<KvPair>> {
+    if !end.is_empty() && begin >= end {
+      return Ok(Vec::new());
+    }
+    let take = limit as usize;
+    let row_li = if end.is_empty() {
+      self
+        .map
+        .range::<[u8], _>((Bound::Included(begin), Bound::Unbounded))
+        .take(take)
+    } else {
+      self
+        .map
+        .range::<[u8], _>((Bound::Included(begin), Bound::Excluded(end)))
+        .take(take)
+    };
+    Ok(row_li.map(|(k, v)| (k.clone(), v.clone())).collect())
+  }
+}
+
+#[derive(Default)]
+struct BenchDocAlloc(Cell<u64>);
+
+impl GinDocAlloc for BenchDocAlloc {
+  async fn next_doc_id(&self, _key: GinDocKey, _now_ms: u64) -> anydb_fts::Result<u64> {
+    let next = self.0.get().saturating_add(1);
+    self.0.set(next);
+    Ok(next)
+  }
+}
+
 /// Measures the end-to-end cost an expression-GIN scan can elide.
 ///
-/// Every variant starts from a real `ShardedGin::search_handles` lookup and
+/// Every variant starts from a real `ShardedGin::search_handle_li` lookup and
 /// consumes the returned candidate handles. The elided path stops there; the
 /// expression path re-tokenizes each candidate with `parse_or_tokenize_vector`
 /// and matches the query; the stored path matches the persisted `tsvector`.
@@ -720,97 +777,106 @@ fn bench_tsvector_and_vector(
 fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Result<()> {
   let rep = (iter_cnt / 16).max(1);
   let doc_cnt = 192_usize;
+  let rt = MockRuntime::new().map_err(input_err)?;
   for (cfg, tag, query_text) in [
     (TsConfig::Simple, "simple", "database & search"),
-    (TsConfig::Auto, "auto", "数据库 查询"),
+    (TsConfig::Auto, "auto", "数据库 & 查询"),
   ] {
-    let mut store = MemGinStore::default();
-    let mut gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3), None).with_tokenizer(cfg))
-      .map_err(input_err)?;
-    let mut text_li = Vec::with_capacity(doc_cnt);
-    let mut stored_li = Vec::with_capacity(doc_cnt);
-    for idx in 0..doc_cnt {
-      let text = match idx % 4 {
-        0 => "database search engine quick brown fox",
-        1 => "数据库 查询 优化 引擎",
-        2 => "multilingual 数据库 search with カタカナ",
-        _ => "unrelated text about the weather",
-      };
-      let text = format!("{text} doc {idx}");
-      gin
-        .insert(&mut store, &Handle::Int(idx as i64), &text)
-        .map_err(input_err)?;
-      stored_li.push(TsVector::from_text(&text, cfg));
-      text_li.push(text);
-    }
-    let query = parse_or_build_query(query_text, cfg).map_err(input_err)?;
-    let handle_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
-    let cand_li: Vec<usize> = handle_li
-      .iter()
-      .filter_map(|handle| match handle {
-        Handle::Int(id) => usize::try_from(*id).ok(),
-        _ => None,
+    let write_key = GinWriteKey::new(GinDocKey::new(TenantId(1), DatabaseId(1)), 0);
+    let (mut store, gin, query, cand_li, text_li, stored_li) = rt
+      .block_on(async {
+        let mut store = BenchGinStore::default();
+        let gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3), None).with_tokenizer(cfg))?;
+        let alloc = BenchDocAlloc::default();
+        let mut text_li = Vec::with_capacity(doc_cnt);
+        let mut stored_li = Vec::with_capacity(doc_cnt);
+        for idx in 0..doc_cnt {
+          let text = match idx % 4 {
+            0 => "database search engine quick brown fox",
+            1 => "数据库 查询 优化 引擎",
+            2 => "multilingual 数据库 search with カタカナ",
+            _ => "unrelated text about the weather",
+          };
+          let text = format!("{text} doc {idx}");
+          gin
+            .insert_text(
+              &mut store,
+              &alloc,
+              write_key,
+              &Handle::Int(idx as i64),
+              &text,
+            )
+            .await?;
+          stored_li.push(TsVector::from_text(&text, cfg));
+          text_li.push(text);
+        }
+        let query = parse_or_build_query(query_text, cfg)?;
+        let handle_li = gin.search_handle_li(&mut store, &query).await?;
+        let cand_li: Vec<usize> = handle_li
+          .iter()
+          .filter_map(|handle| match *handle {
+            Handle::Int(id) => usize::try_from(id).ok(),
+            _ => None,
+          })
+          .collect();
+        Ok::<_, anydb_fts::Error>((store, gin, query, cand_li, text_li, stored_li))
       })
-      .collect();
+      .map_err(input_err)?;
 
     let cand_cnt = cand_li.len().max(1);
-    let handle_idx = |handle: &Handle| match handle {
-      Handle::Int(id) => usize::try_from(*id).ok(),
+    let handle_idx = |handle: &Handle| match *handle {
+      Handle::Int(id) => usize::try_from(id).ok(),
       _ => None,
     };
-    // Each round measures one full end-to-end path. Keeping the per-round
-    // minimum removes scheduler noise from the comparison.
-    let mut measure = || -> Result<(f64, f64, f64)> {
-      // Elided path: one index lookup plus consuming the returned handles.
-      let start = Instant::now();
-      for _ in 0..rep {
-        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
-        for handle in &found_li {
-          black_box(handle);
-        }
-      }
-      let elided = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
-
-      // Expression residual: the same lookup, then re-tokenize and match every
-      // candidate to verify the index answer.
-      let start = Instant::now();
-      for _ in 0..rep {
-        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
-        for handle in &found_li {
-          let Some(idx) = handle_idx(handle) else {
-            continue;
-          };
-          if let Some(text) = text_li.get(idx) {
-            let vector = parse_or_tokenize_vector(text, cfg);
-            black_box(query.matches(&vector));
+    let (elided_ns, expr_path_ns, stored_path_ns) = rt
+      .block_on(async {
+        let mut elided_best = f64::INFINITY;
+        let mut expr_best = f64::INFINITY;
+        let mut stored_best = f64::INFINITY;
+        for _ in 0..5 {
+          let start = Instant::now();
+          for _ in 0..rep {
+            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            for handle in &found_li {
+              black_box(handle);
+            }
           }
-        }
-      }
-      let expr = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
+          elided_best =
+            elided_best.min(start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64);
 
-      // Stored residual: the same lookup, then match the persisted vector.
-      let start = Instant::now();
-      for _ in 0..rep {
-        let found_li = gin.search_handles(&mut store, &query).map_err(input_err)?;
-        for handle in &found_li {
-          let Some(idx) = handle_idx(handle) else {
-            continue;
-          };
-          if let Some(vector) = stored_li.get(idx) {
-            black_box(query.matches(vector));
+          let start = Instant::now();
+          for _ in 0..rep {
+            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            for handle in &found_li {
+              let Some(idx) = handle_idx(handle) else {
+                continue;
+              };
+              if let Some(text) = text_li.get(idx) {
+                let vector = parse_or_tokenize_vector(text, cfg);
+                black_box(query.matches(&vector));
+              }
+            }
           }
+          expr_best = expr_best.min(start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64);
+
+          let start = Instant::now();
+          for _ in 0..rep {
+            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            for handle in &found_li {
+              let Some(idx) = handle_idx(handle) else {
+                continue;
+              };
+              if let Some(vector) = stored_li.get(idx) {
+                black_box(query.matches(vector));
+              }
+            }
+          }
+          stored_best =
+            stored_best.min(start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64);
         }
-      }
-      let stored = start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64;
-      Ok((elided, expr, stored))
-    };
-    let (mut elided_ns, mut expr_path_ns, mut stored_path_ns) = measure()?;
-    for _ in 0..4 {
-      let (elided, expr, stored) = measure()?;
-      elided_ns = elided_ns.min(elided);
-      expr_path_ns = expr_path_ns.min(expr);
-      stored_path_ns = stored_path_ns.min(stored);
-    }
+        Ok::<_, anydb_fts::Error>((elided_best, expr_best, stored_best))
+      })
+      .map_err(input_err)?;
 
     let exact = stored_li.iter().enumerate().all(|(idx, vector)| {
       let expected = query.matches(vector);

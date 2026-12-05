@@ -1,10 +1,10 @@
 //! Pipelined DML batch import versus buffered two-phase commit.
 
-use core::{mem::size_of, slice::from_ref};
+use core::slice::from_ref;
 use std::time::Instant;
 
 use anydb_base::TimeoutBudget;
-use anydb_kv::{KeyspaceCodec, MockCluster, MockTxn, MutationEntry, TxnCfg};
+use anydb_kv::{KeyspaceCodec, MockCluster, MockTxn, TxnCfg};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -54,12 +54,7 @@ fn row_of(index: usize) -> (Vec<u8>, Vec<u8>) {
 
 /// Bytes retained by one transaction write buffer, excluding the mock store.
 fn txn_buffer_byte(txn: &MockTxn) -> usize {
-  let buffer = &txn.state().buffer;
-  buffer
-    .iter()
-    .map(|entry| entry.key.capacity() + entry.value.capacity())
-    .sum::<usize>()
-    .saturating_add(buffer.capacity().saturating_mul(size_of::<MutationEntry>()))
+  txn.state().buffer_byte()
 }
 
 /// Verifies read-your-own-writes for the row just written at `index`.

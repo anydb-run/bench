@@ -241,8 +241,8 @@ impl PgClient {
       12 => {
         let server_final =
           from_utf8(&body[4..]).map_err(|err| Error::Wire(format!("SCRAM server-final: {err}")))?;
-        let client = exchange
-          .as_ref()
+        let client: &mut ClientExchange = exchange
+          .as_mut()
           .ok_or_else(|| Error::Wire(String::from("unexpected SASL completion")))?;
         client
           .verify_server_final(server_final)

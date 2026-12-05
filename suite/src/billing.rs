@@ -10,9 +10,9 @@ use std::time::Instant;
 use anydb_base::{DatabaseId, RoleId, RoleScope, TenantId};
 use anydb_plan::{
   BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID,
-  BILLING_USAGE_DAILY_OID, BILLING_USAGE_HOURLY_OID, is_billing_view_oid, virtual_relation,
+  BILLING_USAGE_DAILY_OID, BILLING_USAGE_HOURLY_OID, is_billing_view_oid,
 };
-use anydb_sysview::{PhysicalClamp, SessionAuth};
+use anydb_sysview::{PhysicalClamp, SessionAuth, virtual_relation};
 
 use crate::{
   error::{Error, Result},

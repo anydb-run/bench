@@ -21,8 +21,8 @@ use std::{
 };
 
 use anydb_base::Error as BaseError;
-use anydb_engine_spi::{DehydratedOverlay, IdleSessionSpi};
-use anydb_net::{IdleConnPool, IdleParkReq, IdleSlot, IdleTake, IdleTls, IdleTlsMode, unix_now_ms};
+use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls, IdleTlsMode};
+use anydb_net::{IdleConnPool, IdleSlot, IdleTake, unix_now_ms};
 use hio::{
   DriverCfg, RuntimeBuilder,
   buf::{PageArena, page_byte},
@@ -77,7 +77,10 @@ impl BenchSession {
     payload.resize(OVERLAY_BYTE, 0x5a);
     Self {
       epoch,
-      overlay: Some(DehydratedOverlay { epoch, payload }),
+      overlay: Some(DehydratedOverlay {
+        epoch,
+        payload: payload.into_boxed_slice(),
+      }),
       rehydrated_byte: 0,
     }
   }
@@ -98,9 +101,9 @@ impl IdleSessionSpi for BenchSession {
     self.overlay.take()
   }
 
-  fn rehydrate_overlay(&mut self, overlay: DehydratedOverlay) -> CoreResult<(), BaseError> {
-    debug_assert_eq!(overlay.epoch, self.epoch);
-    self.rehydrated_byte = overlay.payload.len();
+  fn rehydrate_overlay(&mut self, epoch: u64, payload: &[u8]) -> CoreResult<(), BaseError> {
+    debug_assert_eq!(epoch, self.epoch);
+    self.rehydrated_byte = payload.len();
     Ok(())
   }
 }
@@ -141,7 +144,7 @@ impl DeepOverlay {
   /// Restores the cold overlay into a heap payload.
   fn into_overlay(self) -> DehydratedOverlay {
     let used = self.len.min(self.page.len());
-    let payload = self.page.as_slice()[..used].to_vec();
+    let payload = self.page.as_slice()[..used].to_vec().into_boxed_slice();
     DehydratedOverlay {
       epoch: self.epoch,
       payload,
@@ -174,10 +177,7 @@ impl BenchSlot {
   fn new(mut session: BenchSession, deep_at_ms: u64) -> Self {
     let overlay = session
       .dehydrate_overlay()
-      .map_or(OverlayState::None, |mut overlay| {
-        // A protocol encoder may reserve a large scratch block for a tiny
-        // payload; a parked slot must retain only the bytes it uses.
-        overlay.payload.shrink_to_fit();
+      .map_or(OverlayState::None, |overlay| {
         OverlayState::Hot(Box::new(overlay))
       });
     Self {
@@ -298,7 +298,8 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
       .park_keyed(IdleParkReq {
         id: index as u64 + 1,
         io: server,
-        tls: IdleTls::from_parts(IdleTlsMode::Plain, None),
+        tls: IdleTls::from_parts(IdleTlsMode::Plain, None)
+          .map_err(|err| Error::Idle(format!("idle tls: {err}")))?,
         abort: abort.token(),
         session: BenchSession::new(index as u64),
         deep_at_ms,
@@ -416,7 +417,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     } = slot;
     if let Some(overlay) = overlay.into_overlay() {
       session
-        .rehydrate_overlay(overlay)
+        .rehydrate_overlay(overlay.epoch, &overlay.payload)
         .map_err(|err| Error::Idle(format!("idle rehydrate: {err:?}")))?;
     }
     restored_byte = restored_byte.saturating_add(session.rehydrated_byte);

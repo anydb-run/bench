@@ -55,7 +55,6 @@ dependencies = [
  "anydb_partition",
  "anydb_pg_binder",
  "anydb_pg_err",
- "anydb_pg_net",
  "anydb_pg_proto",
  "anydb_pg_repl",
  "anydb_pg_server",
@@ -132,6 +131,7 @@ dependencies = [
  "anydb_exec",
  "anydb_expr",
  "anydb_fts",
+ "anydb_fts_core",
  "anydb_index",
  "anydb_kv",
  "anydb_net",
@@ -283,18 +283,6 @@ dependencies = [
  "thiserror",
  "uuid",
  "zmij",
-]
-
-[[package]]
-name = "anydb_fdl"
-version = "0.1.0"
-dependencies = [
- "anydb_base",
- "anydb_fory",
- "hipstr",
- "ihash",
- "phf",
- "thiserror",
 ]
 
 [[package]]
@@ -581,11 +569,8 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_cdc",
- "anydb_ddl",
  "anydb_engine_spi",
- "anydb_fdl",
  "anydb_kv",
- "anydb_kv_proto",
  "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
@@ -593,9 +578,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr",
  "ihash",
- "log",
  "thiserror",
 ]
 
@@ -776,15 +759,15 @@ dependencies = [
  "anydb_catalog",
  "anydb_exec",
  "anydb_gen",
- "anydb_parser",
  "anydb_pg_err",
  "anydb_pg_gen",
  "anydb_plan",
  "anydb_sql_dialect",
- "anydb_tuple",
+ "anydb_sql_ir",
  "bigdecimal",
  "hio",
  "ihash",
+ "jiff",
  "phf",
  "thiserror",
 ]
