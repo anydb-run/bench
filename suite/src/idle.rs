@@ -94,32 +94,32 @@ pub struct IdleOut {
   pub meter_overhead: f64,
 }
 
-/// Median ratio over seven warmed alternating on/off pairs.
+/// Median paired overhead ratio over eight warmed balanced on/off rounds.
 ///
-/// One un-timed warmup pair primes caches and CPU frequency, and seven paired
-/// alternating rounds using `best` (3rd-smallest / median) prevent a single OS
-/// preemption spike on a loaded host from skewing the relative delta.
+/// One un-timed warmup pair primes caches and CPU frequency, and eight paired
+/// alternating rounds (four `on`-first and four `off`-first) sorted by each
+/// pair's signed `on - off` delta cancel monotonic frequency or thermal drift.
 fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> (Duration, Duration) {
   on();
   off();
-  let mut pair_cnt = 0_usize;
-  let mut on_li = [Duration::ZERO; 7];
-  let mut off_li = [Duration::ZERO; 7];
-  while pair_cnt < 7 {
-    if pair_cnt % 2 == 0 {
-      on_li[pair_cnt] = measure(&mut on);
-      off_li[pair_cnt] = measure(&mut off);
+  let mut pair_li = [(Duration::ZERO, Duration::ZERO); 8];
+  let mut idx = 0_usize;
+  while idx < pair_li.len() {
+    pair_li[idx] = if idx.is_multiple_of(2) {
+      let on_dur = measure(&mut on);
+      let off_dur = measure(&mut off);
+      (on_dur, off_dur)
     } else {
-      off_li[pair_cnt] = measure(&mut off);
-      on_li[pair_cnt] = measure(&mut on);
-    }
-    pair_cnt += 1;
+      let off_dur = measure(&mut off);
+      let on_dur = measure(&mut on);
+      (on_dur, off_dur)
+    };
+    idx += 1;
   }
-  on_li.sort_unstable();
-  off_li.sort_unstable();
-  // Use the lower quartile (index 1 of 7) so transient preemption noise is
-  // discarded cleanly for both metered and unmetered passes.
-  (on_li[1], off_li[1])
+  pair_li.sort_unstable_by_key(|(on_dur, off_dur)| {
+    on_dur.as_nanos() as i128 - off_dur.as_nanos() as i128
+  });
+  pair_li[4]
 }
 
 /// Times one round.
