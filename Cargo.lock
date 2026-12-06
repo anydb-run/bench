@@ -299,7 +299,6 @@ dependencies = [
  "ihash",
  "jiff",
  "lz4_flex",
- "smallvec",
  "sonic-rs",
  "thiserror",
  "uuid",
