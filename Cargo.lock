@@ -354,7 +354,9 @@ dependencies = [
  "hio",
  "hio_req",
  "hio_slab",
+ "hio_trait",
  "ihash",
+ "itoa",
  "prost",
  "thiserror",
 ]
@@ -427,7 +429,6 @@ dependencies = [
  "ring",
  "rustls",
  "rustls-pemfile",
- "subtle",
  "thiserror",
 ]
 

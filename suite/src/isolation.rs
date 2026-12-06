@@ -333,7 +333,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
 
   let cluster = MockCluster::new();
   let codec_a = cluster.codec("anydb")?;
-  let meta_b = cluster.add_keyspace("tenant_b");
+  cluster.add_keyspace("tenant_b");
   let codec_b = cluster.codec("tenant_b")?;
   let key_cnt = scale.oltp_key_cnt.max(64);
   let key_a_li = seed_keyspace(&cluster, &codec_a, "iso-a", key_cnt).await?;
@@ -495,24 +495,26 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let destroy_reject_cnt = usize::from(cross_rejected);
 
   let gc_cluster = MockCluster::new();
-  let gc_meta_a = gc_cluster.add_keyspace("gc_a");
-  let gc_meta_b = gc_cluster.add_keyspace("gc_b");
+  gc_cluster.add_keyspace("gc_a");
+  gc_cluster.add_keyspace("gc_b");
   let gc_codec_a = gc_cluster.codec("gc_a")?;
   let gc_codec_b = gc_cluster.codec("gc_b")?;
+  let gc_id_a = gc_codec_a.id().get();
+  let gc_id_b = gc_codec_b.id().get();
   let coord_a = GcCoordinator::new(&gc_codec_a, 0);
   let coord_b = GcCoordinator::new(&gc_codec_b, 0);
   let point_a = coord_a.advance(&gc_cluster, true, 100, 60).await?;
-  let b_before = gc_cluster.get_gc_state(gc_meta_b.id).await?.txn_safe_point;
+  let b_before = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
   let point_b = coord_b.advance(&gc_cluster, true, 50, 60).await?;
-  let a_after = gc_cluster.get_gc_state(gc_meta_a.id).await?.txn_safe_point;
-  let b_after = gc_cluster.get_gc_state(gc_meta_b.id).await?.txn_safe_point;
+  let a_after = gc_cluster.get_gc_state(gc_id_a).await?.txn_safe_point;
+  let b_after = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
   let gc_isolated = point_a.min() == 100
     && b_before == 0
     && point_b.min() == 50
     && a_after == 100
     && b_after == 50
-    && GcCoordinator::validate_service_id(gc_meta_a.id, coord_a.service_id())
-    && !GcCoordinator::validate_service_id(gc_meta_b.id, coord_a.service_id());
+    && GcCoordinator::validate_service_id(gc_id_a, coord_a.service_id())
+    && !GcCoordinator::validate_service_id(gc_id_b, coord_a.service_id());
   let gc_safe_point_pair = (a_after, b_after);
 
   let resolve = resolve_hist.summary();
@@ -573,7 +575,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   report.push(
     DIM,
     "keyspace_id_b",
-    f64::from(meta_b.id),
+    f64::from(codec_b.id().get()),
     "id",
     String::new(),
   );
@@ -681,7 +683,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     scan,
     key_a_cnt,
     key_b_cnt,
-    keyspace_pair: (codec_a.id().get(), meta_b.id),
+    keyspace_pair: (codec_a.id().get(), codec_b.id().get()),
     max_deviation_ms,
     timeout_sqlstate_cnt,
     ceiling_reject_cnt,

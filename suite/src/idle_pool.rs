@@ -30,6 +30,7 @@ use hio::{
   net::current_net_core,
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},
+  time::sleep,
   try_join,
 };
 use hio_idle::IdleTcpSet;
@@ -93,7 +94,7 @@ impl IdleSessionSpi for BenchSession {
   }
 
   #[inline]
-  fn idle_deadline_ms(&self) -> u64 {
+  fn idle_timeout_ms(&self) -> u64 {
     0
   }
 
@@ -281,7 +282,6 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
   let mut pool = IdleConnPool::<BenchSession>::new(Duration::from_millis(50), 64)
     .map_err(|err| Error::Idle(format!("idle pool: {err:?}")))?;
   let abort = AbortSource::new();
-  let now = unix_now_ms().max(1_000);
   let mut client_li = Vec::with_capacity(conn_cnt);
   let mut key_li = Vec::with_capacity(conn_cnt);
   let mut park_hist = Hist::new()?;
@@ -292,25 +292,30 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
         .await
         .map_err(|err| Error::Idle(format!("idle loopback pair: {err:?}")))?;
     client_li.push(client);
-    let deep_at_ms = if index < DEEP_SAMPLE_CNT { now } else { 0 };
+    let deep_delay_ms = if index < DEEP_SAMPLE_CNT { 1 } else { 0 };
     let begin = Instant::now();
     let key = pool
-      .park_keyed(IdleParkReq {
-        id: index as u64 + 1,
-        io: server,
-        tls: IdleTls::from_parts(IdleTlsMode::Plain, None)
-          .map_err(|err| Error::Idle(format!("idle tls: {err}")))?,
-        abort: abort.token(),
-        session: BenchSession::new(index as u64),
-        deep_at_ms,
-      })
+      .park_keyed(
+        index as u64 + 1,
+        IdleParkReq {
+          io: server,
+          tls: IdleTls::from_mode(IdleTlsMode::Plain, None)
+            .map_err(|err| Error::Idle(format!("idle tls: {err}")))?,
+          abort: abort.token(),
+          session: BenchSession::new(index as u64),
+          deep_delay_ms,
+        },
+      )
       .map_err(|err| Error::Idle(format!("idle park: {err:?}")))?;
     park_hist.record_duration(begin.elapsed())?;
     key_li.push(key);
   }
   let parked_cnt = pool.len();
   let rss_hot_byte = rss_byte();
-  let sweep = pool.sweep(now + 1);
+  // The pool owns a monotonic clock, so let the relative deep delay elapse
+  // before the sweep promotes the sampled overlays to Tier 2A.
+  sleep(Duration::from_millis(2)).await;
+  let sweep = pool.sweep();
   if let Some(err) = sweep.first_err {
     return Err(Error::Idle(format!("idle sweep: {err:?}")));
   }
