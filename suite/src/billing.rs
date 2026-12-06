@@ -8,11 +8,10 @@
 use std::time::Instant;
 
 use anydb_base::{DatabaseId, RoleId, RoleScope, TenantId};
-use anydb_plan::{
-  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID,
-  BILLING_USAGE_DAILY_OID, BILLING_USAGE_HOURLY_OID, is_billing_view_oid,
+use anydb_sysview::{
+  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID, BILLING_USAGE_DAILY_OID,
+  BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
 };
-use anydb_sysview::{PhysicalClamp, SessionAuth, virtual_relation};
 
 use crate::{
   error::{Error, Result},
@@ -113,7 +112,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
   ];
   let billing_view_cnt = billing_oid_li
     .iter()
-    .filter(|oid| is_billing_view_oid(**oid))
+    .filter(|oid| is_billing_view(**oid))
     .count();
   let billing_current_ok = virtual_relation("pg_catalog", "pg_billing_current")
     .is_some_and(|snapshot| snapshot.meta.pg_oid == BILLING_CURRENT_OID);
