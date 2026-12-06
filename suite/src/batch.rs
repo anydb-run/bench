@@ -4,7 +4,7 @@ use core::slice::from_ref;
 use std::time::Instant;
 
 use anydb_base::TimeoutBudget;
-use anydb_kv::{KeyspaceCodec, MockCluster, MockTxn, TxnCfg};
+use anydb_kv::{KeyspaceCodec, MockCluster, MockTiKvClient, TiKvTxn, TxnCfg};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -53,12 +53,12 @@ fn row_of(index: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// Bytes retained by one transaction write buffer, excluding the mock store.
-fn txn_buffer_byte(txn: &MockTxn) -> usize {
+fn txn_buffer_byte(txn: &TiKvTxn<MockTiKvClient>) -> usize {
   txn.state().buffer_byte()
 }
 
 /// Verifies read-your-own-writes for the row just written at `index`.
-async fn read_back(txn: &MockTxn, index: usize, is_flushed: bool) -> Result<()> {
+async fn read_back(txn: &TiKvTxn<MockTiKvClient>, index: usize, is_flushed: bool) -> Result<()> {
   let (key, value) = row_of(index);
   let got = if is_flushed {
     txn.buffer_batch_get(from_ref(&key)).await?
@@ -81,7 +81,7 @@ async fn pipelined(
 ) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = MockTxn::begin(
+  let mut txn = TiKvTxn::begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),
@@ -127,7 +127,7 @@ async fn buffered(
 ) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = MockTxn::begin(
+  let mut txn = TiKvTxn::begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),
