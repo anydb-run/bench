@@ -400,7 +400,6 @@ dependencies = [
  "ihash",
  "prost",
  "smallvec",
- "sonic-rs",
  "thiserror",
 ]
 
