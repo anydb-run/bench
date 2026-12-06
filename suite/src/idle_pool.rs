@@ -20,9 +20,9 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::Error as BaseError;
+use anydb_base::{Error as BaseError, now_ms};
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls, IdleTlsMode};
-use anydb_net::{IdleConnPool, IdleSlot, IdleTake, unix_now_ms};
+use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
 use hio::{
   DriverCfg, RuntimeBuilder,
   buf::{PageArena, page_byte},
@@ -380,7 +380,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
   let (driver, _wake) = MockDriver::new(&DriverCfg::new())?;
   let core = NetCore::new(driver);
   let mut set = IdleTcpSet::<MockDriver, BenchSlot>::new(core.clone())?;
-  let now = unix_now_ms().max(1_000);
+  let now = now_ms().max(1_000);
   let mut peer_li = Vec::with_capacity(conn_cnt);
   let mut key_li = Vec::with_capacity(conn_cnt);
   let mut park_hist = Hist::new()?;
