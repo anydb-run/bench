@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anydb::{AnyDbConfig, AnyDbInstance};
 use anydb_base::{SqlDiag, TimeoutBudget};
 use anydb_kv::{
-  CommitKind, GetReq, KeyspaceCodec, KvClient, MockCluster, MockTiKvClient, MockTxn, ReadMode,
+  CommitKind, GetReq, KeyspaceCodec, KvClient, MockCluster, MockTiKvClient, ReadMode, TiKvTxn,
   TxnCfg, TxnMode,
 };
 use itoa::Buffer as IntBuffer;
@@ -135,7 +135,7 @@ async fn txn_shape<F, Fut>(
   mut op: F,
 ) -> Result<(LatSummary, f64)>
 where
-  F: FnMut(MockTxn) -> Fut,
+  F: FnMut(TiKvTxn<MockTiKvClient>) -> Fut,
   Fut: Future<Output = Result<CommitKind>>,
 {
   let mut hist = Hist::new()?;
@@ -144,7 +144,7 @@ where
   for _ in 0..scale.oltp_op_cnt {
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
     pace_until(intended);
-    let txn = MockTxn::begin(
+    let txn = TiKvTxn::begin_mock(
       cluster.clone(),
       codec.clone(),
       TxnCfg::new(),
@@ -376,7 +376,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     let mut cfg = TxnCfg::new();
     cfg.mode = TxnMode::Pessimistic;
     let mut txn =
-      MockTxn::begin(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
+      TiKvTxn::begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
     txn.ensure_primary(&key);
     txn.lock_key(&key)?;
     let key_li = from_ref(&key);
