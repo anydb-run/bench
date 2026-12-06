@@ -404,15 +404,18 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let tenant_id = TenantId::new(7);
   let db_id = DatabaseId::new(7);
   catalog
-    .register_tenant(&TenantMeta {
-      tenant_id,
-      name: LocalHipStr::from("ceiling-tenant"),
-      timeout_ceiling: TimeoutCeiling {
-        statement_ms: 100,
-        ..TimeoutCeiling::default()
+    .register_tenant(
+      &TenantMeta {
+        tenant_id,
+        name: LocalHipStr::from("ceiling-tenant"),
+        timeout_ceiling: TimeoutCeiling {
+          statement_ms: 100,
+          ..TimeoutCeiling::default()
+        },
+        ..TenantMeta::default()
       },
-      ..TenantMeta::default()
-    })
+      TimeoutBudget::empty(),
+    )
     .await?;
   let wide_ceiling = TimeoutCeiling {
     statement_ms: 200,
@@ -430,26 +433,34 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
         timeout_ceiling: wide_ceiling,
         ..DatabaseMeta::default()
       },
+      TimeoutBudget::empty(),
     )
     .await
     .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
   let db_ok = catalog
-    .update_database(
+    .register_database(
       tenant_id,
       &DatabaseMeta {
         db_id,
         timeout_ceiling: narrow_ceiling,
         ..DatabaseMeta::default()
       },
+      TimeoutBudget::empty(),
     )
     .await
     .is_ok();
   let role_reject = catalog
-    .create_role(&role_of(tenant_id, 1, "wide_app", db_id, 200))
+    .create_role(
+      &role_of(tenant_id, 1, "wide_app", db_id, 200),
+      TimeoutBudget::empty(),
+    )
     .await
     .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
   let role_ok = catalog
-    .create_role(&role_of(tenant_id, 2, "narrow_app", db_id, 50))
+    .create_role(
+      &role_of(tenant_id, 2, "narrow_app", db_id, 50),
+      TimeoutBudget::empty(),
+    )
     .await
     .is_ok();
   let ceiling_reject_cnt = usize::from(db_reject) + usize::from(role_reject);
