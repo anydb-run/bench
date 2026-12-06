@@ -65,6 +65,7 @@ dependencies = [
  "anydb_sql_ir",
  "anydb_store",
  "anydb_sysview",
+ "anydb_tenant",
  "anydb_trigger",
  "anydb_tuple",
  "anydb_usage",
@@ -756,6 +757,24 @@ dependencies = [
  "ihash",
  "jiff",
  "phf",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_tenant"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_catalog",
+ "anydb_engine_spi",
+ "anydb_kv",
+ "anydb_kv_proto",
+ "anydb_tuple",
+ "fastrand",
+ "hio",
+ "hio_sync",
+ "hipstr",
+ "ihash",
  "thiserror",
 ]
 
