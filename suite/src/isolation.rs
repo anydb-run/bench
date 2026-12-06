@@ -514,9 +514,13 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let gc_id_b = gc_codec_b.id().get();
   let coord_a = GcCoordinator::new(&gc_codec_a, 0);
   let coord_b = GcCoordinator::new(&gc_codec_b, 0);
-  let point_a = coord_a.advance(&gc_cluster, true, 100, 60).await?;
+  let point_a = coord_a
+    .advance(&gc_cluster, 100, 60, TimeoutBudget::empty(), None)
+    .await?;
   let b_before = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
-  let point_b = coord_b.advance(&gc_cluster, true, 50, 60).await?;
+  let point_b = coord_b
+    .advance(&gc_cluster, 50, 60, TimeoutBudget::empty(), None)
+    .await?;
   let a_after = gc_cluster.get_gc_state(gc_id_a).await?.txn_safe_point;
   let b_after = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
   let gc_isolated = point_a.min() == 100

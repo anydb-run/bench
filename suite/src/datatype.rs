@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, ops::Bound, time::Instant};
 
 use anydb_base::{
   ColId, DatabaseId, Datum, IndexId, JsonbDoc, JsonbRef, OwnedDatum, RoleId, SchemaId, SqlArray,
-  SqlArrayRef, SqlDecimal, SqlInterval, SqlType, TableId, TenantId, TierPolicy,
+  SqlArrayRef, SqlDecimal, SqlInterval, SqlType, TableId, TenantId, TierPolicy, TimeoutBudget,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts::{
@@ -718,25 +718,44 @@ struct BenchGinStore {
 }
 
 impl GinStore for BenchGinStore {
-  async fn get(&mut self, key: &[u8]) -> anydb_fts::Result<Option<Vec<u8>>> {
+  async fn get(
+    &mut self,
+    key: &[u8],
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<Option<Vec<u8>>> {
     Ok(self.map.get(key).cloned())
   }
 
-  async fn batch_get(&mut self, key_li: &[Vec<u8>]) -> anydb_fts::Result<Vec<Option<Vec<u8>>>> {
+  async fn batch_get(
+    &mut self,
+    key_li: &[Vec<u8>],
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<Vec<Option<Vec<u8>>>> {
     Ok(key_li.iter().map(|k| self.map.get(k).cloned()).collect())
   }
 
-  async fn put(&mut self, key: &[u8], value: &[u8]) -> anydb_fts::Result<()> {
+  async fn put(
+    &mut self,
+    key: &[u8],
+    value: &[u8],
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<()> {
     self.map.insert(key.to_vec(), value.to_vec());
     Ok(())
   }
 
-  async fn delete(&mut self, key: &[u8]) -> anydb_fts::Result<()> {
+  async fn delete(&mut self, key: &[u8], _budget: TimeoutBudget) -> anydb_fts::Result<()> {
     self.map.remove(key);
     Ok(())
   }
 
-  async fn scan(&mut self, begin: &[u8], end: &[u8], limit: u32) -> anydb_fts::Result<Vec<KvPair>> {
+  async fn scan(
+    &mut self,
+    begin: &[u8],
+    end: &[u8],
+    limit: u32,
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<Vec<KvPair>> {
     if !end.is_empty() && begin >= end {
       return Ok(Vec::new());
     }
@@ -760,7 +779,12 @@ impl GinStore for BenchGinStore {
 struct BenchDocAlloc(Cell<u64>);
 
 impl GinDocAlloc for BenchDocAlloc {
-  async fn next_doc_id(&self, _key: GinDocKey, _now_ms: u64) -> anydb_fts::Result<u64> {
+  async fn next_doc_id(
+    &self,
+    _key: GinDocKey,
+    _now_ms: u64,
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<u64> {
     let next = self.0.get().saturating_add(1);
     self.0.set(next);
     Ok(next)
@@ -783,7 +807,11 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
     (TsConfig::Simple, "simple", "database & search"),
     (TsConfig::Auto, "auto", "数据库 & 查询"),
   ] {
-    let write_key = GinWriteKey::new(GinDocKey::new(TenantId(1), DatabaseId(1)), 0);
+    let write_key = GinWriteKey::new(
+      GinDocKey::new(TenantId(1), DatabaseId(1)),
+      0,
+      TimeoutBudget::empty(),
+    );
     let (mut store, gin, query, cand_li, text_li, stored_li) = rt
       .block_on(async {
         let mut store = BenchGinStore::default();
@@ -812,7 +840,9 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
           text_li.push(text);
         }
         let query = parse_or_build_query(query_text, cfg)?;
-        let handle_li = gin.search_handle_li(&mut store, &query).await?;
+        let handle_li = gin
+          .search_handle_li(&mut store, &query, TimeoutBudget::empty())
+          .await?;
         let cand_li: Vec<usize> = handle_li
           .iter()
           .filter_map(|handle| match *handle {
@@ -837,7 +867,9 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
         for _ in 0..5 {
           let start = Instant::now();
           for _ in 0..rep {
-            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            let found_li = gin
+              .search_handle_li(&mut store, &query, TimeoutBudget::empty())
+              .await?;
             for handle in &found_li {
               black_box(handle);
             }
@@ -847,7 +879,9 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
 
           let start = Instant::now();
           for _ in 0..rep {
-            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            let found_li = gin
+              .search_handle_li(&mut store, &query, TimeoutBudget::empty())
+              .await?;
             for handle in &found_li {
               let Some(idx) = handle_idx(handle) else {
                 continue;
@@ -862,7 +896,9 @@ fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usize) -> Resu
 
           let start = Instant::now();
           for _ in 0..rep {
-            let found_li = gin.search_handle_li(&mut store, &query).await?;
+            let found_li = gin
+              .search_handle_li(&mut store, &query, TimeoutBudget::empty())
+              .await?;
             for handle in &found_li {
               let Some(idx) = handle_idx(handle) else {
                 continue;
