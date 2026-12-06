@@ -21,7 +21,7 @@ use std::{
 };
 
 use anydb_base::{Error as BaseError, now_ms};
-use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls, IdleTlsMode};
+use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
 use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
 use hio::{
   DriverCfg, RuntimeBuilder,
@@ -299,8 +299,7 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
         index as u64 + 1,
         IdleParkReq {
           io: server,
-          tls: IdleTls::from_mode(IdleTlsMode::Plain, None)
-            .map_err(|err| Error::Idle(format!("idle tls: {err}")))?,
+          tls: IdleTls::Plain,
           abort: abort.token(),
           session: BenchSession::new(index as u64),
           deep_delay_ms,
