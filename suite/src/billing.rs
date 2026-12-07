@@ -9,8 +9,9 @@ use std::time::Instant;
 
 use anydb_base::{DatabaseId, RoleId, RoleScope, TenantId};
 use anydb_sysview::{
-  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID, BILLING_USAGE_DAILY_OID,
-  BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
+  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID,
+  BILLING_USAGE_DAILY_OID, BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view,
+  virtual_relation,
 };
 
 use crate::{
