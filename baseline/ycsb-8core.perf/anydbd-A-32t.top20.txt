@@ -1,0 +1,20 @@
+ 1   4.67%  cfree
+ 2   3.83%  malloc
+ 3   2.52%  __vdso_clock_gettime
+ 4   2.34%  <anydb::sql::EmbedSqlSession>::run_plan::{closure#0}::{closure#0}
+ 5   2.10%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}
+ 6   2.04%  <anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}::{closure#0}
+ 7   1.68%  hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>
+ 8   1.20%  <anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::bind::{closure#0}
+ 9   1.08%  <anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}
+10   1.02%  prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>
+11   0.96%  <anydb::sql::EmbedSqlSession>::run_plan::{closure#0}::{closure#0}::{closure#4}
+12   0.84%  <anydb_kv::real::TiKvClient>::prewrite_region::{closure#0}
+13   0.84%  <hio_exec::queue::ctx::CoreContext>::drive_budget_entered
+14   0.78%  <anydb_kv_proto::kvrpcpb::Context as prost::message::Message>::encoded_len
+15   0.78%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::run::{closure#0}
+16   0.78%  <hio_uring::uring::UringDriver as hio_trait::driver::IoDriver>::submit_wait
+17   0.78%  anydb_store::datum::encode_row_meta
+18   0.72%  <anydb_kv::txn::TiKvTxn<anydb_kv::backend::KvBackend>>::commit_phase::{closure#0}
+19   0.72%  <ihash::hasher::IHasher as core::hash::Hasher>::write_str
+20   0.66%  <anydb::sql::EmbedSqlSession>::run_plan::{closure#0}

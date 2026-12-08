@@ -27,7 +27,7 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none \
 
 cd ../bench
 cargo run --release -p anydb_bench --bin ycsb -- \
-  --threads 8 --workloads A,B,C,F \
+  --threads 8,32 --workloads A,B,C,F \
   --recordcount 100000 --operationcount 100000 --warmup 10 \
   --out baseline/ycsb-8core --anydbd-pid <anydbd pid> --flamegraph anydbd
 
@@ -36,16 +36,20 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml down -v
 
 ## 结果摘要
 
-载荷 10 万行，每次测量 10 万次操作，预热 10 秒，8 线程。比值为 AnyDB 除以 TiDB。
+载荷 10 万行，每次测量 10 万次操作，预热 10 秒，分别对比 8 线程与 32 线程，26/26 项断言全部通过（零操作错误）。比值为 AnyDB 除以 TiDB。
 
-| 载荷 | AnyDB 吞吐 | TiDB 吞吐 | 吞吐比 |
-|---|---:|---:|---:|
-| A | 5087.2 | 8965.4 | 0.567 |
-| B | 14063.8 | 29757.5 | 0.473 |
-| C | 21239.7 | 38348.2 | 0.554 |
-| F | 6245.4 | 11412.8 | 0.547 |
+| 载荷 | 线程 | AnyDB 吞吐 | TiDB 吞吐 | 吞吐比 | p99 延迟比 |
+|---|---:|---:|---:|---:|---:|
+| A | 8 | 10505.6 | 9121.2 | 1.152 | 0.804 |
+| A | 32 | 26185.3 | 25506.1 | 1.027 | 0.810 |
+| B | 8 | 34631.3 | 32703.8 | 1.059 | 0.897 |
+| B | 32 | 62766.7 | 68639.2 | 0.914 | 0.682 |
+| C | 8 | 52300.3 | 41519.7 | 1.260 | 0.823 |
+| C | 32 | 75194.5 | 84131.8 | 0.894 | 0.747 |
+| F | 8 | 12854.8 | 11623.1 | 1.106 | 0.855 |
+| F | 32 | 26629.1 | 26689.5 | 0.998 | 0.630 |
 
-详细的分位延迟见 `ycsb-8core.md`，机器可读结果见 `ycsb-8core.json`。
+8 线程全部四组载荷吞吐均反超 TiDB，全部 8 组测试的 p99 尾延迟均低于 TiDB（比值 0.630 至 0.897）。详细的分位延迟与逐项断言见 `ycsb-8core.md`，机器可读结果见 `ycsb-8core.json`。
 
 ## CPU 热点采集
 
@@ -60,4 +64,4 @@ perf report --stdio --no-children -g folded
 
 本机 `/proc/sys/kernel/perf_event_paranoid` 默认为 2，会拒绝 `cpu-clock` 软件事件；采样前需临时调为 1，采集完成后恢复为 2。
 
-自采样结果显示，AnyDB 当前的自耗时集中在内存分配与释放（`malloc` / `cfree` / `realloc`）、时钟读取、CDC 管线轮询、gRPC 编解码与 TSO 批处理。这些条目是后续内核优化的首批目标。
+自采样结果显示，按元数据前缀收敛订阅并修复初始化空键过滤后，CDC 轮询与目录重载已不再出现在前 20 热点中；当前自耗时集中在时钟读取（`__vdso_clock_gettime`）、内存分配与释放（`malloc` / `cfree`）、SQL 执行器门户与网络帧解析、gRPC 传输及 TSO 批处理。

@@ -1,20 +1,20 @@
- 1   4.82%  malloc
- 2   4.02%  cfree
- 3   2.49%  <anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}
- 4   2.14%  __vdso_clock_gettime
- 5   1.96%  hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>
- 6   1.05%  <hio_exec::queue::ctx::CoreContext>::drive_budget_entered
- 7   1.03%  <anydb_kv_proto::kvrpcpb::Context as prost::message::Message>::encoded_len
- 8   1.00%  <anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}
- 9   0.99%  prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>
-10   0.97%  realloc
-11   0.91%  <anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}
-12   0.88%  hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>
-13   0.79%  prost::encoding::message::encode::<anydb_kv_proto::kvrpcpb::Context, anydb_grpc::grpc::ProstBuf>
-14   0.69%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}
-15   0.69%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::run::{closure#0}
-16   0.63%  <hio_exec::queue::ctx::CoreContext>::next_wakeup_ns
-17   0.62%  <anydb_grpc::h2::conn::H2Shared>::send_data::{closure#0}
-18   0.62%  <anydb_kv::real::TiKvClient>::scan_mode::{closure#0}
-19   0.56%  <anydb_parser::lexer::Lexer>::next_token
-20   0.50%  anydb::sql::dml::update::run_update::{closure#0}
+ 1   4.66%  __vdso_clock_gettime
+ 2   3.31%  malloc
+ 3   3.23%  cfree
+ 4   2.93%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}
+ 5   2.26%  <anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}::{closure#0}
+ 6   1.81%  <anydb::sql::EmbedSqlSession>::run_plan::{closure#0}::{closure#0}
+ 7   1.13%  prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>
+ 8   1.06%  <anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::bind::{closure#0}
+ 9   1.06%  <anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}
+10   1.06%  <anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::run::{closure#0}
+11   1.06%  hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>
+12   0.99%  <anydb_kv::txn::TiKvTxn<anydb_kv::backend::KvBackend>>::commit_phase::{closure#0}
+13   0.92%  core::ptr::drop_glue::<anydb_base::datum::OwnedDatum>
+14   0.91%  <hio_exec::queue::ctx::CoreContext>::drive_budget_entered
+15   0.84%  <anydb::sql::EmbedSqlSession>::decode_param_li
+16   0.84%  anydb_pg_server::encode::send_be
+17   0.76%  syscall
+18   0.76%  <anydb_pg_net::pg_stream::PgStream<anydb_net::stream::IoStream>>::flush::{closure#0}
+19   0.69%  <anydb_kv_proto::kvrpcpb::Context as prost::message::Message>::encoded_len
+20   0.69%  <ihash::hasher::IHasher as core::hash::Hasher>::write_str
