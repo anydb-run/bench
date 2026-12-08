@@ -22,7 +22,9 @@ pub mod workload;
 
 pub use measurement::{Measurement, OpLatency};
 pub use plan::{Invocation, Phase, Plan, YcsbConfig, build_go_ycsb_arg_li};
-pub use report::{PairRow, RunParam, Sample, YcsbReport};
+pub use report::{
+  Hotspot, PairRow, ProfileRow, RunParam, Sample, YcsbReport, render_hotspot_li, top_hotspot_li,
+};
 pub use workload::Workload;
 
 pub use crate::{target::Target, work_dir::WorkDir};

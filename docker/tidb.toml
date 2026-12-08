@@ -4,4 +4,5 @@
 level = "warn"
 
 [performance]
-max-procs = 0
+# Match the anydbd worker_core_cnt of anydb.nt and the container CPU quota.
+max-procs = 8

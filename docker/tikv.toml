@@ -1,16 +1,13 @@
 # TiKV 9 benchmark configuration shared by anydbd and tidb-server.
 
-[server]
-status-addr = "0.0.0.0:20180"
-
 [storage]
 # API v2 isolates keyspaces and is required by anydbd.
 api-version = 2
 enable-ttl = true
 
+# The in-memory engine is incompatible with API v2 and would abort at boot.
 [in-memory-engine]
-enable = true
-capacity = "1GB"
+enable = false
 
 [cdc]
 min-ts-interval = "50ms"

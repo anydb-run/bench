@@ -11,6 +11,7 @@ use anydb_bench::{
       DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER, DEFAULT_GO_YCSB,
       DEFAULT_GO_YCSB_SRC, DEFAULT_TIDB_DB, DEFAULT_TIDB_USER,
     },
+    render_hotspot_li, top_hotspot_li,
   },
 };
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
@@ -333,4 +334,22 @@ fn work_dir_removes_artifacts_unless_kept() -> TestResult {
   assert!(kept_path.exists());
   fs::remove_dir_all(&kept_path).expect("remove kept dir");
   Ok(())
+}
+
+#[test]
+fn folded_profile_ranks_named_self_time_hotspots() {
+  let folded = "\
+     5.00%  anydbd  anydbd     [.] alpha
+     3.00%  anydbd  anydbd     [.] beta
+2.00% alpha;beta;main
+     6.00%  anydbd  libc.so.6  [.] 0x00000000000a4fbe
+     1.00%  anydbd  anydbd     [.] [unknown]
+";
+  let hotspot_li = top_hotspot_li(folded, 20);
+  assert_eq!(hotspot_li.len(), 2);
+  assert_eq!(hotspot_li[0].symbol, "alpha");
+  assert!((hotspot_li[0].overhead_pct - 5.0).abs() < f64::EPSILON);
+  assert_eq!(hotspot_li[1].symbol, "beta");
+  let text = render_hotspot_li(&hotspot_li);
+  assert!(text.starts_with(" 1   5.00%  alpha"), "{text}");
 }

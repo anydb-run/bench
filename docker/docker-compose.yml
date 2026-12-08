@@ -1,7 +1,11 @@
 # Shared TiKV 9 (API v2) + PD + TiDB cluster for comparative benchmarks.
 #
+# Every service uses host networking on non-conflicting loopback ports, so the
+# host anydbd process reaches PD and TiKV through 127.0.0.1 without Docker
+# hostname resolution or NAT.
+#
 # Start the cluster and wait for readiness:
-#   docker compose -f docker/docker-compose.yml up -d
+#   docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
 #   ./docker/wait_ready.sh
 #
 # Then start anydbd against the same PD endpoint:
@@ -14,71 +18,60 @@ services:
     image: pingcap/pd:${PD_TAG}
     container_name: anydb-bench-pd
     restart: unless-stopped
+    network_mode: host
     command:
       - --name=pd
       - --data-dir=/pd-data
-      - --client-urls=http://0.0.0.0:2379
-      - --peer-urls=http://0.0.0.0:2380
-      - --advertise-client-urls=http://pd:2379
-      - --advertise-peer-urls=http://pd:2380
-      - --initial-cluster=pd=http://pd:2380
-      - --initial-cluster-state=new
+      - --client-urls=http://127.0.0.1:${PD_PORT}
+      - --peer-urls=http://127.0.0.1:${PD_PEER_PORT}
+      - --advertise-client-urls=http://127.0.0.1:${PD_PORT}
+      - --advertise-peer-urls=http://127.0.0.1:${PD_PEER_PORT}
+      - --initial-cluster=pd=http://127.0.0.1:${PD_PEER_PORT}
       - --config=/pd.toml
-    ports:
-      - '127.0.0.1:${PD_PORT}:2379'
     volumes:
       - ./pd.toml:/pd.toml:ro
       - pd_data:/pd-data
-    networks:
-      - bench_net
 
   tikv:
     image: pingcap/tikv:${TIKV_TAG}
     container_name: anydb-bench-tikv
     restart: unless-stopped
+    network_mode: host
     depends_on:
       - pd
     command:
       - --config=/tikv.toml
-      - --addr=0.0.0.0:20160
-      - --advertise-addr=tikv:20160
-      - --status-addr=0.0.0.0:20180
-      - --pd-endpoints=pd:2379
-    ports:
-      - '127.0.0.1:${TIKV_PORT}:20160'
-      - '127.0.0.1:${TIKV_STATUS_PORT}:20180'
+      - --addr=127.0.0.1:${TIKV_PORT}
+      - --advertise-addr=127.0.0.1:${TIKV_PORT}
+      - --status-addr=127.0.0.1:${TIKV_STATUS_PORT}
+      - --pd-endpoints=127.0.0.1:${PD_PORT}
     volumes:
       - ./tikv.toml:/tikv.toml:ro
       - tikv_data:/tikv-data
-    networks:
-      - bench_net
 
   tidb:
     image: pingcap/tidb:${TIDB_TAG}
     container_name: anydb-bench-tidb
     restart: unless-stopped
+    network_mode: host
+    # Match the anydbd worker_core_cnt of anydb.nt.
+    cpus: '8.0'
     depends_on:
       - pd
       - tikv
     command:
       - --store=tikv
-      - --path=pd:2379
+      - --path=127.0.0.1:${PD_PORT}
+      - --host=127.0.0.1
+      - --advertise-address=127.0.0.1
       - -P
-      - '4000'
-      - --status=10080
+      - '${TIDB_PORT}'
+      - --status=${TIDB_STATUS_PORT}
+      - --status-host=127.0.0.1
       - --config=/tidb.toml
-    ports:
-      - '127.0.0.1:${TIDB_PORT}:4000'
-      - '127.0.0.1:${TIDB_STATUS_PORT}:10080'
     volumes:
       - ./tidb.toml:/tidb.toml:ro
-    networks:
-      - bench_net
 
 volumes:
   pd_data:
   tikv_data:
-
-networks:
-  bench_net:
-    name: anydb_bench_net

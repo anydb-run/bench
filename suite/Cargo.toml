@@ -77,7 +77,7 @@ uuid = { version = "1.29.3", features = ["v4", "v7"] }
 zmij = "1.0.23"
 anydb_index.workspace = true
 anydb_engine_spi = { version = "0.1.0", path = "../../anydb/engine/spi" }
-anydb_net = { version = "0.1.0", path = "../../anydb/net" }
+anydb_net.workspace = true
 hio_idle.workspace = true
 hio_net.workspace = true
 hio_tcp.workspace = true

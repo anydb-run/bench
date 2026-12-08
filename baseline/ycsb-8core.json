@@ -1,0 +1,931 @@
+{
+  "generated_unix_s": 1796687806,
+  "title": "go-ycsb v1.0.3 anydbd vs tidb-server",
+  "record_cnt": 100000,
+  "profile_li": [
+    {
+      "workload": "A",
+      "thread_cnt": 8,
+      "hotspot_path": "baseline/ycsb-8core.perf/anydbd-A-8t.top20.txt",
+      "hotspot_li": [
+        {
+          "symbol": "malloc",
+          "overhead_pct": 4.72
+        },
+        {
+          "symbol": "cfree",
+          "overhead_pct": 3.5
+        },
+        {
+          "symbol": "__vdso_clock_gettime",
+          "overhead_pct": 3.26
+        },
+        {
+          "overhead_pct": 2.4099999999999997,
+          "symbol": "<anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}"
+        },
+        {
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>",
+          "overhead_pct": 1.4800000000000002
+        },
+        {
+          "symbol": "prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 1.24
+        },
+        {
+          "symbol": "<anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}",
+          "overhead_pct": 1.23
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}",
+          "overhead_pct": 1.13
+        },
+        {
+          "symbol": "<anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}",
+          "overhead_pct": 1.1
+        },
+        {
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::drive_budget_entered",
+          "overhead_pct": 1.0
+        },
+        {
+          "symbol": "syscall",
+          "overhead_pct": 0.7600000000000001
+        },
+        {
+          "symbol": "realloc",
+          "overhead_pct": 0.7300000000000001
+        },
+        {
+          "symbol": "prost::encoding::message::encode::<anydb_kv_proto::kvrpcpb::Context, anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 0.6700000000000002
+        },
+        {
+          "overhead_pct": 0.6300000000000001,
+          "symbol": "std::sys::backtrace::__rust_begin_short_backtrace::<hio::rt::orch::run_each_in<hio_linux::select::LinuxPlatform, hio::rt::runtime::Runtime, hio_exec::exec::SystemClock, hio::rt::orch::run_each_with_topo<anydb::instance::topology::run_topology_with_plugin_set_and_usage<anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}, anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}::{closure#0}>::{closure#1}, anydb::instance::topology::run_topology_with_plugin_set_and_usage<anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}, anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}::{closure#0}>::{closure#1}::{closure#0}, (anydb::instance::topology::CoreBoot, core::result::Result<(), alloc::string::String>)>::{closure#0}, anydb::instance::topology::run_topology_with_plugin_set_and_usage<anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}, anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}::{closure#0}>::{closure#1}, anydb::instance::topology::run_topology_with_plugin_set_and_usage<anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}, anydb_srv::server::pg::topology::topology_until_with_plugin_set::{closure#2}::{closure#0}>::{closure#1}::{closure#0}, (anydb::instance::topology::CoreBoot, core::result::Result<(), alloc::string::String>)>::{closure#0}::{closure#0}, core::result::Result<(anydb::instance::topology::CoreBoot, core::result::Result<(), alloc::string::String>), core::io::error::Error>>"
+        },
+        {
+          "overhead_pct": 0.6200000000000001,
+          "symbol": "<anydb_grpc::h2::conn::H2Shared>::send_data::{closure#0}"
+        },
+        {
+          "symbol": "<hio_exec::timer::wheel::TimerWheel>::next_expiration",
+          "overhead_pct": 0.6100000000000001
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession>::run_plan::{closure#0}::{closure#0}",
+          "overhead_pct": 0.5800000000000001
+        },
+        {
+          "overhead_pct": 0.5800000000000001,
+          "symbol": "<anydb_exec::operator::PhysExec>::next_chunk::<anydb_sql_dialect::pg::PgDialect, anydb_sysview::provider::PgSysViewProvider>::{closure#0}"
+        },
+        {
+          "symbol": "anydb::sql::dml::update::run_update::{closure#0}",
+          "overhead_pct": 0.5700000000000001
+        },
+        {
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>",
+          "overhead_pct": 0.56
+        }
+      ],
+      "target": "anydbd"
+    },
+    {
+      "workload": "B",
+      "target": "anydbd",
+      "thread_cnt": 8,
+      "hotspot_li": [
+        {
+          "symbol": "malloc",
+          "overhead_pct": 5.550000000000001
+        },
+        {
+          "symbol": "__vdso_clock_gettime",
+          "overhead_pct": 4.05
+        },
+        {
+          "symbol": "cfree",
+          "overhead_pct": 3.77
+        },
+        {
+          "symbol": "<anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}",
+          "overhead_pct": 1.55
+        },
+        {
+          "overhead_pct": 1.24,
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>"
+        },
+        {
+          "symbol": "syscall",
+          "overhead_pct": 1.1099999999999999
+        },
+        {
+          "symbol": "anydb::sql::exec_bridge::ctx::compile_plan_rc_with_spi",
+          "overhead_pct": 1.0699999999999998
+        },
+        {
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::drive_budget_entered",
+          "overhead_pct": 0.9700000000000001
+        },
+        {
+          "overhead_pct": 0.89,
+          "symbol": "<anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.8899999999999999,
+          "symbol": "<anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}"
+        },
+        {
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>",
+          "overhead_pct": 0.8
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}",
+          "overhead_pct": 0.79
+        },
+        {
+          "symbol": "<anydb_exec::operator::PhysExec>::next_chunk::<anydb_sql_dialect::pg::PgDialect, anydb_sysview::provider::PgSysViewProvider>::{closure#0}",
+          "overhead_pct": 0.7800000000000001
+        },
+        {
+          "overhead_pct": 0.7400000000000001,
+          "symbol": "realloc"
+        },
+        {
+          "symbol": "prost::encoding::message::encode::<anydb_kv_proto::kvrpcpb::Context, anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 0.71
+        },
+        {
+          "symbol": "<hio_uring::uring::UringDriver as hio_trait::driver::IoDriver>::submit_wait",
+          "overhead_pct": 0.66
+        },
+        {
+          "symbol": "prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 0.66
+        },
+        {
+          "symbol": "anydb_expr::eval::row::eval_row",
+          "overhead_pct": 0.57
+        },
+        {
+          "symbol": "<alloc::raw_vec::RawVecInner>::finish_grow",
+          "overhead_pct": 0.5299999999999999
+        },
+        {
+          "symbol": "<anydb::engine::EngineCtx>::reload_catalog::{closure#0}",
+          "overhead_pct": 0.52
+        }
+      ],
+      "hotspot_path": "baseline/ycsb-8core.perf/anydbd-B-8t.top20.txt"
+    },
+    {
+      "hotspot_path": "baseline/ycsb-8core.perf/anydbd-C-8t.top20.txt",
+      "workload": "C",
+      "hotspot_li": [
+        {
+          "overhead_pct": 5.85,
+          "symbol": "malloc"
+        },
+        {
+          "symbol": "__vdso_clock_gettime",
+          "overhead_pct": 3.99
+        },
+        {
+          "overhead_pct": 3.54,
+          "symbol": "cfree"
+        },
+        {
+          "overhead_pct": 1.53,
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>"
+        },
+        {
+          "overhead_pct": 1.39,
+          "symbol": "<anydb_exec::operator::PhysExec>::next_chunk::<anydb_sql_dialect::pg::PgDialect, anydb_sysview::provider::PgSysViewProvider>::{closure#0}"
+        },
+        {
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::drive_budget_entered",
+          "overhead_pct": 1.19
+        },
+        {
+          "symbol": "<anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}",
+          "overhead_pct": 1.1300000000000001
+        },
+        {
+          "overhead_pct": 1.12,
+          "symbol": "<anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}"
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}",
+          "overhead_pct": 1.05
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession>::run_plan::{closure#0}::{closure#0}",
+          "overhead_pct": 1.05
+        },
+        {
+          "overhead_pct": 1.01,
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>"
+        },
+        {
+          "overhead_pct": 1.0,
+          "symbol": "syscall"
+        },
+        {
+          "overhead_pct": 0.91,
+          "symbol": "anydb::sql::exec_bridge::ctx::compile_plan_rc_with_spi"
+        },
+        {
+          "overhead_pct": 0.87,
+          "symbol": "<anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}"
+        },
+        {
+          "symbol": "prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 0.74
+        },
+        {
+          "symbol": "hio_uring::uring::reap::reap",
+          "overhead_pct": 0.65
+        },
+        {
+          "symbol": "core::ptr::drop_glue::<anydb_base::datum::OwnedDatum>",
+          "overhead_pct": 0.6400000000000001
+        },
+        {
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::next_wakeup_ns",
+          "overhead_pct": 0.57
+        },
+        {
+          "overhead_pct": 0.55,
+          "symbol": "realloc"
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::bind::{closure#0}",
+          "overhead_pct": 0.51
+        }
+      ],
+      "target": "anydbd",
+      "thread_cnt": 8
+    },
+    {
+      "target": "anydbd",
+      "thread_cnt": 8,
+      "workload": "F",
+      "hotspot_path": "baseline/ycsb-8core.perf/anydbd-F-8t.top20.txt",
+      "hotspot_li": [
+        {
+          "overhead_pct": 4.82,
+          "symbol": "malloc"
+        },
+        {
+          "symbol": "cfree",
+          "overhead_pct": 4.02
+        },
+        {
+          "symbol": "<anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}",
+          "overhead_pct": 2.49
+        },
+        {
+          "overhead_pct": 2.14,
+          "symbol": "__vdso_clock_gettime"
+        },
+        {
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>",
+          "overhead_pct": 1.9600000000000002
+        },
+        {
+          "overhead_pct": 1.05,
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::drive_budget_entered"
+        },
+        {
+          "overhead_pct": 1.03,
+          "symbol": "<anydb_kv_proto::kvrpcpb::Context as prost::message::Message>::encoded_len"
+        },
+        {
+          "overhead_pct": 1.0,
+          "symbol": "<anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::drain::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.99,
+          "symbol": "prost::encoding::varint::encode_varint::<anydb_grpc::grpc::ProstBuf>"
+        },
+        {
+          "symbol": "realloc",
+          "overhead_pct": 0.9700000000000001
+        },
+        {
+          "symbol": "<anydb::sql::EmbedSqlSession as anydb_pg_proto::spi::SqlSessionSpi>::execute_portal::{closure#0}",
+          "overhead_pct": 0.91
+        },
+        {
+          "symbol": "hio_exec::task::vtable::poll_task::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>",
+          "overhead_pct": 0.8800000000000001
+        },
+        {
+          "symbol": "prost::encoding::message::encode::<anydb_kv_proto::kvrpcpb::Context, anydb_grpc::grpc::ProstBuf>",
+          "overhead_pct": 0.79
+        },
+        {
+          "overhead_pct": 0.6900000000000001,
+          "symbol": "<anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::handle_frame_bytes::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.69,
+          "symbol": "<anydb_pg_server::session::ActiveSession<anydb::sql::EmbedSqlSession, anydb_pg_repl::service::PgReplService<anydb::repl::EmbedReplBackend>>>::run::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.6300000000000001,
+          "symbol": "<hio_exec::queue::ctx::CoreContext>::next_wakeup_ns"
+        },
+        {
+          "symbol": "<anydb_grpc::h2::conn::H2Shared>::send_data::{closure#0}",
+          "overhead_pct": 0.6200000000000001
+        },
+        {
+          "overhead_pct": 0.6200000000000001,
+          "symbol": "<anydb_kv::real::TiKvClient>::scan_mode::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.5599999999999999,
+          "symbol": "<anydb_parser::lexer::Lexer>::next_token"
+        },
+        {
+          "symbol": "anydb::sql::dml::update::run_update::{closure#0}",
+          "overhead_pct": 0.5
+        }
+      ]
+    }
+  ],
+  "op_cnt": 100000,
+  "check_li": [
+    {
+      "name": "plan_config_parity",
+      "passed": true,
+      "detail": "record_cnt=100000, op_cnt=100000, warmup_s=10, thread_li=[8]"
+    },
+    {
+      "passed": true,
+      "detail": "A 8T: anydbd 100000, tidb-server 100000",
+      "name": "measured_operation_count"
+    },
+    {
+      "name": "no_operation_error",
+      "passed": true,
+      "detail": "A 8T: 0 error rows, 0 failed ops"
+    },
+    {
+      "detail": "A 8T: record_cnt=100000, op_cnt=100000, warmup_s=10",
+      "name": "identical_workload_config",
+      "passed": true
+    },
+    {
+      "detail": "B 8T: anydbd 100000, tidb-server 100000",
+      "name": "measured_operation_count",
+      "passed": true
+    },
+    {
+      "name": "no_operation_error",
+      "detail": "B 8T: 0 error rows, 0 failed ops",
+      "passed": true
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "B 8T: record_cnt=100000, op_cnt=100000, warmup_s=10"
+    },
+    {
+      "name": "measured_operation_count",
+      "passed": true,
+      "detail": "C 8T: anydbd 100000, tidb-server 100000"
+    },
+    {
+      "name": "no_operation_error",
+      "passed": true,
+      "detail": "C 8T: 0 error rows, 0 failed ops"
+    },
+    {
+      "detail": "C 8T: record_cnt=100000, op_cnt=100000, warmup_s=10",
+      "name": "identical_workload_config",
+      "passed": true
+    },
+    {
+      "detail": "F 8T: anydbd 149848, tidb-server 150055",
+      "passed": true,
+      "name": "measured_operation_count"
+    },
+    {
+      "name": "no_operation_error",
+      "passed": true,
+      "detail": "F 8T: 0 error rows, 0 failed ops"
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "F 8T: record_cnt=100000, op_cnt=100000, warmup_s=10"
+    },
+    {
+      "detail": "4 of 4 pairs",
+      "name": "pair_coverage",
+      "passed": true
+    }
+  ],
+  "warmup_s": 10,
+  "row_li": [
+    {
+      "ops_ratio": 0.5674258817230687,
+      "workload": "A",
+      "thread_cnt": 8,
+      "anydb": {
+        "ops": 5087.2,
+        "p50_us": 1370.0,
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/anydbd-A-run-8t.json",
+        "p95_us": 4823.0,
+        "p99_us": 5843.0,
+        "count": 100000,
+        "workload": "A",
+        "target": "anydbd",
+        "thread_cnt": 8,
+        "op_li": [
+          {
+            "min_us": 107.0,
+            "p95_us": 3767.0,
+            "p99_us": 4431.0,
+            "avg_us": 785.0,
+            "p9999_us": 9159.0,
+            "max_us": 10759.0,
+            "p90_us": 3409.0,
+            "op": "READ",
+            "p999_us": 6179.0,
+            "p50_us": 245.0,
+            "takes_s": 19.7,
+            "count": 50029,
+            "ops": 2545.5
+          },
+          {
+            "takes_s": 19.7,
+            "ops": 5087.2,
+            "op": "TOTAL",
+            "max_us": 108799.0,
+            "count": 100000,
+            "avg_us": 1522.0,
+            "p90_us": 3797.0,
+            "p95_us": 4823.0,
+            "p50_us": 1370.0,
+            "p99_us": 5843.0,
+            "min_us": 107.0,
+            "p999_us": 7723.0,
+            "p9999_us": 11871.0
+          },
+          {
+            "p95_us": 5291.0,
+            "p99_us": 6195.0,
+            "takes_s": 19.7,
+            "avg_us": 2260.0,
+            "min_us": 913.0,
+            "max_us": 108799.0,
+            "ops": 2542.1,
+            "p9999_us": 107327.0,
+            "op": "UPDATE",
+            "p50_us": 1773.0,
+            "p90_us": 4775.0,
+            "p999_us": 8239.0,
+            "count": 49971
+          }
+        ]
+      },
+      "p50_ratio": 1.3741223671013039,
+      "tidb": {
+        "p95_us": 1925.0,
+        "p99_us": 2657.0,
+        "thread_cnt": 8,
+        "count": 100000,
+        "target": "tidb-server",
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/tidb-server-A-run-8t.json",
+        "workload": "A",
+        "p50_us": 997.0,
+        "op_li": [
+          {
+            "avg_us": 207.0,
+            "ops": 4472.3,
+            "op": "READ",
+            "count": 49885,
+            "min_us": 90.0,
+            "max_us": 2295.0,
+            "p50_us": 200.0,
+            "p95_us": 289.0,
+            "p99_us": 363.0,
+            "takes_s": 11.2,
+            "p999_us": 1091.0,
+            "p90_us": 265.0,
+            "p9999_us": 2149.0
+          },
+          {
+            "p90_us": 1791.0,
+            "count": 100000,
+            "avg_us": 879.0,
+            "p999_us": 4073.0,
+            "p95_us": 1925.0,
+            "takes_s": 11.2,
+            "max_us": 62879.0,
+            "min_us": 90.0,
+            "p9999_us": 7699.0,
+            "op": "TOTAL",
+            "p50_us": 997.0,
+            "p99_us": 2657.0,
+            "ops": 8965.4
+          },
+          {
+            "count": 50115,
+            "ops": 4493.1,
+            "min_us": 874.0,
+            "p999_us": 5019.0,
+            "p95_us": 2203.0,
+            "takes_s": 11.2,
+            "max_us": 62879.0,
+            "op": "UPDATE",
+            "avg_us": 1547.0,
+            "p99_us": 3135.0,
+            "p90_us": 1924.0,
+            "p9999_us": 61983.0,
+            "p50_us": 1475.0
+          }
+        ],
+        "ops": 8965.4
+      },
+      "p95_ratio": 2.5054545454545454,
+      "p99_ratio": 2.1990967256304104
+    },
+    {
+      "p50_ratio": 1.441340782122905,
+      "thread_cnt": 8,
+      "p95_ratio": 2.97911227154047,
+      "workload": "B",
+      "ops_ratio": 0.4726136268167689,
+      "anydb": {
+        "target": "anydbd",
+        "p99_us": 4291.0,
+        "op_li": [
+          {
+            "p9999_us": 8319.0,
+            "takes_s": 7.1,
+            "avg_us": 472.0,
+            "op": "READ",
+            "p90_us": 371.0,
+            "p50_us": 255.0,
+            "p99_us": 4187.0,
+            "count": 94998,
+            "min_us": 123.0,
+            "max_us": 10863.0,
+            "p999_us": 5899.0,
+            "ops": 13360.5,
+            "p95_us": 3393.0
+          },
+          {
+            "ops": 14063.8,
+            "min_us": 123.0,
+            "count": 100000,
+            "max_us": 13999.0,
+            "p90_us": 1299.0,
+            "p95_us": 3423.0,
+            "p99_us": 4291.0,
+            "op": "TOTAL",
+            "p999_us": 6163.0,
+            "p9999_us": 8559.0,
+            "takes_s": 7.1,
+            "p50_us": 258.0,
+            "avg_us": 542.0
+          },
+          {
+            "p99_us": 5695.0,
+            "min_us": 1058.0,
+            "avg_us": 1876.0,
+            "p50_us": 1616.0,
+            "takes_s": 7.1,
+            "count": 5002,
+            "ops": 703.5,
+            "p90_us": 2331.0,
+            "p95_us": 4667.0,
+            "p9999_us": 13991.0,
+            "op": "UPDATE",
+            "max_us": 13999.0,
+            "p999_us": 8271.0
+          }
+        ],
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/anydbd-B-run-8t.json",
+        "thread_cnt": 8,
+        "ops": 14063.8,
+        "workload": "B",
+        "p95_us": 3423.0,
+        "count": 100000,
+        "p50_us": 258.0
+      },
+      "tidb": {
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/tidb-server-B-run-8t.json",
+        "ops": 29757.5,
+        "p95_us": 1149.0,
+        "thread_cnt": 8,
+        "workload": "B",
+        "op_li": [
+          {
+            "count": 94944,
+            "min_us": 83.0,
+            "p50_us": 177.0,
+            "avg_us": 194.0,
+            "p99_us": 437.0,
+            "p90_us": 245.0,
+            "max_us": 4871.0,
+            "takes_s": 3.4,
+            "p999_us": 2265.0,
+            "op": "READ",
+            "p95_us": 277.0,
+            "ops": 28253.8,
+            "p9999_us": 4107.0
+          },
+          {
+            "min_us": 83.0,
+            "p999_us": 3167.0,
+            "p99_us": 1819.0,
+            "p50_us": 179.0,
+            "takes_s": 3.4,
+            "ops": 29757.5,
+            "max_us": 6863.0,
+            "avg_us": 263.0,
+            "p90_us": 274.0,
+            "p9999_us": 5103.0,
+            "op": "TOTAL",
+            "count": 100000,
+            "p95_us": 1149.0
+          },
+          {
+            "takes_s": 3.4,
+            "p9999_us": 6671.0,
+            "count": 5056,
+            "p95_us": 2235.0,
+            "ops": 1505.0,
+            "p99_us": 3453.0,
+            "min_us": 922.0,
+            "max_us": 6863.0,
+            "p999_us": 5267.0,
+            "op": "UPDATE",
+            "p90_us": 1968.0,
+            "avg_us": 1564.0,
+            "p50_us": 1493.0
+          }
+        ],
+        "p50_us": 179.0,
+        "count": 100000,
+        "p99_us": 1819.0,
+        "target": "tidb-server"
+      },
+      "p99_ratio": 2.358988455195162
+    },
+    {
+      "ops_ratio": 0.5538643273999824,
+      "thread_cnt": 8,
+      "workload": "C",
+      "p99_ratio": 7.834070796460177,
+      "anydb": {
+        "op_li": [
+          {
+            "max_us": 7999.0,
+            "p95_us": 692.0,
+            "takes_s": 4.7,
+            "ops": 21240.0,
+            "p90_us": 318.0,
+            "op": "READ",
+            "p999_us": 4799.0,
+            "p9999_us": 6115.0,
+            "avg_us": 349.0,
+            "count": 100000,
+            "p99_us": 3541.0,
+            "p50_us": 220.0,
+            "min_us": 122.0
+          },
+          {
+            "p95_us": 692.0,
+            "p999_us": 4799.0,
+            "p9999_us": 6115.0,
+            "p99_us": 3541.0,
+            "avg_us": 349.0,
+            "ops": 21239.7,
+            "takes_s": 4.7,
+            "op": "TOTAL",
+            "max_us": 7999.0,
+            "p50_us": 220.0,
+            "min_us": 122.0,
+            "p90_us": 318.0,
+            "count": 100000
+          }
+        ],
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/anydbd-C-run-8t.json",
+        "workload": "C",
+        "p95_us": 692.0,
+        "thread_cnt": 8,
+        "target": "anydbd",
+        "count": 100000,
+        "ops": 21239.7,
+        "p50_us": 220.0,
+        "p99_us": 3541.0
+      },
+      "tidb": {
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/tidb-server-C-run-8t.json",
+        "p99_us": 452.0,
+        "count": 100000,
+        "workload": "C",
+        "thread_cnt": 8,
+        "p50_us": 190.0,
+        "p95_us": 291.0,
+        "ops": 38348.2,
+        "target": "tidb-server",
+        "op_li": [
+          {
+            "p999_us": 2095.0,
+            "avg_us": 205.0,
+            "takes_s": 2.6,
+            "op": "READ",
+            "ops": 38347.2,
+            "p50_us": 190.0,
+            "p9999_us": 3101.0,
+            "count": 100000,
+            "min_us": 86.0,
+            "max_us": 4403.0,
+            "p90_us": 259.0,
+            "p99_us": 452.0,
+            "p95_us": 291.0
+          },
+          {
+            "p99_us": 452.0,
+            "p999_us": 2095.0,
+            "p9999_us": 3101.0,
+            "ops": 38348.2,
+            "min_us": 86.0,
+            "count": 100000,
+            "max_us": 4403.0,
+            "p50_us": 190.0,
+            "p90_us": 259.0,
+            "op": "TOTAL",
+            "avg_us": 205.0,
+            "p95_us": 291.0,
+            "takes_s": 2.6
+          }
+        ]
+      },
+      "p50_ratio": 1.1578947368421053,
+      "p95_ratio": 2.3780068728522337
+    },
+    {
+      "thread_cnt": 8,
+      "p50_ratio": 1.5972850678733033,
+      "p95_ratio": 2.1634056054997357,
+      "anydb": {
+        "target": "anydbd",
+        "count": 149848,
+        "p95_us": 4091.0,
+        "workload": "F",
+        "p50_us": 353.0,
+        "p99_us": 5147.0,
+        "op_li": [
+          {
+            "p50_us": 239.0,
+            "p999_us": 6187.0,
+            "p90_us": 3641.0,
+            "takes_s": 24.0,
+            "p9999_us": 9351.0,
+            "p95_us": 4159.0,
+            "op": "READ",
+            "count": 99995,
+            "ops": 4167.6,
+            "max_us": 13767.0,
+            "avg_us": 850.0,
+            "min_us": 110.0,
+            "p99_us": 4903.0
+          },
+          {
+            "p9999_us": 117823.0,
+            "count": 49853,
+            "takes_s": 24.0,
+            "max_us": 119423.0,
+            "op": "READ_MODIFY_WRITE",
+            "p99_us": 7363.0,
+            "p999_us": 9519.0,
+            "p50_us": 1883.0,
+            "p95_us": 6335.0,
+            "min_us": 1072.0,
+            "ops": 2077.8,
+            "avg_us": 2706.0,
+            "p90_us": 5639.0
+          },
+          {
+            "p95_us": 4091.0,
+            "takes_s": 24.0,
+            "avg_us": 1180.0,
+            "p90_us": 3355.0,
+            "count": 149848,
+            "max_us": 119167.0,
+            "p99_us": 5147.0,
+            "p999_us": 6787.0,
+            "ops": 6245.4,
+            "p9999_us": 103935.0,
+            "min_us": 110.0,
+            "op": "TOTAL",
+            "p50_us": 353.0
+          },
+          {
+            "ops": 2077.8,
+            "takes_s": 24.0,
+            "avg_us": 1842.0,
+            "min_us": 906.0,
+            "p90_us": 2333.0,
+            "p9999_us": 117503.0,
+            "p999_us": 7323.0,
+            "op": "UPDATE",
+            "max_us": 119167.0,
+            "count": 49853,
+            "p50_us": 1604.0,
+            "p99_us": 5703.0,
+            "p95_us": 3077.0
+          }
+        ],
+        "ops": 6245.4,
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/anydbd-F-run-8t.json",
+        "thread_cnt": 8
+      },
+      "p99_ratio": 2.0097618117922686,
+      "ops_ratio": 0.5472276741903828,
+      "tidb": {
+        "target": "tidb-server",
+        "count": 150055,
+        "ops": 11412.8,
+        "p95_us": 1891.0,
+        "p99_us": 2561.0,
+        "thread_cnt": 8,
+        "workload": "F",
+        "output_path": "/tmp/anydb-ycsb-2233555-1796687806477772011-0/tidb-server-F-run-8t.json",
+        "op_li": [
+          {
+            "avg_us": 202.0,
+            "p90_us": 253.0,
+            "min_us": 92.0,
+            "p99_us": 377.0,
+            "p999_us": 1651.0,
+            "p50_us": 192.0,
+            "p95_us": 279.0,
+            "p9999_us": 2509.0,
+            "count": 99993,
+            "max_us": 3739.0,
+            "takes_s": 13.1,
+            "ops": 7605.4,
+            "op": "READ"
+          },
+          {
+            "takes_s": 13.1,
+            "ops": 3807.6,
+            "min_us": 1019.0,
+            "p50_us": 1781.0,
+            "max_us": 110335.0,
+            "p90_us": 2289.0,
+            "p99_us": 3597.0,
+            "p999_us": 6315.0,
+            "p9999_us": 109375.0,
+            "p95_us": 2499.0,
+            "avg_us": 1870.0,
+            "count": 50062,
+            "op": "READ_MODIFY_WRITE"
+          },
+          {
+            "p999_us": 4435.0,
+            "takes_s": 13.1,
+            "op": "TOTAL",
+            "count": 150055,
+            "max_us": 110015.0,
+            "p99_us": 2561.0,
+            "p50_us": 221.0,
+            "ops": 11412.8,
+            "avg_us": 689.0,
+            "p90_us": 1664.0,
+            "p9999_us": 105983.0,
+            "min_us": 92.0,
+            "p95_us": 1891.0
+          },
+          {
+            "p90_us": 2071.0,
+            "ops": 3807.7,
+            "max_us": 110015.0,
+            "p50_us": 1568.0,
+            "p999_us": 6111.0,
+            "takes_s": 13.1,
+            "p9999_us": 108991.0,
+            "avg_us": 1662.0,
+            "op": "UPDATE",
+            "p95_us": 2261.0,
+            "min_us": 879.0,
+            "count": 50062,
+            "p99_us": 3317.0
+          }
+        ],
+        "p50_us": 221.0
+      },
+      "workload": "F"
+    }
+  ]
+}

@@ -103,6 +103,30 @@ pub struct PairRow {
   pub p99_ratio: f64,
 }
 
+/// One self-time hotspot of a folded `perf` profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hotspot {
+  /// Leaf symbol reported by `perf report --no-children`.
+  pub symbol: String,
+  /// Self overhead percentage over the whole sampled window.
+  pub overhead_pct: f64,
+}
+
+/// One recorded CPU profile of a measured run.
+#[derive(Debug, Clone)]
+pub struct ProfileRow {
+  /// Profiled endpoint.
+  pub target: Target,
+  /// Compared workload.
+  pub workload: Workload,
+  /// Worker count of the run.
+  pub thread_cnt: u32,
+  /// Rendered top hotspot text path.
+  pub hotspot_path: String,
+  /// Ranked self-time hotspots.
+  pub hotspot_li: Vec<Hotspot>,
+}
+
 /// Complete comparison report.
 #[derive(Debug, Clone)]
 pub struct YcsbReport {
@@ -120,8 +144,8 @@ pub struct YcsbReport {
   pub row_li: Vec<PairRow>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
-  /// Recorded `perf.data` files, one per profiled run.
-  pub flamegraph_li: Vec<String>,
+  /// Recorded CPU profiles, one per profiled run.
+  pub profile_li: Vec<ProfileRow>,
 }
 
 impl YcsbReport {
@@ -140,7 +164,7 @@ impl YcsbReport {
       warmup_s,
       row_li: Vec::new(),
       check_li: Vec::new(),
-      flamegraph_li: Vec::new(),
+      profile_li: Vec::new(),
     }
   }
 
@@ -239,9 +263,9 @@ impl YcsbReport {
     });
   }
 
-  /// Records one generated `perf.data` file.
-  pub fn push_flamegraph(&mut self, path: String) {
-    self.flamegraph_li.push(path);
+  /// Records one completed CPU profile.
+  pub fn push_profile(&mut self, profile: ProfileRow) {
+    self.profile_li.push(profile);
   }
 
   /// Number of completed comparison rows.
@@ -287,11 +311,11 @@ impl YcsbReport {
       check_li.push(check_obj.into_value());
     }
     obj.insert("check_li", check_li);
-    let mut flamegraph_li = Array::new();
-    for path in &self.flamegraph_li {
-      flamegraph_li.push(path.as_str());
+    let mut profile_li = Array::new();
+    for profile in &self.profile_li {
+      profile_li.push(profile.to_value());
     }
-    obj.insert("flamegraph_li", flamegraph_li);
+    obj.insert("profile_li", profile_li);
     obj.into_value()
   }
 
@@ -316,7 +340,7 @@ impl YcsbReport {
     self.write_latency(&mut out);
     self.write_ratio(&mut out);
     self.write_assertions(&mut out);
-    self.write_flamegraph(&mut out);
+    self.write_profile(&mut out);
     out
   }
 
@@ -412,28 +436,129 @@ impl YcsbReport {
     let _ = writeln!(out);
   }
 
-  /// Renders the flamegraph list, when profiling was requested.
-  fn write_flamegraph(&self, out: &mut String) {
-    if self.flamegraph_li.is_empty() {
+  /// Renders the ranked CPU profiles, when profiling was requested.
+  fn write_profile(&self, out: &mut String) {
+    if self.profile_li.is_empty() {
       return;
     }
-    let _ = writeln!(out, "## Flamegraphs");
+    let _ = writeln!(out, "## CPU profiles");
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "Recorded with `perf record -F 99 -g -p <server pid>`. Render one profile with:"
+      "Sampled with `perf record -F 99 -e cpu-clock:u --call-graph dwarf,16384 -p <server pid>` and ranked with `perf report --stdio --no-children -g folded`. Overhead is self time."
     );
     let _ = writeln!(out);
-    let _ = writeln!(
-      out,
-      "```bash\nperf script -i <data> | stackcollapse-perf.pl | flamegraph.pl > flamegraph.svg\n```"
-    );
-    let _ = writeln!(out);
-    for path in &self.flamegraph_li {
-      let _ = writeln!(out, "- `{path}`");
+    for profile in &self.profile_li {
+      let _ = writeln!(
+        out,
+        "### {} {} {}T",
+        profile.target.name(),
+        profile.workload.name(),
+        profile.thread_cnt
+      );
+      let _ = writeln!(out);
+      let _ = writeln!(out, "| rank | self overhead | symbol |");
+      let _ = writeln!(out, "|---:|---:|---|");
+      for (rank, hotspot) in profile.hotspot_li.iter().enumerate() {
+        let _ = writeln!(
+          out,
+          "| {} | {:.2}% | `{}` |",
+          rank + 1,
+          hotspot.overhead_pct,
+          hotspot.symbol
+        );
+      }
+      let _ = writeln!(out);
+      let _ = writeln!(out, "- `{}`", profile.hotspot_path);
+      let _ = writeln!(out);
     }
-    let _ = writeln!(out);
   }
+}
+
+impl ProfileRow {
+  /// Builds the JSON object of one CPU profile.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("target", self.target.name());
+    obj.insert("workload", self.workload.name());
+    obj.insert("thread_cnt", self.thread_cnt);
+    obj.insert("hotspot_path", self.hotspot_path.as_str());
+    let mut hotspot_li = Array::new();
+    for hotspot in &self.hotspot_li {
+      let mut row = Object::new();
+      row.insert("symbol", hotspot.symbol.as_str());
+      row.insert("overhead_pct", float_value(hotspot.overhead_pct));
+      hotspot_li.push(row);
+    }
+    obj.insert("hotspot_li", hotspot_li);
+    obj.into_value()
+  }
+}
+
+/// Ranks the self-time leaf symbols of a folded `perf report` output.
+///
+/// `perf report --stdio --no-children -g folded` prints one summary row per
+/// symbol plus one row per call chain; only the summary rows carry the
+/// `[.] <symbol>` marker, so they are the self-time entries. Stripped system
+/// libraries surface as raw addresses, which are omitted because they carry
+/// no actionable function name.
+#[must_use]
+pub fn top_hotspot_li(folded: &str, limit: usize) -> Vec<Hotspot> {
+  let mut row_li: Vec<(&str, f64)> = Vec::new();
+  for line in folded.lines() {
+    let Some((head, rest)) = line.trim_start().split_once(char::is_whitespace) else {
+      continue;
+    };
+    let Some(overhead_pct) = head
+      .strip_suffix('%')
+      .and_then(|text| text.parse::<f64>().ok())
+    else {
+      continue;
+    };
+    let Some((_, symbol)) = rest.split_once("[.] ") else {
+      continue;
+    };
+    let symbol = symbol.trim();
+    // Unresolved library addresses carry no actionable function name.
+    if symbol.is_empty() || symbol == "[unknown]" || symbol.starts_with("0x") {
+      continue;
+    }
+    row_li.push((symbol, overhead_pct));
+  }
+  let mut hotspot_li: Vec<Hotspot> = Vec::with_capacity(limit);
+  for (symbol, overhead_pct) in row_li {
+    match hotspot_li.iter_mut().find(|row| row.symbol == symbol) {
+      Some(row) => row.overhead_pct += overhead_pct,
+      None => hotspot_li.push(Hotspot {
+        symbol: symbol.to_owned(),
+        overhead_pct,
+      }),
+    }
+  }
+  hotspot_li.sort_unstable_by(|left, right| {
+    right
+      .overhead_pct
+      .total_cmp(&left.overhead_pct)
+      .then_with(|| left.symbol.cmp(&right.symbol))
+  });
+  hotspot_li.truncate(limit);
+  hotspot_li
+}
+
+/// Renders the ranked hotspots as a compact text table.
+#[must_use]
+pub fn render_hotspot_li(hotspot_li: &[Hotspot]) -> String {
+  let mut out = String::new();
+  for (index, hotspot) in hotspot_li.iter().enumerate() {
+    let _ = writeln!(
+      out,
+      "{:>2} {:>6.2}%  {}",
+      index + 1,
+      hotspot.overhead_pct,
+      hotspot.symbol
+    );
+  }
+  out
 }
 
 impl Sample {

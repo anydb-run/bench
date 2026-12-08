@@ -52,7 +52,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale, pd_endpoint: &str) -> R
   let mut session = instance.session()?;
 
   session
-    .execute("CREATE TABLE IF NOT EXISTS live_bench (id int8, v text)")
+    .execute("CREATE TABLE IF NOT EXISTS live_bench (id int8 PRIMARY KEY, v text)")
     .await
     .map_err(diag)?;
   session
@@ -103,6 +103,9 @@ pub async fn run(report: &mut BenchReport, scale: Scale, pd_endpoint: &str) -> R
       return Err(Error::Input(String::from("live range scan lost rows")));
     }
   }
+
+  drop(session);
+  instance.shutdown().await?;
 
   let point_get = point_hist.summary();
   let range_scan = scan_hist.summary();
