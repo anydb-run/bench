@@ -2,11 +2,22 @@
 
 keyspace_prefix: anydb
 auto_create_keyspace: true
-worker_core_cnt: 4
+# Symmetric with tidb-server's max-procs = 8 and cpus: "8.0".
+worker_core_cnt: 8
 
 pg:
   enabled: true
   plain_listen: 127.0.0.1:5432
+
+# Only the PostgreSQL protocol is benchmarked.
+mariadb:
+  enabled: false
+
+oracle:
+  enabled: false
+
+valkey:
+  enabled: false
 
 tikv:
   pd_endpoint_li: 127.0.0.1:12379

@@ -11,8 +11,13 @@
 //! as `--anydbd-cmd` / `--tidb-cmd`. The runner owns the children it starts,
 //! stops them before it exits, and removes its temporary directory unless
 //! `--keep` is set. `--flamegraph` records the selected server with
-//! `perf record -p <pid>` around every measured run and keeps the profiles next
-//! to the report.
+//! `perf record -F 99 -e cpu-clock:u --call-graph dwarf` around every measured run
+//! and writes the ranked top-20 CPU hotspots next to the report.
+
+#[path = "ycsb/cli.rs"]
+mod cli;
+#[path = "ycsb/perf.rs"]
+mod perf;
 
 use std::{
   env, fs,
@@ -24,10 +29,10 @@ use std::{
 };
 
 use anydb_bench::ycsb::{
-  Invocation, Measurement, Phase, Plan, RunParam, Sample, Target, WorkDir, Workload, YcsbConfig,
-  YcsbReport, build_go_ycsb_arg_li,
-  plan::{DEFAULT_GO_YCSB, DEFAULT_GO_YCSB_SRC},
+  Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir, YcsbReport,
+  build_go_ycsb_arg_li,
 };
+use cli::{Cli, CliAction, FlameMode, ServerCmd, ServerProc, parse_cli};
 use hio::{
   Runtime, RuntimeBuilder,
   proc::{ProcSignal, ProcSpawnDriver, SpawnOpt, StdioMode},
@@ -35,6 +40,7 @@ use hio::{
   watch::{ProcExitStatus, wait_proc_exit},
 };
 use hio_trait::PathView;
+use perf::{perf_file_name, perf_start, perf_stop, profile_collect};
 
 /// How long a spawned server may take to accept connections.
 const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -44,136 +50,6 @@ const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 /// Grace period between `SIGTERM` and `SIGKILL` on a child.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Grace period for `perf` to flush after `SIGINT`.
-const PERF_STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Sampling frequency passed to `perf record`.
-const PERF_SAMPLE_HZ: &str = "99";
-/// Usage message printed on `-h` / `--help`.
-const USAGE: &str = "\
-Usage: ycsb [OPTIONS]
-
-Compare live anydbd (PostgreSQL wire, 5432) against tidb-server (MySQL wire, 14000)
-using identical go-ycsb v1.0.3 workloads on a shared TiKV 9 / PD cluster.
-
-Options:
-  -h, --help                 Show this help message and exit
-      --build-go-ycsb        Build ../ref/bench/go_ycsb into --go-ycsb (default bin/go-ycsb)
-      --smoke                Use fast smoke sizing (10k rows, 20k ops, 1s warm-up, 8 threads)
-      --keep                 Keep the temporary measurement directory on exit
-      --out <base>           Output path base for <base>.json and <base>.md (default target/ycsb-report)
-      --work-dir <dir>       Explicit non-existent directory for raw go-ycsb outputs
-      --go-ycsb <path>       go-ycsb binary path (default bin/go-ycsb)
-      --workload-dir <dir>   Workload directory (default ../ref/bench/go_ycsb/workloads)
-      --workloads <list>     Comma-separated subset of A,B,C,F (default A,B,C,F)
-      --threads <list>       Strictly ascending thread counts in 8..=32 (default 8,16,32)
-      --recordcount <n>      Rows loaded per workload
-      --operationcount <n>   Measured operations per invocation
-      --warmup <sec>         Warm-up seconds excluded from histograms
-      --host <host>          Shared server host (default 127.0.0.1)
-      --db <name>            Override database name for both targets
-      --user <name>          Override login user for both targets
-      --password <pass>      Override login password for both targets
-      --anydb-port <port>    anydbd wire port (default 5432)
-      --anydb-db <name>      anydbd database name (default anydb)
-      --anydb-user <name>    anydbd login user (default anydb)
-      --anydb-password <pw>  anydbd login password (default secret)
-      --tidb-port <port>     tidb-server wire port (default 14000)
-      --tidb-db <name>       tidb-server database name (default test)
-      --tidb-user <name>     tidb-server login user (default root)
-      --tidb-password <pw>   tidb-server login password (default empty)
-      --table <name>         Benchmark table name (default usertable)
-      --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
-      --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
-      --anydbd-pid <pid>     Existing anydbd PID for --flamegraph
-      --tidb-pid <pid>       Existing tidb-server PID for --flamegraph
-      --flamegraph <mode>    off, anydbd, tidb, or both (default off)
-";
-
-/// Server selected by `--flamegraph`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FlameMode {
-  /// No profiling.
-  Off,
-  /// Profile `anydbd` only.
-  AnyDb,
-  /// Profile `tidb-server` only.
-  TiDb,
-  /// Profile both servers.
-  Both,
-}
-
-impl FlameMode {
-  /// Parses the command-line spelling.
-  fn parse(text: &str) -> Option<Self> {
-    match text {
-      "off" | "none" => Some(Self::Off),
-      "anydbd" | "anydb" => Some(Self::AnyDb),
-      "tidb" | "tidb-server" => Some(Self::TiDb),
-      "both" => Some(Self::Both),
-      _ => None,
-    }
-  }
-
-  /// Whether this mode profiles `target`.
-  fn covers(self, target: Target) -> bool {
-    match self {
-      Self::Off => false,
-      Self::AnyDb => target == Target::AnyDb,
-      Self::TiDb => target == Target::TiDb,
-      Self::Both => true,
-    }
-  }
-}
-
-/// One server command supplied by the operator.
-struct ServerCmd {
-  /// Server started by this command.
-  target: Target,
-  /// Shell command line executed through `sh -c "exec ..."`.
-  cmd: String,
-}
-
-/// One child process owned by the runner.
-struct ServerProc {
-  /// Server of this process.
-  target: Target,
-  /// Operating-system process id.
-  pid: u32,
-}
-
-/// Top-level command action parsed from CLI flags.
-enum CliAction {
-  /// Print usage text and exit zero.
-  Help,
-  /// Compile `go-ycsb` from `../ref/bench/go_ycsb` into `out_bin`.
-  BuildGoYcsb {
-    /// Upstream `go-ycsb` source directory.
-    src_dir: PathBuf,
-    /// Output binary path.
-    out_bin: PathBuf,
-  },
-  /// Execute the live comparative benchmark.
-  Run(Box<Cli>),
-}
-/// Parsed command line.
-struct Cli {
-  /// Keep the temporary work directory.
-  keep: bool,
-  /// Report path base; `.json` and `.md` are appended.
-  out: String,
-  /// Explicit work directory instead of a random temporary one.
-  work_dir: Option<PathBuf>,
-  /// Shared workload configuration.
-  config: YcsbConfig,
-  /// Compared workloads.
-  workload_li: Vec<Workload>,
-  /// Server commands to start and stop.
-  server_cmd_li: Vec<ServerCmd>,
-  /// Already running server processes to profile, never stopped by the runner.
-  server_pid_li: Vec<(Target, u32)>,
-  /// Profiling selection.
-  flame: FlameMode,
-}
 
 /// Execution context shared by every measured invocation.
 struct RunCtx<'a> {
@@ -228,14 +104,14 @@ impl RunCtx<'_> {
   }
 
   /// Runs one measured invocation and parses its HDR percentiles.
-  async fn run_measured(&self, inv: &Invocation) -> Result<Sample, String> {
+  async fn run_measured(&self, inv: &Invocation) -> Result<(Sample, Option<ProfileRow>), String> {
     progress(&format!(
       "run {} {}T {}",
       inv.workload.name(),
       inv.thread_cnt,
       inv.target.name()
     ));
-    let perf_pid = if self.flame.covers(inv.target) {
+    let perf = if self.flame.covers(inv.target) {
       let server_pid = self.server_pid(inv.target).ok_or_else(|| {
         format!(
           "--flamegraph needs a running {} pid; pass --anydbd-pid/--tidb-pid or the matching --anydbd-cmd/--tidb-cmd",
@@ -245,23 +121,27 @@ impl RunCtx<'_> {
       fs::create_dir_all(self.perf_dir)
         .map_err(|err| format!("perf dir {}: {err}", self.perf_dir.display()))?;
       let data_path = self.perf_dir.join(perf_file_name(inv));
-      Some(perf_start(self.rt, server_pid, &data_path)?)
+      Some((perf_start(self.rt, server_pid, &data_path)?, data_path))
     } else {
       None
     };
     let run_result = run_go_ycsb(self.rt, &self.plan.config().go_ycsb, inv).await;
-    let stop_result = match perf_pid {
-      Some(pid) => perf_stop(self.rt, pid).await,
+    let stop_result = match perf {
+      Some((pid, _)) => perf_stop(self.rt, pid).await,
       None => Ok(()),
     };
     run_result?;
     stop_result?;
+    let profile = match perf {
+      Some((_, data_path)) => Some(profile_collect(self.rt, inv, &data_path).await?),
+      None => None,
+    };
     let path = self.work_dir.file(&inv.file_name());
     let text = fs::read_to_string(&path)
       .map_err(|err| format!("read measurement {}: {err}", path.display()))?;
     let measurement = Measurement::parse(&text).map_err(|err| err.to_string())?;
     let config = self.plan.config();
-    Sample::from_measurement(
+    let sample = Sample::from_measurement(
       inv.target,
       inv.workload,
       inv.thread_cnt,
@@ -275,7 +155,8 @@ impl RunCtx<'_> {
         warmup_s: config.warmup_s,
       })
     })
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    Ok((sample, profile))
   }
 
   /// Pid of `target`, when the operator named or the runner started one.
@@ -286,176 +167,6 @@ impl RunCtx<'_> {
       .find(|(named, _)| *named == target)
       .map(|(_, pid)| *pid)
   }
-}
-
-/// Parses the command line, returning early for `--help` or `--build-go-ycsb`.
-fn parse_cli() -> Result<CliAction, String> {
-  let raw_li: Vec<String> = env::args().skip(1).collect();
-  if raw_li.iter().any(|arg| arg == "-h" || arg == "--help") {
-    return Ok(CliAction::Help);
-  }
-  let smoke = raw_li.iter().any(|arg| arg == "--smoke");
-  let build_only = raw_li.iter().any(|arg| arg == "--build-go-ycsb");
-  let mut cli = Cli {
-    keep: false,
-    out: String::from("target/ycsb-report"),
-    work_dir: None,
-    workload_li: Workload::LIST.to_vec(),
-    server_cmd_li: Vec::new(),
-    server_pid_li: Vec::new(),
-    flame: FlameMode::Off,
-    config: if smoke {
-      YcsbConfig::smoke()
-    } else {
-      YcsbConfig::full()
-    },
-  };
-  let mut idx = 0;
-  while idx < raw_li.len() {
-    let arg = raw_li[idx].as_str();
-    match arg {
-      "--build-go-ycsb" | "--smoke" => {}
-      "--keep" => cli.keep = true,
-      "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
-      "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
-      "--go-ycsb" => cli.config.go_ycsb = PathBuf::from(take_value(&raw_li, &mut idx, arg)?),
-      "--workload-dir" => {
-        cli.config.workload_dir = PathBuf::from(take_value(&raw_li, &mut idx, arg)?);
-      }
-      "--workloads" => cli.workload_li = parse_workload_li(&take_value(&raw_li, &mut idx, arg)?)?,
-      "--threads" => cli.config.thread_li = parse_thread_li(&take_value(&raw_li, &mut idx, arg)?)?,
-      "--recordcount" => {
-        cli.config.record_cnt = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--operationcount" => {
-        cli.config.op_cnt = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--warmup" => cli.config.warmup_s = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      "--host" => cli.config.host = take_value(&raw_li, &mut idx, arg)?,
-      "--db" => {
-        let val = take_value(&raw_li, &mut idx, arg)?;
-        cli.config.anydb_db = val.clone();
-        cli.config.tidb_db = val;
-      }
-      "--user" => {
-        let val = take_value(&raw_li, &mut idx, arg)?;
-        cli.config.anydb_user = val.clone();
-        cli.config.tidb_user = val;
-      }
-      "--password" => {
-        let val = take_value(&raw_li, &mut idx, arg)?;
-        cli.config.anydb_password = val.clone();
-        cli.config.tidb_password = val;
-      }
-      "--anydb-db" => cli.config.anydb_db = take_value(&raw_li, &mut idx, arg)?,
-      "--anydb-user" => cli.config.anydb_user = take_value(&raw_li, &mut idx, arg)?,
-      "--anydb-password" => cli.config.anydb_password = take_value(&raw_li, &mut idx, arg)?,
-      "--tidb-db" => cli.config.tidb_db = take_value(&raw_li, &mut idx, arg)?,
-      "--tidb-user" => cli.config.tidb_user = take_value(&raw_li, &mut idx, arg)?,
-      "--tidb-password" => cli.config.tidb_password = take_value(&raw_li, &mut idx, arg)?,
-      "--table" => cli.config.table = take_value(&raw_li, &mut idx, arg)?,
-      "--anydb-port" => {
-        cli.config.anydb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--tidb-port" => {
-        cli.config.tidb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--anydbd-cmd" => cli.server_cmd_li.push(ServerCmd {
-        target: Target::AnyDb,
-        cmd: take_value(&raw_li, &mut idx, arg)?,
-      }),
-      "--tidb-cmd" => cli.server_cmd_li.push(ServerCmd {
-        target: Target::TiDb,
-        cmd: take_value(&raw_li, &mut idx, arg)?,
-      }),
-      "--anydbd-pid" => cli.server_pid_li.push((
-        Target::AnyDb,
-        parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      )),
-      "--tidb-pid" => cli.server_pid_li.push((
-        Target::TiDb,
-        parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      )),
-      "--flamegraph" => {
-        let text = take_value(&raw_li, &mut idx, arg)?;
-        cli.flame = FlameMode::parse(&text)
-          .ok_or_else(|| format!("{arg}: expected off, anydbd, tidb or both, got {text}"))?;
-      }
-      // Cargo and libtest flags carry no meaning for the runner.
-      _ => {}
-    }
-    idx += 1;
-  }
-  if build_only {
-    let out_bin = if cli.config.go_ycsb.as_os_str().is_empty() {
-      PathBuf::from(DEFAULT_GO_YCSB)
-    } else {
-      cli.config.go_ycsb
-    };
-    return Ok(CliAction::BuildGoYcsb {
-      src_dir: PathBuf::from(DEFAULT_GO_YCSB_SRC),
-      out_bin,
-    });
-  }
-  Ok(CliAction::Run(Box::new(cli)))
-}
-
-/// Consumes the value of `flag`.
-fn take_value(raw_li: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
-  *idx += 1;
-  raw_li
-    .get(*idx)
-    .cloned()
-    .ok_or_else(|| format!("missing value for {flag}"))
-}
-
-/// Parses a comma-separated workload list.
-fn parse_workload_li(text: &str) -> Result<Vec<Workload>, String> {
-  let mut workload_li = Vec::new();
-  for part in text.split(',') {
-    let part = part.trim();
-    if part.is_empty() {
-      continue;
-    }
-    workload_li.push(Workload::parse(part).ok_or_else(|| format!("unknown workload {part}"))?);
-  }
-  if workload_li.is_empty() {
-    return Err(String::from("--workloads must name at least one workload"));
-  }
-  Ok(workload_li)
-}
-
-/// Parses a comma-separated thread list.
-fn parse_thread_li(text: &str) -> Result<Vec<u32>, String> {
-  let mut thread_li = Vec::new();
-  for part in text.split(',') {
-    let part = part.trim();
-    if part.is_empty() {
-      continue;
-    }
-    thread_li.push(parse_u32(part, "--threads")?);
-  }
-  if thread_li.is_empty() {
-    return Err(String::from(
-      "--threads must name at least one thread count",
-    ));
-  }
-  Ok(thread_li)
-}
-
-/// Parses one unsigned 64-bit value.
-fn parse_u64(text: &str, flag: &str) -> Result<u64, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
-}
-
-/// Parses one unsigned 32-bit value.
-fn parse_u32(text: &str, flag: &str) -> Result<u32, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
-}
-
-/// Parses one unsigned 16-bit value.
-fn parse_u16(text: &str, flag: &str) -> Result<u16, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
 }
 
 /// Confirms the binary and every workload file exist before any process starts.
@@ -572,7 +283,7 @@ async fn wait_ready(host: &str, port: u16, pid: u32) -> Result<(), String> {
 async fn server_start(
   rt: &Runtime,
   cmd_li: &[ServerCmd],
-  config: &YcsbConfig,
+  plan: &Plan,
   out_li: &mut Vec<ServerProc>,
 ) -> Result<(), String> {
   for cmd in cmd_li {
@@ -581,7 +292,7 @@ async fn server_start(
       target: cmd.target,
       pid,
     });
-    wait_ready(&config.host, config.port(cmd.target), pid).await?;
+    wait_ready(&plan.config().host, plan.config().port(cmd.target), pid).await?;
   }
   Ok(())
 }
@@ -629,51 +340,6 @@ async fn run_go_ycsb(rt: &Runtime, program: &Path, inv: &Invocation) -> Result<(
   }
 }
 
-/// Starts `perf record` against one server.
-fn perf_start(rt: &Runtime, server_pid: u32, data_path: &Path) -> Result<u32, String> {
-  let arg_li = [
-    String::from("record"),
-    String::from("-F"),
-    String::from(PERF_SAMPLE_HZ),
-    String::from("-g"),
-    String::from("-p"),
-    server_pid.to_string(),
-    String::from("-o"),
-    data_path.to_string_lossy().into_owned(),
-  ];
-  spawn(
-    rt,
-    Path::new("perf"),
-    &arg_li,
-    StdioMode::Null,
-    StdioMode::Inherit,
-  )
-}
-
-/// Interrupts `perf record` and lets it flush its profile.
-async fn perf_stop(rt: &Runtime, pid: u32) -> Result<(), String> {
-  let _ = rt.driver().proc_kill(pid, ProcSignal::Interrupt);
-  match timeout(PERF_STOP_TIMEOUT, wait_proc_exit(pid)).await {
-    Ok(Ok(ProcExitStatus::Exited(0))) | Ok(Ok(ProcExitStatus::Signaled(_))) => Ok(()),
-    Ok(Ok(ProcExitStatus::Exited(code))) => Err(format!("perf record exited with {code}")),
-    Ok(Err(err)) => Err(format!("perf wait: {err}")),
-    Err(_) => {
-      let _ = rt.driver().proc_kill(pid, ProcSignal::Kill);
-      Err(String::from("perf record did not stop"))
-    }
-  }
-}
-
-/// File name of the profile of one measured invocation.
-fn perf_file_name(inv: &Invocation) -> String {
-  format!(
-    "{}-{}-{}t.data",
-    inv.target.name(),
-    inv.workload.name(),
-    inv.thread_cnt
-  )
-}
-
 /// Runs the whole plan and returns the paired report.
 async fn run_all(
   rt: &Runtime,
@@ -712,9 +378,9 @@ async fn run_all(
     match inv.phase {
       Phase::Load => ctx.run_load(&inv).await?,
       Phase::Run => {
-        let sample = ctx.run_measured(&inv).await?;
-        if flame.covers(inv.target) {
-          report.push_flamegraph(perf_dir.join(perf_file_name(&inv)).display().to_string());
+        let (sample, profile) = ctx.run_measured(&inv).await?;
+        if let Some(profile) = profile {
+          report.push_profile(profile);
         }
         if inv.target == Target::AnyDb {
           pending = Some(sample);
@@ -780,7 +446,7 @@ fn real_main() -> Result<(), String> {
   match parse_cli()? {
     CliAction::Help => {
       let mut out = io::stdout().lock();
-      write!(out, "{USAGE}").map_err(|err| format!("stdout: {err}"))?;
+      write!(out, "{}", cli::USAGE).map_err(|err| format!("stdout: {err}"))?;
       out.flush().map_err(|err| format!("stdout: {err}"))?;
       Ok(())
     }
@@ -814,7 +480,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   }
 
   let mut server_li = Vec::new();
-  if let Err(err) = server_start(rt, &cli.server_cmd_li, plan.config(), &mut server_li).await {
+  if let Err(err) = server_start(rt, &cli.server_cmd_li, &plan, &mut server_li).await {
     server_stop(rt, &server_li).await;
     return Err(err);
   }
