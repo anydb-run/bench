@@ -55,8 +55,8 @@ version = "0.1.0"
 path = "../anydb/core/expr"
 version = "0.1.0"
 
-[workspace.dependencies.anydb_fory]
-path = "../anydb/codec/fory"
+[workspace.dependencies.anydb_frame]
+path = "../anydb/core/frame"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_kv_proto]
