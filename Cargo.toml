@@ -59,14 +59,6 @@ version = "0.1.0"
 path = "../anydb/codec/fory"
 version = "0.1.0"
 
-[workspace.dependencies.anydb_fdl]
-path = "../anydb/codec/fdl"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_flow]
-path = "../anydb/kv/flow"
-version = "0.1.0"
-
 [workspace.dependencies.anydb_kv_proto]
 path = "../anydb/kv/proto"
 version = "0.1.0"
@@ -77,6 +69,10 @@ version = "0.1.0"
 
 [workspace.dependencies.anydb_kv]
 path = "../anydb/kv/tikv"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_copr]
+path = "../anydb/kv/copr"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_pg_proto]
@@ -199,28 +195,8 @@ version = "0.1.0"
 path = "../anydb/plugin/pg_abi"
 version = "0.1.0"
 
-[workspace.dependencies.anydb_plugin_trgm]
-path = "../anydb/plugin/trgm"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_plugin_crypto]
-path = "../anydb/plugin/crypto"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_plugin_text]
-path = "../anydb/plugin/text"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_plugin_vector]
-path = "../anydb/plugin/vector"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_plugin_hstore]
-path = "../anydb/plugin/hstore"
-version = "0.1.0"
-
 [workspace.dependencies.anydb_plugin]
-path = "../anydb/plugin/hub"
+path = "../anydb/plugin/builtin"
 version = "0.1.0"
 
 [workspace.dependencies.anydb]

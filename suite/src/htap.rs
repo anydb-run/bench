@@ -8,10 +8,10 @@ use std::{cmp::Ordering, collections::BTreeMap, time::Instant};
 
 use anydb_base::{SqlType, TimeoutBudget};
 use anydb_expr::FuncId;
+use anydb_copr::{column_ref, order_by, vector_distance, vector_literal};
 use anydb_kv::{
   CoprBatch, CoprClient, CoprOpt, CoprRow, CoprRun, CoprValue, DagPlan, MockCluster,
-  MockTiKvClient, ReadMode, TiKvTxn, TxnCfg, column_ref, field_type, order_by, vector_distance,
-  vector_literal,
+  MockTiKvClient, ReadMode, TiKvTxn, TxnCfg, field_type,
 };
 
 use crate::{
@@ -86,7 +86,7 @@ fn analytic_row_li(row_cnt: usize, group_cnt: usize) -> Vec<CoprRow> {
         format!("a{index}").into_bytes(),
         vec![
           CoprValue::Int(group),
-          CoprValue::Text(format!("payload-{index}")),
+          CoprValue::Text(format!("payload-{index}").into()),
           CoprValue::Int((index % 97) as i64),
         ],
       )
