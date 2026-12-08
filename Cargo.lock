@@ -1107,6 +1107,7 @@ dependencies = [
  "anydb_base",
  "anydb_cdc",
  "anydb_engine_spi",
+ "anydb_kv",
  "anydb_net",
  "anydb_tenant",
  "anydb_usage",
