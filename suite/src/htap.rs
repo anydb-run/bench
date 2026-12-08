@@ -7,8 +7,8 @@
 use std::{cmp::Ordering, collections::BTreeMap, time::Instant};
 
 use anydb_base::{SqlType, TimeoutBudget};
-use anydb_expr::FuncId;
 use anydb_copr::{column_ref, order_by, vector_distance, vector_literal};
+use anydb_expr::FuncId;
 use anydb_kv::{
   CoprBatch, CoprClient, CoprOpt, CoprRow, CoprRun, CoprValue, DagPlan, MockCluster,
   MockTiKvClient, ReadMode, TiKvTxn, TxnCfg, field_type,
