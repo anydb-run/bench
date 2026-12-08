@@ -3,7 +3,7 @@
 use core::mem::size_of;
 use std::time::Instant;
 
-use anydb::CatalogDirectory;
+use anydb::TenantCatalog;
 use anydb_base::{DatabaseId, TenantId};
 use anydb_catalog::BoundedLru;
 
@@ -52,11 +52,7 @@ fn database_name(index: usize) -> String {
 }
 
 /// Samples one lookup window.
-fn lookup_window(
-  directory: &CatalogDirectory,
-  name_li: &[String],
-  out: &mut Hist,
-) -> Result<usize> {
+fn lookup_window(directory: &TenantCatalog, name_li: &[String], out: &mut Hist) -> Result<usize> {
   let mut hit_cnt = 0_usize;
   for name in name_li {
     let begin = Instant::now();
@@ -81,7 +77,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
   }
 
   let base = snapshot().live_byte;
-  let mut directory = CatalogDirectory::default();
+  let mut directory = TenantCatalog::default();
   let quarter = (tenant_cnt / 4).max(1);
   let started = Instant::now();
   let mut early_base = 0_usize;
