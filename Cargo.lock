@@ -199,6 +199,7 @@ dependencies = [
  "strum",
  "thiserror",
  "uuid",
+ "zerocopy",
 ]
 
 [[package]]
@@ -469,6 +470,7 @@ dependencies = [
  "anydb_base",
  "anydb_mariadb_err",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
@@ -602,6 +604,7 @@ dependencies = [
  "anydb_oracle_err",
  "hio_tls",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
@@ -781,6 +784,7 @@ dependencies = [
  "stringprep",
  "thiserror",
  "uuid",
+ "zerocopy",
  "zmij",
 ]
 
@@ -1020,6 +1024,7 @@ dependencies = [
  "ihash",
  "itoa",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
@@ -1141,6 +1146,7 @@ dependencies = [
  "anydb_usage",
  "ihash",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
