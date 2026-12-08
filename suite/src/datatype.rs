@@ -374,6 +374,8 @@ fn bench_row_v2(report: &mut BenchReport, sample: &SampleSet, iter_cnt: usize) -
     column_li,
     constraint_li: Vec::new(),
     index_li: Vec::new(),
+    foreign_key_li: Vec::new(),
+    identity_col: None,
     tier_policy: TierPolicy::default(),
     rls: false,
     force_rls: false,

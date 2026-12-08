@@ -20,6 +20,9 @@ pub enum Error {
   /// Catalog failure.
   #[error("catalog: {0}")]
   Catalog(#[from] anydb_catalog::Error),
+  /// Tenant control-plane failure.
+  #[error("tenant: {0}")]
+  Tenant(#[from] anydb_tenant::Error),
   /// hio driver failure.
   #[error("io: {0}")]
   Io(#[from] hio::IoError),

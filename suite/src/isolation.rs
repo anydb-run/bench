@@ -3,16 +3,17 @@
 use std::time::{Duration, Instant};
 
 use anydb_base::{
-  DatabaseId, EffectiveTimeout, RoleId, RoleScope, SQLSTATE_IDLE_IN_TXN_TIMEOUT,
-  SQLSTATE_IDLE_SESSION_TIMEOUT, SQLSTATE_INSUFFICIENT_PRIVILEGE, SQLSTATE_LOCK_NOT_AVAILABLE,
-  SQLSTATE_QUERY_CANCELED, SQLSTATE_TRANSACTION_TIMEOUT, TenantId, TimeoutBudget, TimeoutCeiling,
-  TimeoutCfg, TimeoutKind,
+  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, RoleId, RoleScope,
+  SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT, SQLSTATE_INSUFFICIENT_PRIVILEGE,
+  SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED, SQLSTATE_TRANSACTION_TIMEOUT, TenantId,
+  TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
 };
-use anydb_catalog::{Catalog, DatabaseMeta, RoleMeta, TenantMeta};
+use anydb_catalog::{Catalog, DatabaseMeta, TenantPolicy};
 use anydb_kv::{
   DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, MockCluster, MockTiKvClient,
   TiKvTxn, TxnCfg, table_key,
 };
+use anydb_tenant::{TenantMeta, TenantRole, TiKvTenantStore};
 use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64};
 use hio::sync::AbortSource;
 use hipstr::LocalHipStr;
@@ -228,12 +229,14 @@ fn role_of(
   name: &str,
   db: DatabaseId,
   statement_ms: u64,
-) -> RoleMeta {
-  RoleMeta {
-    role_id: RoleId::new(role_id),
+) -> TenantRole {
+  TenantRole {
     tenant_id: tenant,
+    role_id: RoleId::new(role_id),
+    engine: EngineKind::Pg,
     pg_oid: 9_000 + u32::try_from(role_id).unwrap_or(0),
     name: LocalHipStr::from(name),
+    credential: AuthCredential::None,
     scope: RoleScope::DatabaseScoped,
     allowed_db_id: Some(db),
     can_login: true,
@@ -243,7 +246,6 @@ fn role_of(
     can_replicate: false,
     conn_limit: -1,
     valid_until_us: None,
-    scram_verifier: None,
     timeout_ceiling: TimeoutCeiling {
       statement_ms,
       ..TimeoutCeiling::default()
@@ -400,22 +402,25 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let catalog_cluster = MockCluster::new();
   let catalog_codec = catalog_cluster.codec("anydb")?;
   let catalog_client = MockTiKvClient::new(catalog_cluster.clone(), catalog_codec);
-  let catalog = Catalog::new(catalog_client)?;
+  let catalog = Catalog::new(catalog_client.clone())?;
+  let tenant_store = TiKvTenantStore::new(catalog_client);
   let tenant_id = TenantId::new(7);
   let db_id = DatabaseId::new(7);
-  catalog
-    .register_tenant(
-      &TenantMeta {
-        tenant_id,
-        name: LocalHipStr::from("ceiling-tenant"),
-        timeout_ceiling: TimeoutCeiling {
-          statement_ms: 100,
-          ..TimeoutCeiling::default()
-        },
-        ..TenantMeta::default()
-      },
-      TimeoutBudget::empty(),
-    )
+  let tenant_meta = TenantMeta {
+    tenant_id,
+    name: LocalHipStr::from("ceiling-tenant"),
+    timeout_ceiling: TimeoutCeiling {
+      statement_ms: 100,
+      ..TimeoutCeiling::default()
+    },
+    ..TenantMeta::default()
+  };
+  let tenant_policy = Some(TenantPolicy {
+    timeout_ceiling: tenant_meta.timeout_ceiling,
+    max_conn: tenant_meta.max_conn,
+  });
+  tenant_store
+    .upsert_tenant(&tenant_meta, TimeoutBudget::empty())
     .await?;
   let wide_ceiling = TimeoutCeiling {
     statement_ms: 200,
@@ -433,6 +438,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
         timeout_ceiling: wide_ceiling,
         ..DatabaseMeta::default()
       },
+      tenant_policy,
       TimeoutBudget::empty(),
     )
     .await
@@ -445,18 +451,19 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
         timeout_ceiling: narrow_ceiling,
         ..DatabaseMeta::default()
       },
+      tenant_policy,
       TimeoutBudget::empty(),
     )
     .await
     .is_ok();
-  let role_reject = catalog
+  let role_reject = tenant_store
     .create_role(
       &role_of(tenant_id, 1, "wide_app", db_id, 200),
       TimeoutBudget::empty(),
     )
     .await
     .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
-  let role_ok = catalog
+  let role_ok = tenant_store
     .create_role(
       &role_of(tenant_id, 2, "narrow_app", db_id, 50),
       TimeoutBudget::empty(),
