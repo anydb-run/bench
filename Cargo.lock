@@ -192,7 +192,9 @@ dependencies = [
  "anydb_kv_proto",
  "anydb_tuple",
  "hio",
+ "hio_mesh",
  "hio_slab",
+ "hio_sync",
  "hipstr",
  "ihash",
  "ipnet",
@@ -1078,6 +1080,7 @@ dependencies = [
  "hio_sync",
  "ihash",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
@@ -1092,6 +1095,7 @@ dependencies = [
  "anydb_valkey_store",
  "hio_sync",
  "thiserror",
+ "zerocopy",
 ]
 
 [[package]]
