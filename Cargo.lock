@@ -817,6 +817,7 @@ dependencies = [
  "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
+ "anydb_sql_dialect",
  "anydb_store",
  "anydb_tuple",
  "fastrand",
