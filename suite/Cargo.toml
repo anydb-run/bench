@@ -54,7 +54,7 @@ hio_mock.workspace = true
 hio_trait.workspace = true
 hipstr = "0.8.2"
 itoa = "1.0.19"
-anydb.workspace = true
+anydb = { workspace = true, features = ["mock"] }
 anydb_base.workspace = true
 anydb_catalog.workspace = true
 anydb_tenant.workspace = true
@@ -67,7 +67,7 @@ anydb_copr.workspace = true
 anydb_pg_proto.workspace = true
 anydb_pg_server.workspace = true
 anydb_plan.workspace = true
-anydb_store.workspace = true
+anydb_store = { workspace = true, features = ["mock"] }
 anydb_sysview.workspace = true
 anydb_tuple.workspace = true
 bigdecimal = "0.4.11"
