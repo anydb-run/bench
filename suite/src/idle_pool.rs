@@ -44,16 +44,27 @@ use crate::{
   hist::{Hist, LatSummary},
 };
 
-/// Tier 1 overlay payload retained per parked connection.
+/// Tier 1 overlay payload retained per mock parked connection.
+///
+/// The million-connection run keeps the minimum payload so one million parked
+/// slots stay within the metadata budget.
 const OVERLAY_BYTE: usize = 64;
+/// Tier 1 overlay payload retained per real parked connection.
+///
+/// At the deep-promotion sample size this spans a whole transparent huge page,
+/// so reclamation returns resident pages instead of leaving most of a partially
+/// touched huge page behind.
+const REAL_OVERLAY_BYTE: usize = 512;
 /// Scratch capacity reserved by a protocol encoder before `shrink_to_fit`.
 const OVERLAY_SCRATCH_BYTE: usize = 4_096;
 /// Connections whose overlay is promoted to a Tier 2A page arena.
 ///
 /// Deep sleeping every million-connection slot would pin one arena mapping per
 /// connection; sampling the first few thousand keeps Tier 2A covered without
-/// turning the metadata benchmark into a virtual-memory benchmark.
-const DEEP_SAMPLE_CNT: usize = 4_096;
+/// turning the metadata benchmark into a virtual-memory benchmark. The smoke
+/// scale parks exactly this many connections, so its Tier 2A reclaim spans
+/// enough pages to stay above process RSS noise.
+pub(crate) const DEEP_SAMPLE_CNT: usize = 4_096;
 
 /// Real-size connection count above which the deterministic driver is used.
 pub(crate) const REAL_POOL_LIMIT: usize = 20_000;
@@ -72,10 +83,10 @@ pub(crate) struct BenchSession {
 }
 
 impl BenchSession {
-  /// Builds a session with one scratch-heavy overlay.
-  fn new(epoch: u64) -> Self {
+  /// Builds a session with one scratch-heavy overlay of `overlay_byte`.
+  fn new(epoch: u64, overlay_byte: usize) -> Self {
     let mut payload = Vec::with_capacity(OVERLAY_SCRATCH_BYTE);
-    payload.resize(OVERLAY_BYTE, 0x5a);
+    payload.resize(overlay_byte, 0x5a);
     Self {
       epoch,
       overlay: Some(DehydratedOverlay {
@@ -235,7 +246,7 @@ pub(crate) struct PoolOut {
   pub rss_hot_byte: Option<usize>,
   /// Process RSS after Tier 2A promotion.
   pub rss_deep_byte: Option<usize>,
-  /// Process RSS after wake, reclamation and pool close.
+  /// Process RSS after wake and reclamation.
   pub rss_after_byte: Option<usize>,
 }
 
@@ -301,7 +312,7 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
           io: server,
           tls: IdleTls::Plain,
           abort: abort.token(),
-          session: BenchSession::new(index as u64),
+          session: BenchSession::new(index as u64, REAL_OVERLAY_BYTE),
           deep_delay_ms,
         },
       )
@@ -353,17 +364,12 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
     }
   }
   black_box(restored_byte);
-  // Release every client socket before sampling so the reclaim delta measures
-  // the pool's own resident pages instead of client-side transport state.
-  drop(client_li);
   let empty = pool.is_empty();
   let begin = Instant::now();
   let reclaimed_page_cnt = pool.reclaim_idle();
   let reclaim = begin.elapsed();
-  // The pool must outlive the measured reclaim call, but the resident sample
-  // describes the fully closed lifecycle, so release it before sampling.
-  drop(pool);
   let rss_after_byte = rss_byte();
+  drop(client_li);
   Ok(PoolOut {
     parked_cnt,
     page_cnt: reclaimed_page_cnt.max(conn_cnt.div_ceil(PAGE_SLOT_CNT)),
@@ -393,7 +399,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     let (sock, peer) = core.driver().uds_pair()?;
     peer_li.push(peer);
     let deep_at_ms = if index < DEEP_SAMPLE_CNT { now } else { 0 };
-    let slot = BenchSlot::new(BenchSession::new(index as u64), deep_at_ms);
+    let slot = BenchSlot::new(BenchSession::new(index as u64, OVERLAY_BYTE), deep_at_ms);
     let stream = MockTcpStream::from_raw_sock(core.clone(), sock);
     let begin = Instant::now();
     let key = set
@@ -434,17 +440,12 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     drop(stream);
   }
   black_box(restored_byte);
-  // Release every peer socket before sampling so the reclaim delta measures
-  // the slab's own resident pages instead of peer-side transport state.
-  drop(peer_li);
   let empty = set.is_empty();
   let begin = Instant::now();
   let reclaimed_page_cnt = set.reclaim_idle();
   let reclaim = begin.elapsed();
-  // The set must outlive the measured reclaim call, but the resident sample
-  // describes the fully closed lifecycle, so release it before sampling.
-  drop(set);
   let rss_after_byte = rss_byte();
+  drop(peer_li);
   Ok(PoolOut {
     parked_cnt,
     page_cnt,

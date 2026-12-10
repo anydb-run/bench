@@ -4,6 +4,8 @@
 //! is capped well below the 100k-tenant target to keep the in-process run
 //! under the 256 MiB assertion. The tenant dimension itself reaches 100k.
 
+use crate::idle_pool::DEEP_SAMPLE_CNT;
+
 /// Idle connections exercised by the dedicated dehydration benchmark.
 pub const IDLE_1M_CONN_CNT: usize = 1_000_000;
 
@@ -34,7 +36,7 @@ pub struct Scale {
   pub db_per_tenant_cnt: usize,
   /// Bounded catalog cache capacity.
   pub cache_cap: usize,
-  /// Parked idle connections.
+  /// Parked idle connections; the smoke value covers the whole Tier 2A deep-promotion sample.
   pub idle_conn_cnt: usize,
   /// Sustained CDC writes.
   pub cdc_write_cnt: usize,
@@ -61,7 +63,7 @@ impl Scale {
       tenant_cnt: 2_000,
       db_per_tenant_cnt: 2,
       cache_cap: 256,
-      idle_conn_cnt: 1_000,
+      idle_conn_cnt: DEEP_SAMPLE_CNT,
       cdc_write_cnt: 500,
       lookup_cnt: 20_000,
       datatype_iter_cnt: 1_000,
