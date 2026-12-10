@@ -18,6 +18,8 @@
 //! wake-up SLA.
 
 use core::mem::size_of;
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::{
   hint::black_box,
   time::{Duration, Instant},
@@ -84,7 +86,7 @@ pub struct IdleOut {
   pub rss_hot_byte_per_conn: f64,
   /// Process RSS growth caused by Tier 2A page arenas.
   pub rss_deep_delta_byte: usize,
-  /// Process RSS released after wake, reclamation and pool close.
+  /// Process RSS released after wake and reclamation.
   pub rss_reclaim_delta_byte: usize,
   /// Metering-on duration.
   pub meter_on: Duration,
@@ -94,18 +96,20 @@ pub struct IdleOut {
   pub meter_overhead: f64,
 }
 
-/// Median paired overhead ratio over eight warmed balanced on/off rounds.
+/// Best per-request metering overhead over interleaved balanced on/off samples.
 ///
-/// One un-timed warmup pair primes caches and CPU frequency, and eight paired
-/// alternating rounds (four `on`-first and four `off`-first) sorted by each
-/// pair's signed `on - off` delta cancel monotonic frequency or thermal drift.
+/// One un-timed warmup pair primes caches and CPU frequency. The timed samples
+/// then alternate their order (half `on`-first, half `off`-first), so monotonic
+/// frequency or thermal drift cancels, and the fastest sample of each side
+/// estimates the contention-free cost. A busy host or a shared SMT sibling can
+/// only make a sample slower, never faster.
 fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> (Duration, Duration) {
   on();
   off();
-  let mut pair_li = [(Duration::ZERO, Duration::ZERO); 8];
-  let mut idx = 0_usize;
-  while idx < pair_li.len() {
-    pair_li[idx] = if idx.is_multiple_of(2) {
+  let mut on_min = Duration::MAX;
+  let mut off_min = Duration::MAX;
+  for idx in 0..METER_SAMPLE_CNT {
+    let (on_dur, off_dur) = if idx.is_multiple_of(2) {
       let on_dur = measure(&mut on);
       let off_dur = measure(&mut off);
       (on_dur, off_dur)
@@ -114,16 +118,38 @@ fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> (Duration, Duratio
       let on_dur = measure(&mut on);
       (on_dur, off_dur)
     };
-    idx += 1;
+    on_min = on_min.min(on_dur);
+    off_min = off_min.min(off_dur);
   }
-  pair_li.sort_unstable_by_key(|(on_dur, off_dur)| {
-    on_dur.as_nanos() as i128 - off_dur.as_nanos() as i128
-  });
-  pair_li[4]
+  let request_cnt = METER_REQUEST_CNT as u32;
+  (on_min / request_cnt, off_min / request_cnt)
 }
 
-/// Times one round.
+/// Scheduler file exposing the calling thread's consumed CPU time.
+#[cfg(target_os = "linux")]
+const CPU_STAT_PATH: &str = "/proc/thread-self/schedstat";
+
+/// Reads the calling thread's consumed CPU time in nanoseconds.
+///
+/// Returns `None` where the scheduler statistics file is missing or disabled,
+/// so the caller falls back to the monotonic wall clock.
+#[cfg(target_os = "linux")]
+fn cpu_ns() -> Option<u64> {
+  let raw = fs::read_to_string(CPU_STAT_PATH).ok()?;
+  raw.split_whitespace().next()?.parse().ok()
+}
+
+/// Times one round on the thread CPU clock where the platform exposes it.
+///
+/// Metering is CPU work, so an idle core makes wall and CPU time equal while a
+/// busy host only stretches the wall clock. Measuring CPU time keeps a
+/// sub-percent difference from being swamped by scheduling noise.
 fn measure(body: &mut impl FnMut()) -> Duration {
+  #[cfg(target_os = "linux")]
+  if let Some(begin) = cpu_ns().filter(|&ns| ns != 0) {
+    body();
+    return Duration::from_nanos(cpu_ns().unwrap_or(begin).saturating_sub(begin));
+  }
   let begin = Instant::now();
   body();
   begin.elapsed()
@@ -131,8 +157,10 @@ fn measure(body: &mut impl FnMut()) -> Duration {
 
 /// Rows encoded per request, mirroring a bulk projected batch.
 const ROW_PER_REQUEST: usize = 4_096;
-/// Metered requests per timed round.
-const REQUEST_CNT: usize = 16;
+/// Requests per timed metering sample; four requests exercise one commit.
+const METER_REQUEST_CNT: usize = 4;
+/// Interleaved on/off samples per metering measurement.
+const METER_SAMPLE_CNT: usize = 32;
 /// Requests between two usage-bucket commits.
 const COMMIT_PERIOD: usize = 4;
 
@@ -248,8 +276,8 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     .map_or(0, |(deep, after)| rss_reclaim_byte(deep, after));
 
   let (meter_on, meter_off) = timed_pair(
-    || metering_loop(true, REQUEST_CNT),
-    || metering_loop(false, REQUEST_CNT),
+    || metering_loop(true, METER_REQUEST_CNT),
+    || metering_loop(false, METER_REQUEST_CNT),
   );
   let meter_overhead = if meter_off.as_nanos() == 0 {
     0.0
