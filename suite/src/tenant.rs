@@ -4,8 +4,7 @@ use core::mem::size_of;
 use std::time::Instant;
 
 use anydb::TenantCatalog;
-use anydb_base::{DatabaseId, TenantId};
-use anydb_catalog::BoundedLru;
+use anydb_base::{BoundedLru, DatabaseId, TenantId};
 
 use crate::{
   alloc::snapshot,

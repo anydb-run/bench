@@ -236,7 +236,7 @@ fn bench_wire_roundtrip(
     (
       "jsonb",
       SqlType::Jsonb,
-      Datum::Jsonb(sample.jsonb_doc.as_bytes()),
+      Datum::Jsonb(sample.jsonb_doc.as_ref()),
     ),
     (
       "int4_array",
@@ -399,10 +399,7 @@ fn bench_row_v2(report: &mut BenchReport, sample: &SampleSet, iter_cnt: usize) -
     (ColId::new(10), OwnedDatum::Timestamp(sample.ts)),
     (ColId::new(11), OwnedDatum::Interval(sample.interval)),
     (ColId::new(12), OwnedDatum::Inet(sample.inet)),
-    (
-      ColId::new(13),
-      OwnedDatum::Jsonb(sample.jsonb_doc.as_bytes().into()),
-    ),
+    (ColId::new(13), OwnedDatum::Jsonb(sample.jsonb_doc.clone())),
     (ColId::new(14), OwnedDatum::Array(sample.int4_arr.clone())),
     (ColId::new(15), OwnedDatum::Array(sample.text_arr.clone())),
   ];

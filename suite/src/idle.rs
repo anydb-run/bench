@@ -84,7 +84,7 @@ pub struct IdleOut {
   pub rss_hot_byte_per_conn: f64,
   /// Process RSS growth caused by Tier 2A page arenas.
   pub rss_deep_delta_byte: usize,
-  /// Process RSS released after wake and reclamation.
+  /// Process RSS released after wake, reclamation and pool close.
   pub rss_reclaim_delta_byte: usize,
   /// Metering-on duration.
   pub meter_on: Duration,
