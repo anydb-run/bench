@@ -1,14 +1,17 @@
 //! Open-loop OLTP: point get, one-phase commit and pessimistic force lock.
 
 use core::{future::Future, hint::spin_loop, slice::from_ref};
-use std::time::{Duration, Instant};
-
-use anydb::{AnyDbConfig, AnyDbInstance};
-use anydb_base::{SqlDiag, TimeoutBudget};
-use anydb_kv::{
-  CommitKind, GetReq, KeyspaceCodec, KvClient, MockCluster, MockTiKvClient, ReadMode, TiKvTxn,
-  TxnCfg, TxnMode,
+use std::{
+  rc::Rc,
+  time::{Duration, Instant},
 };
+
+use anydb::{AnyDbConfig, AnyDbInstance, EngineCtx};
+use anydb_base::{SqlDiag, TimeoutBudget, Tso};
+use anydb_kv::{CommitKind, GetReq, KeyspaceCodec, KvClient, ReadMode, TiKvTxn, TxnCfg, TxnMode};
+use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
+use anydb_plugin_spi::PluginSet;
+use anydb_runtime_mock::mock_cdc_factory;
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -144,7 +147,7 @@ where
   for _ in 0..scale.oltp_op_cnt {
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
     pace_until(intended);
-    let txn = TiKvTxn::begin_mock(
+    let txn = begin_mock(
       cluster.clone(),
       codec.clone(),
       TxnCfg::new(),
@@ -241,8 +244,24 @@ fn diag(error: Box<SqlDiag>) -> Error {
 }
 
 /// Measures point gets through the embedded parser, planner and executor.
+///
+/// The instance is assembled over the deterministic simulator through the
+/// static generic injection path, so the benchmark never needs a mock feature
+/// on the production crates.
 async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
-  let instance = AnyDbInstance::new(AnyDbConfig::default()).await?;
+  let cluster = MockCluster::new();
+  let codec = cluster.codec("anydb")?;
+  let client = MockTiKvClient::new(cluster.clone(), codec);
+  let engine = EngineCtx::from_backend(client, &AnyDbConfig::default())?;
+  let instance = AnyDbInstance::from_engine(
+    AnyDbConfig::default(),
+    engine,
+    &PluginSet::new(),
+    Tso::ZERO,
+    Some(mock_cdc_factory),
+    Some(Rc::new(cluster)),
+  )
+  .await?;
   let mut session = instance.session()?;
   session
     .execute("CREATE TABLE bench_oltp (id int8, v text)")
@@ -375,8 +394,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     let key = key_of(index % scale.oltp_key_cnt.max(1));
     let mut cfg = TxnCfg::new();
     cfg.mode = TxnMode::Pessimistic;
-    let mut txn =
-      TiKvTxn::begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
+    let mut txn = begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
     txn.ensure_primary(&key);
     txn.lock_key(&key)?;
     let key_li = from_ref(&key);

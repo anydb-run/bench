@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, time::Instant};
 
 use anydb_base::TimeoutBudget;
-use anydb_kv::{CdcClient, CdcOp, KeyspaceCodec, MockCluster, TiKvTxn, TxnCfg};
+use anydb_kv::{CdcClient, CdcOp, KeyspaceCodec, TxnCfg};
+use anydb_kv_mock::{MockCluster, begin_mock};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -62,7 +63,7 @@ fn encode_row(event: &anydb_kv::CdcEvent, out: &mut Vec<u8>) {
 
 /// Writes one committed row and returns its commit timestamp.
 async fn write_one(cluster: &MockCluster, codec: &KeyspaceCodec, index: usize) -> Result<u64> {
-  let mut txn = TiKvTxn::begin_mock(
+  let mut txn = begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),

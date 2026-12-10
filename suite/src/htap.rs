@@ -10,9 +10,10 @@ use anydb_base::{SqlType, TimeoutBudget};
 use anydb_copr::{column_ref, order_by, vector_distance, vector_literal};
 use anydb_expr::FuncId;
 use anydb_kv::{
-  CoprBatch, CoprClient, CoprOpt, CoprRow, CoprRun, CoprValue, DagPlan, MockCluster,
-  MockTiKvClient, ReadMode, TiKvTxn, TxnCfg, field_type,
+  CoprBatch, CoprClient, CoprOpt, CoprRow, CoprRun, CoprValue, DagPlan, ReadMode, TxnCfg,
+  field_type,
 };
+use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
 
 use crate::{
   alloc::{begin_peak, peak_since},
@@ -723,8 +724,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     );
     let mut cfg = TxnCfg::new();
     cfg.read_mode = mode;
-    let txn =
-      TiKvTxn::begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
+    let txn = begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
     let begin = Instant::now();
     let value = txn.get(&key).await?;
     read_hist.record_duration(begin.elapsed())?;

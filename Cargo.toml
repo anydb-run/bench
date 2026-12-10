@@ -71,6 +71,14 @@ version = "0.1.0"
 path = "../anydb/kv/tikv"
 version = "0.1.0"
 
+[workspace.dependencies.anydb_kv_mock]
+path = "../anydb/dev/kv_mock"
+version = "0.1.0"
+
+[workspace.dependencies.anydb_runtime_mock]
+path = "../anydb/dev/runtime_mock"
+version = "0.1.0"
+
 [workspace.dependencies.anydb_copr]
 path = "../anydb/kv/copr"
 version = "0.1.0"
