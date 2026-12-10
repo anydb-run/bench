@@ -189,6 +189,7 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_cdc",
+ "anydb_engine_spi",
  "anydb_fts",
  "anydb_index",
  "anydb_kv",
@@ -644,6 +645,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_engine_spi",
  "anydb_kv",
  "anydb_tuple",
  "hipstr",
