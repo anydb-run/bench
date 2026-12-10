@@ -172,7 +172,7 @@ fn vector_plan(query: &[f32], limit: u64) -> Result<DagPlan> {
 /// Client-side aggregation over pulled rows.
 fn local_aggregate(batch: &CoprBatch) -> Vec<(i64, i64)> {
   let mut map: BTreeMap<i64, i64> = BTreeMap::new();
-  for row in &batch.row_li {
+  for row in batch.row_li_iter() {
     let group = row.col_li.first().and_then(CoprValue::as_i64);
     let score = row.col_li.get(2).and_then(CoprValue::as_i64);
     if let (Some(group), Some(score)) = (group, score) {
@@ -188,7 +188,7 @@ fn local_aggregate(batch: &CoprBatch) -> Vec<(i64, i64)> {
 /// compared row-for-row instead of only by count.
 fn local_topn(batch: &CoprBatch) -> Vec<(i64, i64)> {
   let mut map: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
-  for row in &batch.row_li {
+  for row in batch.row_li_iter() {
     let group = row.col_li.first().and_then(CoprValue::as_i64);
     let score = row.col_li.get(2).and_then(CoprValue::as_i64);
     if let (Some(group), Some(score)) = (group, score) {
@@ -211,8 +211,8 @@ fn sort_key(left: &(i64, i64), right: &(i64, i64)) -> Ordering {
 
 /// Client-side L2 nearest neighbours.
 fn local_vector(batch: &CoprBatch, query: &[f32], limit: usize) -> Vec<Vec<u8>> {
-  let mut scored: Vec<(f32, &[u8])> = Vec::with_capacity(batch.row_li.len());
-  for row in &batch.row_li {
+  let mut scored: Vec<(f32, &[u8])> = Vec::with_capacity(batch.row_cnt());
+  for row in batch.row_li_iter() {
     let Some(CoprValue::Vector(embedding)) = row.col_li.get(2) else {
       continue;
     };
@@ -221,7 +221,7 @@ fn local_vector(batch: &CoprBatch, query: &[f32], limit: usize) -> Vec<Vec<u8>> 
       let delta = left - right;
       sum = delta.mul_add(delta, sum);
     }
-    scored.push((sum, row.handle.as_slice()));
+    scored.push((sum, row.handle));
   }
   scored.sort_by(|left, right| left.0.total_cmp(&right.0));
   scored
@@ -233,13 +233,12 @@ fn local_vector(batch: &CoprBatch, query: &[f32], limit: usize) -> Vec<Vec<u8>> 
 
 /// Compares the pushdown group sums with the client-side fold.
 fn aggregate_matches(batch: &CoprBatch, local_li: &[(i64, i64)]) -> bool {
-  if batch.row_li.len() != local_li.len() {
+  if batch.row_cnt() != local_li.len() {
     return false;
   }
   for (group, sum) in local_li {
     let Some(row) = batch
-      .row_li
-      .iter()
+      .row_li_iter()
       .find(|row| row.col_li.first().and_then(CoprValue::as_i64) == Some(*group))
     else {
       return false;
@@ -325,7 +324,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   for _ in 0..sample_total {
     let begin = Instant::now();
     let batch = copr.execute(run_of(&pull, CoprOpt::new())).await?;
-    pulled_row_cnt = batch.row_li.len();
+    pulled_row_cnt = batch.row_cnt();
     local_agg_li = local_aggregate(&batch);
     agg_row_cnt = local_agg_li.len();
     agg_off_hist.record_duration(begin.elapsed())?;
@@ -648,8 +647,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     String::new(),
   );
   let mut pushdown_topn_li: Vec<(i64, i64)> = topn_on_batch
-    .row_li
-    .iter()
+    .row_li_iter()
     .filter_map(|row| {
       let group = row.col_li.first().and_then(CoprValue::as_i64)?;
       let score = row.col_li.get(2).and_then(CoprValue::as_i64)?;
@@ -746,14 +744,12 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   );
 
   let nearest = vector_on_batch
-    .row_li
-    .first()
-    .map(|row| row.handle.clone())
+    .row(0)
+    .map(|row| row.handle.to_vec())
     .unwrap_or_default();
   let pushdown_nearest: Vec<Vec<u8>> = vector_on_batch
-    .row_li
-    .iter()
-    .map(|row| row.handle.clone())
+    .row_li_iter()
+    .map(|row| row.handle.to_vec())
     .collect();
   report.check(
     "vector_pushdown_matches_local",
@@ -766,10 +762,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   );
   report.check(
     "htap_pushdown_reduces_rows",
-    pulled_row_cnt == scale.htap_row_cnt && agg_on_batch.row_li.len() == local_agg_li.len(),
+    pulled_row_cnt == scale.htap_row_cnt && agg_on_batch.row_cnt() == local_agg_li.len(),
     format!(
       "pushdown {} rows vs pull {pulled_row_cnt}",
-      agg_on_batch.row_li.len()
+      agg_on_batch.row_cnt()
     ),
   );
   report.check(
