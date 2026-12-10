@@ -32,6 +32,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "allocator-api2"
+version = "0.2.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
+
+[[package]]
 name = "anydb"
 version = "0.1.0"
 dependencies = [
@@ -67,7 +73,9 @@ dependencies = [
  "bigdecimal",
  "coarsetime",
  "crc32fast",
+ "fastrand",
  "getrandom 0.4.3",
+ "hashbrown",
  "hio",
  "hipstr",
  "ihash",
@@ -136,7 +144,6 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_mesh",
- "hio_slab",
  "hio_sync",
  "hipstr",
  "ihash",
@@ -1188,7 +1195,6 @@ name = "anydb_valkey_store"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
- "anydb_ddl",
  "anydb_frame",
  "anydb_kv",
  "anydb_tuple",
@@ -1539,6 +1545,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1616,6 +1628,11 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash",
+]
 
 [[package]]
 name = "hdrhistogram"
