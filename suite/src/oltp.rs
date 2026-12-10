@@ -11,7 +11,7 @@ use anydb_base::{SqlDiag, TimeoutBudget, Tso};
 use anydb_kv::{CommitKind, GetReq, KeyspaceCodec, KvClient, ReadMode, TiKvTxn, TxnCfg, TxnMode};
 use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
 use anydb_plugin_spi::PluginSet;
-use anydb_runtime_mock::mock_cdc_factory;
+use anydb_runtime_mock::MockCdcFeed;
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -253,12 +253,12 @@ async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
   let codec = cluster.codec("anydb")?;
   let client = MockTiKvClient::new(cluster.clone(), codec);
   let engine = EngineCtx::from_backend(client, &AnyDbConfig::default())?;
-  let instance = AnyDbInstance::from_engine(
+  let instance: AnyDbInstance<MockTiKvClient, MockCdcFeed, MockCluster> =
+    AnyDbInstance::from_engine(
     AnyDbConfig::default(),
     engine,
     &PluginSet::new(),
     Tso::ZERO,
-    Some(mock_cdc_factory),
     Some(Rc::new(cluster)),
   )
   .await?;
