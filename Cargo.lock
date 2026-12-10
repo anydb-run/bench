@@ -95,10 +95,13 @@ dependencies = [
  "anydb_fts_core",
  "anydb_index",
  "anydb_kv",
+ "anydb_kv_mock",
  "anydb_net",
  "anydb_pg_proto",
  "anydb_pg_server",
  "anydb_plan",
+ "anydb_plugin_spi",
+ "anydb_runtime_mock",
  "anydb_store",
  "anydb_sysview",
  "anydb_tenant",
@@ -369,7 +372,6 @@ dependencies = [
  "anydb_grpc",
  "anydb_kv_proto",
  "anydb_tuple",
- "enum_dispatch",
  "fastrand",
  "hio",
  "hio_req",
@@ -378,6 +380,18 @@ dependencies = [
  "prost",
  "smallvec",
  "thiserror",
+]
+
+[[package]]
+name = "anydb_kv_mock"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_kv",
+ "anydb_kv_proto",
+ "anydb_tuple",
+ "ihash",
+ "smallvec",
 ]
 
 [[package]]
@@ -923,6 +937,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "anydb_runtime_mock"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_cdc",
+ "anydb_kv",
+ "anydb_kv_mock",
+ "anydb_runtime",
+]
+
+[[package]]
 name = "anydb_sql_dialect"
 version = "0.1.0"
 dependencies = [
@@ -1055,16 +1080,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anydb_valkey_json"
-version = "0.1.0"
-dependencies = [
- "anydb_base",
- "anydb_valkey_store",
- "sonic-rs",
- "thiserror",
-]
-
-[[package]]
 name = "anydb_valkey_lua"
 version = "0.1.0"
 dependencies = [
@@ -1146,10 +1161,8 @@ dependencies = [
  "anydb_grpc",
  "anydb_kv",
  "anydb_net",
- "anydb_store",
  "anydb_tenant",
  "anydb_usage",
- "anydb_valkey_json",
  "anydb_valkey_lua",
  "anydb_valkey_proto",
  "anydb_valkey_queue",

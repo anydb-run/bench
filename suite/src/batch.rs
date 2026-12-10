@@ -4,7 +4,8 @@ use core::slice::from_ref;
 use std::time::Instant;
 
 use anydb_base::TimeoutBudget;
-use anydb_kv::{KeyspaceCodec, MockCluster, MockTiKvClient, TiKvTxn, TxnCfg};
+use anydb_kv::{KeyspaceCodec, TiKvTxn, TxnCfg};
+use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -81,7 +82,7 @@ async fn pipelined(
 ) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = TiKvTxn::begin_mock(
+  let mut txn = begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),
@@ -127,7 +128,7 @@ async fn buffered(
 ) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = TiKvTxn::begin_mock(
+  let mut txn = begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),

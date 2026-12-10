@@ -10,9 +10,9 @@ use anydb_base::{
 };
 use anydb_catalog::{Catalog, DatabaseMeta, TenantPolicy};
 use anydb_kv::{
-  DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, MockCluster, MockTiKvClient,
-  TiKvTxn, TxnCfg, table_key,
+  DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, TxnCfg, table_key,
 };
+use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
 use anydb_tenant::{TenantMeta, TenantRole, TiKvTenantStore};
 use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64};
 use hio::sync::AbortSource;
@@ -203,7 +203,7 @@ async fn seed_table_row(
   table: i64,
   row_cnt: usize,
 ) -> Result<()> {
-  let mut txn = TiKvTxn::begin_mock(
+  let mut txn = begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),
@@ -260,7 +260,7 @@ async fn seed_keyspace(
   tag: &str,
   key_cnt: usize,
 ) -> Result<Vec<Vec<u8>>> {
-  let mut txn = TiKvTxn::begin_mock(
+  let mut txn = begin_mock(
     cluster.clone(),
     codec.clone(),
     TxnCfg::new(),
@@ -357,7 +357,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let mut key_b_cnt = 0_usize;
   let round_cnt = 16_usize;
   for _ in 0..round_cnt {
-    let txn = TiKvTxn::begin_mock(
+    let txn = begin_mock(
       cluster.clone(),
       codec_a.clone(),
       TxnCfg::new(),
@@ -374,7 +374,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
       )));
     }
 
-    let txn_b = TiKvTxn::begin_mock(
+    let txn_b = begin_mock(
       cluster.clone(),
       codec_b.clone(),
       TxnCfg::new(),
