@@ -37,6 +37,7 @@ version = "0.1.0"
 dependencies = [
  "anydb_base",
  "anydb_engine_spi",
+ "anydb_kv",
  "anydb_mariadb_server",
  "anydb_oracle_server",
  "anydb_pg_engine",
@@ -284,6 +285,7 @@ dependencies = [
  "anydb_base",
  "anydb_fts_core",
  "anydb_index",
+ "anydb_kv",
  "anydb_store",
  "log",
  "roaring",
@@ -1176,6 +1178,7 @@ dependencies = [
  "anydb_ddl",
  "anydb_frame",
  "anydb_kv",
+ "anydb_tuple",
  "ihash",
  "thiserror",
  "zerocopy",
