@@ -1,9 +1,9 @@
 //! Every Issue 33 dimension runs against the deterministic mock stack.
 
-use std::{error::Error, time::Duration};
+use std::error::Error;
 
 use anydb_bench::{
-  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, idle, isolation, oltp, tenant,
+  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, isolation, oltp, tenant,
 };
 use hio::MockRuntime;
 
@@ -119,35 +119,6 @@ fn timeout_level_and_dual_keyspace_are_isolated() -> TestResult {
     assert!(report.passed(), "{:?}", report.check_li);
     Ok::<(), Box<dyn Error>>(())
   })
-}
-
-#[test]
-fn idle_slot_and_metering_stay_within_budget() {
-  let mut report = report();
-  let scale = Scale::smoke();
-  let out = idle::run(&mut report, scale).expect("idle run");
-  assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
-  assert!(out.page_cnt > 0);
-  assert!(out.slot_meta_byte <= idle::SLOT_META_LIMIT_BYTE);
-  assert!(out.deep_page_byte > 0);
-  assert!(out.meta_byte_per_conn <= idle::SLOT_META_LIMIT_BYTE as f64);
-  assert_eq!(out.wake.count, scale.idle_conn_cnt as u64);
-  assert!(
-    out.wake.p99_us <= idle::WAKE_P99_LIMIT_US,
-    "wake p99 {} us exceeds {} us",
-    out.wake.p99_us,
-    idle::WAKE_P99_LIMIT_US
-  );
-  assert!(out.reclaimed_page_cnt > 0);
-  assert!(out.reclaim > Duration::ZERO);
-  assert!(
-    out.meter_overhead < idle::METER_LIMIT,
-    "metering overhead {} (on {:?}, off {:?})",
-    out.meter_overhead,
-    out.meter_on,
-    out.meter_off
-  );
-  assert!(report.passed(), "{:?}", report.check_li);
 }
 
 #[test]

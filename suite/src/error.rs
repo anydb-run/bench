@@ -20,6 +20,9 @@ pub enum Error {
   /// Catalog failure.
   #[error("catalog: {0}")]
   Catalog(#[from] anydb_catalog::Error),
+  /// Core primitive failure.
+  #[error("base: {0}")]
+  Base(#[from] anydb_base::Error),
   /// Tenant control-plane failure.
   #[error("tenant: {0}")]
   Tenant(#[from] anydb_tenant::Error),

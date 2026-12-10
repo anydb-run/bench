@@ -235,7 +235,7 @@ pub(crate) struct PoolOut {
   pub rss_hot_byte: Option<usize>,
   /// Process RSS after Tier 2A promotion.
   pub rss_deep_byte: Option<usize>,
-  /// Process RSS after wake and reclamation.
+  /// Process RSS after wake, reclamation and pool close.
   pub rss_after_byte: Option<usize>,
 }
 
@@ -353,12 +353,17 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
     }
   }
   black_box(restored_byte);
+  // Release every client socket before sampling so the reclaim delta measures
+  // the pool's own resident pages instead of client-side transport state.
+  drop(client_li);
   let empty = pool.is_empty();
   let begin = Instant::now();
   let reclaimed_page_cnt = pool.reclaim_idle();
   let reclaim = begin.elapsed();
+  // The pool must outlive the measured reclaim call, but the resident sample
+  // describes the fully closed lifecycle, so release it before sampling.
+  drop(pool);
   let rss_after_byte = rss_byte();
-  drop(client_li);
   Ok(PoolOut {
     parked_cnt,
     page_cnt: reclaimed_page_cnt.max(conn_cnt.div_ceil(PAGE_SLOT_CNT)),
@@ -429,12 +434,17 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     drop(stream);
   }
   black_box(restored_byte);
+  // Release every peer socket before sampling so the reclaim delta measures
+  // the slab's own resident pages instead of peer-side transport state.
+  drop(peer_li);
   let empty = set.is_empty();
   let begin = Instant::now();
   let reclaimed_page_cnt = set.reclaim_idle();
   let reclaim = begin.elapsed();
+  // The set must outlive the measured reclaim call, but the resident sample
+  // describes the fully closed lifecycle, so release it before sampling.
+  drop(set);
   let rss_after_byte = rss_byte();
-  drop(peer_li);
   Ok(PoolOut {
     parked_cnt,
     page_cnt,
