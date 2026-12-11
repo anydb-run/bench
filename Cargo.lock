@@ -1086,6 +1086,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anydb_valkey_json"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_valkey_store",
+ "sonic-rs",
+ "thiserror",
+]
+
+[[package]]
 name = "anydb_valkey_lua"
 version = "0.1.0"
 dependencies = [
@@ -1164,11 +1174,11 @@ dependencies = [
  "anydb_base",
  "anydb_cdc",
  "anydb_engine_spi",
- "anydb_grpc",
  "anydb_kv",
  "anydb_net",
  "anydb_tenant",
  "anydb_usage",
+ "anydb_valkey_json",
  "anydb_valkey_lua",
  "anydb_valkey_proto",
  "anydb_valkey_queue",
