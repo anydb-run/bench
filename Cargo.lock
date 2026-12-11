@@ -1143,12 +1143,18 @@ dependencies = [
  "anydb_base",
  "anydb_cdc",
  "anydb_engine_spi",
- "anydb_net",
+ "anydb_kv",
  "anydb_valkey_proto",
+ "anydb_valkey_queue",
  "anydb_valkey_store",
+ "getrandom 0.4.3",
+ "hio",
  "hio_sync",
+ "ihash",
+ "itoa",
  "thiserror",
  "zerocopy",
+ "zmij",
 ]
 
 [[package]]
@@ -1172,6 +1178,7 @@ name = "anydb_valkey_server"
 version = "0.1.0"
 dependencies = [
  "anydb_base",
+ "anydb_catalog",
  "anydb_cdc",
  "anydb_engine_spi",
  "anydb_kv",
