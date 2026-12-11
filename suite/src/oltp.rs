@@ -255,13 +255,13 @@ async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
   let engine = EngineCtx::from_backend(client, &AnyDbConfig::default())?;
   let instance: AnyDbInstance<MockTiKvClient, MockCdcFeed, MockCluster> =
     AnyDbInstance::from_engine(
-    AnyDbConfig::default(),
-    engine,
-    &PluginSet::new(),
-    Tso::ZERO,
-    Some(Rc::new(cluster)),
-  )
-  .await?;
+      AnyDbConfig::default(),
+      engine,
+      &PluginSet::new(),
+      Tso::ZERO,
+      Rc::new(cluster),
+    )
+    .await?;
   let mut session = instance.session()?;
   session
     .execute("CREATE TABLE bench_oltp (id int8, v text)")
