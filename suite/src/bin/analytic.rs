@@ -252,7 +252,9 @@ fn parse_cli() -> Result<CliAction, String> {
         cli.tpch.tidb_password = value.clone();
         cli.clickbench.tidb_password = value;
       }
-      _ => {}
+      // An unknown flag or a stray value would silently change the measured
+      // workload, so the parser rejects it instead of ignoring it.
+      _ => return Err(format!("unknown argument: {arg}")),
     }
     idx += 1;
   }

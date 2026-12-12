@@ -22,8 +22,11 @@ use crate::{
   error::{Error, Result},
 };
 
-/// Largest accepted MySQL packet, matching the default 64 MiB server limit.
-const MAX_PACKET_LEN: usize = 64 << 20;
+/// Largest payload one MySQL protocol frame carries; longer packets are split.
+const MYSQL_PAYLOAD_MAX: usize = 0x00FF_FFFF;
+
+/// Maximum packet size advertised in the handshake response.
+const MAX_PACKET_SIZE: u32 = 64 << 20;
 
 /// One authenticated MySQL connection.
 #[derive(Debug)]
@@ -212,35 +215,48 @@ impl MyClient {
     }
   }
 
-  /// Writes one sequence-numbered packet.
+  /// Writes one logical packet, splitting it into protocol frames.
+  ///
+  /// The sequence number runs across the split frames, and a payload that is an
+  /// exact multiple of [`MYSQL_PAYLOAD_MAX`] is followed by an empty terminator
+  /// frame so the peer knows the packet ended.
   fn write_packet(&mut self, payload: &[u8], seq: u8) -> Result<()> {
-    let len = u32::try_from(payload.len())
-      .map_err(|err| Error::Wire(format!("MySQL packet length: {err}")))?;
-    if payload.len() > MAX_PACKET_LEN {
-      return Err(Error::Wire(format!(
-        "MySQL packet of {} bytes exceeds the limit",
-        payload.len()
-      )));
+    let mut seq = seq;
+    let mut rest = payload;
+    loop {
+      let chunk_len = rest.len().min(MYSQL_PAYLOAD_MAX);
+      let (chunk, tail) = rest.split_at(chunk_len);
+      self
+        .stream
+        .write_all(&(chunk_len as u32).to_le_bytes()[..3])?;
+      self.stream.write_all(&[seq])?;
+      self.stream.write_all(chunk)?;
+      seq = seq.wrapping_add(1);
+      rest = tail;
+      if chunk_len < MYSQL_PAYLOAD_MAX {
+        return Ok(());
+      }
     }
-    self.stream.write_all(&len.to_le_bytes()[..3])?;
-    self.stream.write_all(&[seq])?;
-    self.stream.write_all(payload)?;
-    Ok(())
   }
 
-  /// Reads one sequence-numbered packet and returns `(seq, payload)`.
+  /// Reads one logical packet and returns `(last_seq, payload)`.
+  ///
+  /// A full frame announces a continuation, so the payload is assembled until a
+  /// shorter frame arrives; the last sequence number is the one the next write
+  /// must follow.
   fn read_packet(&mut self) -> Result<(u8, Vec<u8>)> {
-    let mut head = [0_u8; 4];
-    self.stream.read_exact(&mut head)?;
-    let len = usize::from(head[0]) | (usize::from(head[1]) << 8) | (usize::from(head[2]) << 16);
-    if len > MAX_PACKET_LEN {
-      return Err(Error::Wire(format!(
-        "MySQL packet of {len} bytes exceeds the limit"
-      )));
+    let mut payload = Vec::new();
+    loop {
+      let mut head = [0_u8; 4];
+      self.stream.read_exact(&mut head)?;
+      let len = usize::from(head[0]) | (usize::from(head[1]) << 8) | (usize::from(head[2]) << 16);
+      let start = payload.len();
+      payload.resize(start.saturating_add(len), 0);
+      self.stream.read_exact(&mut payload[start..])?;
+      if len < MYSQL_PAYLOAD_MAX {
+        return Ok((head[3], payload));
+      }
     }
-    let mut payload = vec![0_u8; len];
-    self.stream.read_exact(&mut payload)?;
-    Ok((head[3], payload))
   }
 }
 
@@ -254,7 +270,7 @@ impl Drop for MyClient {
 fn handshake_response(cfg: &ClientCfg, capability: u32, plugin: &str, auth: &[u8]) -> Vec<u8> {
   let mut out = Vec::with_capacity(64 + cfg.user.len() + cfg.db.len() + auth.len());
   out.extend_from_slice(&capability.to_le_bytes());
-  out.extend_from_slice(&(MAX_PACKET_LEN as u32).to_le_bytes());
+  out.extend_from_slice(&MAX_PACKET_SIZE.to_le_bytes());
   out.push(45);
   out.extend_from_slice(&[0_u8; 23]);
   out.extend_from_slice(cfg.user.as_bytes());

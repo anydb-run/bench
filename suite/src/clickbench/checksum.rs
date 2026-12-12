@@ -70,42 +70,9 @@ pub fn row_digest(row: &[Option<Vec<u8>>]) -> [u8; 32] {
     buffer.extend_from_slice(&(value.len() as u64).to_be_bytes());
     buffer.extend_from_slice(&value);
   }
-  hash256(&buffer)
-}
-
-/// Non-cryptographic 256-bit digest used by the comparison checksums.
-///
-/// Four independently seeded FNV-1a lanes are enough to detect the accidental
-/// result differences this benchmark compares; the digest never guards
-/// untrusted input.
-#[must_use]
-fn hash256(input: &[u8]) -> [u8; 32] {
-  const SEED_LI: [u64; LANE_CNT] = [
-    0xcbf2_9ce4_8422_2325,
-    0x9e37_79b9_7f4a_7c15,
-    0xd6e8_feb8_6659_fd93,
-    0x85eb_ca6b_1b87_3593,
-  ];
-  let len = input.len() as u64;
-  let mut out = [0_u8; 32];
-  for (index, seed) in SEED_LI.iter().enumerate() {
-    let digest = fnv1a(*seed ^ len, input);
-    out[index * 8..index * 8 + 8].copy_from_slice(&digest.to_le_bytes());
-  }
-  out
-}
-
-/// One avalanche-mixed FNV-1a lane.
-fn fnv1a(seed: u64, input: &[u8]) -> u64 {
-  let mut hash = seed;
-  for &byte in input {
-    hash ^= u64::from(byte);
-    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-  }
-  hash ^= hash >> 33;
-  hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
-  hash ^= hash >> 33;
-  hash
+  // The shared non-cryptographic digest detects the accidental result
+  // differences this benchmark compares; it never guards untrusted input.
+  ihash::hash256(&buffer)
 }
 
 /// Canonical byte form of one cell.
