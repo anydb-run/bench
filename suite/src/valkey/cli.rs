@@ -24,7 +24,7 @@ Options:
       --smoke                Use fast smoke sizing
       --keep                 Keep the temporary measurement directory on exit
       --out <base>           Output path base for <base>.json and <base>.md
-      --note <text>          Operator note recorded in the report
+      --note <text>          Operator note for non-baseline diagnostics only
       --work-dir <dir>       Explicit non-existent directory for raw outputs
       --build-tools          Build memtier_benchmark and go-ycsb before the run
       --no-compose           Do not manage the Docker Compose project

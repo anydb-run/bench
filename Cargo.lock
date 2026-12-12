@@ -852,7 +852,6 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_store",
  "anydb_tuple",
- "fastrand",
  "hio",
  "hio_buf",
  "hio_mesh",

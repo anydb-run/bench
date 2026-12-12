@@ -20,6 +20,7 @@ oracle:
 valkey:
   enabled: true
   plain_listen: 127.0.0.1:6379
+  inline_value_max_byte: 1024
 
 tikv:
   pd_endpoint_li: 127.0.0.1:22379

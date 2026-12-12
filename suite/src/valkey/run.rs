@@ -13,24 +13,25 @@ use std::{
   time::Duration,
 };
 
-use hio::{
-  Runtime, RuntimeBuilder,
-  proc::{ProcSignal, ProcSpawnDriver},
-  time::{sleep, timeout},
-  watch::wait_proc_exit,
-};
-use hio_trait::PathView;
+use hio::{Runtime, RuntimeBuilder};
 
-use super::process::{run_process, run_shell, spawn_server, wait_ready};
+use super::{
+  client::Client,
+  process::{
+    Gate, compose, compose_ps_count, image_digest, perf_header, prepare_gate, progress,
+    read_perf_event_paranoid, report_base, run_process, run_shell, start_anydb, stop_anydb,
+  },
+};
 use crate::{
   valkey::{
     invariant,
     invocation::{DataKind, MemtierCase, Plan},
-    memtier::MemtierMeasurement,
+    memtier::{MemtierMeasurement, parse_folded_sample_cnt, parse_lost_sample_cnt, perf_sample_ok},
     perf::{perf_start, perf_stop, profile_collect},
     plan::{
-      BATCH_MAX, CPU_CNT, DEFAULT_GO_YCSB_SRC, DEFAULT_MEMTIER_SRC, FULL_CONTAINER_KEY_CNT,
-      GO_YCSB_VERSION, INLINE_VALUE_MAX_BYTE, MEMTIER_VERSION, SAMPLE_KEY_MAX, ValkeyConfig,
+      BATCH_MAX, FULL_CONTAINER_KEY_CNT, GO_YCSB_VERSION, KVROCKS_IMAGE, MEMTIER_VERSION,
+      PERF_SAMPLE_MIN_CNT, PerfRecord, SAMPLE_KEY_MAX, VALKEY_IMAGE, ValkeyConfig, record_byte,
+      record_crosses_inline,
     },
     report::{MemtierRow, ReportParam, ValkeyReport, YcsbRow},
     rss::{ACTIVE_SESSION_BYTE, IDLE_SLOT_BUDGET_BYTE, IDLE_SLOT_BYTE},
@@ -54,24 +55,10 @@ pub const BUILD_MEMTIER: &str = "docker/build_memtier.sh";
 pub const BUILD_GO_YCSB: &str = "docker/build_go_ycsb.sh";
 /// Compose project name.
 pub const COMPOSE_PROJECT: &str = "anydb-bench-valkey";
-/// How long an already running server may take to accept connections.
-const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(180);
-/// How long one owned anydbd attempt may take to accept connections.
-const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
-/// Attempts granted to an owned anydbd before the run fails.
-const SERVER_START_ATTEMPT_CNT: u32 = 3;
-/// Pause between two anydbd start attempts.
-const SERVER_START_RETRY_DELAY: Duration = Duration::from_secs(2);
-/// Fallback TiKV image tag of the checked-in Compose environment file.
-const DEFAULT_TIKV_TAG: &str = "v9.0.0-beta.1";
-/// Fallback PD image tag of the checked-in Compose environment file.
-const DEFAULT_PD_TAG: &str = "v9.0.0-beta.1";
-/// Official Valkey image.
-const VALKEY_IMAGE: &str = "valkey/valkey:9.2.1";
-/// Kvrocks image.
-const KVROCKS_IMAGE: &str = "apache/kvrocks:2.17.0";
-/// Grace period between `SIGTERM` and `SIGKILL` on a child.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Lengths that force the chunked string path of the server.
+pub const CHUNKED_LEN_LI: [usize; 3] = [1_025, 65_536, 65_537];
+/// Suffix appended by the chunked string invariant.
+const CHUNKED_APPEND: &[u8] = b"-append";
 /// Default timeout of one invariant connection.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -162,15 +149,6 @@ async fn run(rt: &Runtime, opt: RunOpt) -> CoreResult<(), String> {
     opt.data_li.clone(),
   )
   .map_err(|err| err.to_string())?;
-  validate_input(&opt, &plan)?;
-  if opt.build_tool {
-    build_tool(rt).await?;
-  }
-  if opt.compose {
-    let _ = compose(rt, "down -v --remove-orphans", true).await;
-    compose(rt, "up -d", false).await?;
-    run_shell(rt, WAIT_SCRIPT, false).await?;
-  }
   let mut work_dir = match &opt.work_dir {
     Some(path) => WorkDir::at(path.clone()),
     None => WorkDir::create(&env::temp_dir(), "anydb-valkey"),
@@ -179,7 +157,31 @@ async fn run(rt: &Runtime, opt: RunOpt) -> CoreResult<(), String> {
   if opt.keep {
     work_dir.keep();
   }
-
+  let mut gate = prepare_gate(rt, &opt, &plan, work_dir.path()).await?;
+  if opt.build_tool {
+    build_tool(rt).await?;
+  }
+  if opt.compose {
+    let _ = compose(rt, "down -v --remove-orphans", true).await;
+    compose(rt, "up -d", false).await?;
+    run_shell(rt, WAIT_SCRIPT, false).await?;
+  }
+  if gate.is_baseline {
+    let digest = image_digest(rt, VALKEY_IMAGE, work_dir.path(), "valkey").await;
+    let kvrocks = image_digest(rt, KVROCKS_IMAGE, work_dir.path(), "kvrocks").await;
+    match (digest, kvrocks) {
+      (Ok(valkey), Ok(kvrocks)) => {
+        gate.image.valkey_digest = valkey;
+        gate.image.kvrocks_digest = kvrocks;
+      }
+      (Err(err), _) | (_, Err(err)) => {
+        if opt.compose {
+          let _ = compose(rt, "down -v --remove-orphans", true).await;
+        }
+        return Err(err);
+      }
+    }
+  }
   let server = match start_anydb(rt, &opt).await {
     Ok(server) => server,
     Err(err) => {
@@ -189,14 +191,26 @@ async fn run(rt: &Runtime, opt: RunOpt) -> CoreResult<(), String> {
       return Err(err);
     }
   };
-  let body = run_body(rt, &opt, &plan, &work_dir, server.pid).await;
+  gate.build.anydbd_pid = server.pid;
+  let body = run_body(rt, &opt, &plan, &work_dir, &gate).await;
   stop_anydb(rt, &server).await;
   if opt.compose {
     let _ = compose(rt, "down -v --remove-orphans", true).await;
   }
-  let mut report = body?;
+  let mut report = match body {
+    Ok(report) => report,
+    Err(err) => {
+      let path = work_dir.path().join("valkey-diagnostic-error.txt");
+      fs::write(&path, &err)
+        .map_err(|write_err| format!("{err}; write {}: {write_err}", path.display()))?;
+      work_dir.keep();
+      return Err(err);
+    }
+  };
   let residual = if opt.compose {
-    compose_ps_count(rt, &work_dir).await.unwrap_or(usize::MAX)
+    compose_ps_count(rt, work_dir.path())
+      .await
+      .unwrap_or(usize::MAX)
   } else {
     0
   };
@@ -207,52 +221,68 @@ async fn run(rt: &Runtime, opt: RunOpt) -> CoreResult<(), String> {
     format!("{residual} containers still running"),
   );
   let base = report_base(&opt.out);
-  write_report(&base, &report)?;
+  let profile_dir = work_dir.path().join("profile");
+  let publish = publish_report(&base, &report, work_dir.path(), &profile_dir);
   let mut out = io::stdout().lock();
   write!(out, "{}", report.to_markdown()).map_err(|err| format!("stdout: {err}"))?;
   out.flush().map_err(|err| format!("stdout: {err}"))?;
-  if opt.keep {
-    progress(&format!("kept work dir {}", work_dir.path().display()));
-  } else {
-    work_dir.finish().map_err(|err| err.to_string())?;
-  }
-  if !report.passed() {
+  if publish.is_err() {
     for check in &report.check_li {
       if !check.passed {
         progress(&format!("FAIL {}: {}", check.name, check.detail));
       }
     }
-    return Err(String::from("Valkey comparison assertions failed"));
+    work_dir.keep();
+    progress(&format!(
+      "kept diagnostic work dir {}",
+      work_dir.path().display()
+    ));
+  } else if opt.keep {
+    progress(&format!("kept work dir {}", work_dir.path().display()));
+  } else {
+    work_dir.finish().map_err(|err| err.to_string())?;
   }
-  Ok(())
+  publish
 }
 
-/// Confirms both tools and every workload file exist before any process starts.
-fn validate_input(opt: &RunOpt, plan: &Plan) -> CoreResult<(), String> {
-  let config = plan.config();
-  if !config.memtier.is_file() && !opt.skip_memtier {
-    return Err(format!(
-      "memtier_benchmark {} not found; run {} to build {DEFAULT_MEMTIER_SRC} or pass --build-tools",
-      config.memtier.display(),
-      BUILD_MEMTIER
-    ));
+/// Whether `base` is a report inside the published baseline directory.
+#[must_use]
+pub fn is_baseline_path(base: &str) -> bool {
+  Path::new(base)
+    .parent()
+    .and_then(Path::file_name)
+    .is_some_and(|name| name == "baseline")
+}
+
+/// Keeps an operator note out of the published baseline.
+#[must_use]
+pub fn note_for(is_baseline: bool, note: &str) -> String {
+  if is_baseline {
+    String::new()
+  } else {
+    note.to_owned()
   }
-  if !config.go_ycsb.is_file() && !opt.skip_ycsb {
-    return Err(format!(
-      "go-ycsb {} not found; run {} to build {DEFAULT_GO_YCSB_SRC} or pass --build-tools",
-      config.go_ycsb.display(),
-      BUILD_GO_YCSB
-    ));
-  }
-  if !opt.skip_ycsb {
-    for &workload in plan.workload_li() {
-      let path = config.workload_path(workload);
-      if !path.is_file() {
-        return Err(format!("workload file {} not found", path.display()));
-      }
-    }
-  }
-  Ok(())
+}
+
+/// Publishes a passing report or writes a failed diagnostic under `work_dir`.
+///
+/// # Errors
+///
+/// Returns the structured assertion failure of a rejected report or an
+/// artifact failure.
+pub fn publish_report(
+  base: &str,
+  report: &ValkeyReport,
+  work_dir: &Path,
+  profile_dir: &Path,
+) -> CoreResult<(), String> {
+  super::process::publish_report(base, report, work_dir, profile_dir)
+}
+
+/// SHA-256 of `data` as lowercase hexadecimal.
+#[must_use]
+pub fn sha256_hex(data: &[u8]) -> String {
+  super::process::sha256_hex(data)
 }
 
 /// Compiles both benchmark binaries through the checked-in scripts.
@@ -267,17 +297,19 @@ async fn run_body(
   opt: &RunOpt,
   plan: &Plan,
   work_dir: &WorkDir,
-  anydb_pid: Option<u32>,
+  gate: &Gate,
 ) -> CoreResult<ValkeyReport, String> {
   let config = plan.config();
   let param = ReportParam {
     is_smoke: opt.is_smoke,
-    note: opt.note.clone(),
-    server_note: format!(
-      "cores={CPU_CNT}, pd={}, tikv={}, {VALKEY_IMAGE}, {KVROCKS_IMAGE}",
-      env::var("PD_TAG").unwrap_or_else(|_| String::from(DEFAULT_PD_TAG)),
-      env::var("TIKV_TAG").unwrap_or_else(|_| String::from(DEFAULT_TIKV_TAG))
-    ),
+    is_baseline: gate.is_baseline,
+    note: note_for(gate.is_baseline, &opt.note),
+    build: gate.build.clone(),
+    image: gate.image.clone(),
+    inline_max_byte: gate.inline_max_byte,
+    config_fingerprint: config.fingerprint(),
+    parallel_li: config.parallel_li.clone(),
+    ycsb_thread_li: config.ycsb_thread_li.clone(),
     container_key_cnt: config.container_key_cnt,
     sample_key_cnt: config.sample_key_cnt,
     batch_size: config.batch_size,
@@ -331,15 +363,21 @@ async fn run_body(
       config.container_key_cnt, config.sample_key_cnt
     ),
   );
+  if gate.is_baseline {
+    let parity = config.full_parity().err().map(|err| err.to_string());
+    report.check(
+      "full_plan_parity",
+      parity.is_none(),
+      parity.unwrap_or_else(|| format!("fingerprint={}", config.fingerprint())),
+    );
+  }
+  let record_byte = record_byte(config.field_cnt, config.field_len);
   report.check(
-    "ycsb_inline_record",
-    config
-      .field_cnt
-      .saturating_mul(config.field_len.saturating_add(16))
-      <= INLINE_VALUE_MAX_BYTE,
+    "record_layout",
+    record_crosses_inline(config.field_cnt, config.field_len, gate.inline_max_byte),
     format!(
-      "field_cnt={}, field_len={}, inline_max={INLINE_VALUE_MAX_BYTE}",
-      config.field_cnt, config.field_len
+      "field_cnt={}, field_len={}, record_byte={record_byte}, inline_max_byte={}",
+      config.field_cnt, config.field_len, gate.inline_max_byte
     ),
   );
   report.check(
@@ -359,7 +397,7 @@ async fn run_body(
   );
 
   if !opt.skip_memtier {
-    run_memtier_phase(rt, opt, plan, work_dir, anydb_pid, &mut report).await?;
+    run_memtier_phase(rt, opt, plan, work_dir, gate, &mut report).await?;
   }
   if !opt.skip_ycsb {
     run_ycsb_phase(rt, plan, work_dir, &mut report).await?;
@@ -369,9 +407,11 @@ async fn run_body(
     for row in row_li {
       report.push_invariant(row);
     }
+    let (passed, detail) = chunked_string_roundtrip(config, opt.timeout)?;
+    report.check("chunked_string_roundtrip", passed, detail);
   }
   if !opt.skip_idle {
-    let pid = anydb_pid.ok_or_else(|| {
+    let pid = gate.build.anydbd_pid.ok_or_else(|| {
       String::from("the idle RSS sample needs a running anydbd pid; pass --anydbd-pid")
     })?;
     let outcome = invariant::idle_rss(config, pid, opt.timeout).map_err(|err| err.to_string())?;
@@ -388,7 +428,179 @@ async fn run_body(
     );
     report.set_idle(outcome);
   }
+  if !opt.skip_memtier && !opt.skip_ycsb {
+    let parity = measured_plan_parity(&report, config).err();
+    report.check(
+      "measured_plan_parity",
+      parity.is_none(),
+      parity.unwrap_or_else(|| {
+        format!(
+          "connections={:?}, workers={:?}",
+          config.parallel_li, config.ycsb_thread_li
+        )
+      }),
+    );
+  }
   Ok(report)
+}
+
+/// Requires the measured concurrency to equal the planned concurrency.
+///
+/// # Errors
+///
+/// Returns a structured mismatch when a worker or connection count was
+/// silently reduced, or when a phase produced no sample at all.
+pub fn measured_plan_parity(
+  report: &ValkeyReport,
+  config: &ValkeyConfig,
+) -> CoreResult<(), String> {
+  if report.memtier_li.is_empty() || report.ycsb_li.is_empty() {
+    return Err(format!(
+      "measured samples memtier={}, ycsb={}",
+      report.memtier_li.len(),
+      report.ycsb_li.len()
+    ));
+  }
+  let mut measured_parallel_li: Vec<u32> = report
+    .memtier_li
+    .iter()
+    .map(|row| row.parallel_cnt)
+    .collect();
+  measured_parallel_li.sort_unstable();
+  measured_parallel_li.dedup();
+  if measured_parallel_li != config.parallel_li {
+    return Err(format!(
+      "memtier connections measured {measured_parallel_li:?}, planned {:?}",
+      config.parallel_li
+    ));
+  }
+  let mut measured_thread_li: Vec<u32> = report.ycsb_li.iter().map(|row| row.thread_cnt).collect();
+  measured_thread_li.sort_unstable();
+  measured_thread_li.dedup();
+  if measured_thread_li != config.ycsb_thread_li {
+    return Err(format!(
+      "go-ycsb workers measured {measured_thread_li:?}, planned {:?}",
+      config.ycsb_thread_li
+    ));
+  }
+  Ok(())
+}
+
+/// Verifies the chunked string path on both sides of the inline boundary.
+///
+/// # Errors
+///
+/// Returns a wire failure when the value cannot be written or read; every
+/// length, range and append comparison is folded into the returned detail.
+fn chunked_string_roundtrip(
+  config: &ValkeyConfig,
+  timeout: Duration,
+) -> CoreResult<(bool, String), String> {
+  let mut client = Client::new(&config.host, config.anydb_port, &config.password, timeout)
+    .map_err(|err| err.to_string())?;
+  let mut fail_li = Vec::new();
+  for (idx, &len) in CHUNKED_LEN_LI.iter().enumerate() {
+    let key = format!("vkbench:chunk:{idx}");
+    let peer = format!("{key}:peer");
+    let payload = chunk_payload(len);
+    let half = &payload[..len / 2];
+    let exact = roundtrip_len(&mut client, &key, &payload, &peer, half, &mut fail_li);
+    if !exact {
+      continue;
+    }
+    let range = client
+      .cmd(&[b"GETRANGE", key.as_bytes(), b"0", b"-1"])
+      .map_err(|err| err.to_string())?;
+    if range.bulk() != Some(payload.as_slice()) {
+      fail_li.push(format!("GETRANGE {len}"));
+    }
+    let begin = len / 3;
+    let mid = client
+      .cmd(&[
+        b"GETRANGE",
+        key.as_bytes(),
+        begin.to_string().as_bytes(),
+        (len - 1).to_string().as_bytes(),
+      ])
+      .map_err(|err| err.to_string())?;
+    if mid.bulk() != Some(&payload[begin..]) {
+      fail_li.push(format!("GETRANGE {begin}..{len}"));
+    }
+    let appended = client
+      .cmd(&[b"APPEND", key.as_bytes(), CHUNKED_APPEND])
+      .map_err(|err| err.to_string())?;
+    let expected_len = len.saturating_add(CHUNKED_APPEND.len());
+    if appended.int() != Some(expected_len as i64) {
+      fail_li.push(format!("APPEND {len}"));
+      continue;
+    }
+    let grown = client
+      .cmd(&[b"GET", key.as_bytes()])
+      .map_err(|err| err.to_string())?;
+    let mut expected = payload.clone();
+    expected.extend_from_slice(CHUNKED_APPEND);
+    if grown.bulk() != Some(expected.as_slice()) {
+      fail_li.push(format!("APPEND GET {len}"));
+    }
+  }
+  let detail = if fail_li.is_empty() {
+    format!("lengths={CHUNKED_LEN_LI:?}, commands=SET/GET/MGET/GETRANGE/APPEND")
+  } else {
+    format!("lengths={CHUNKED_LEN_LI:?}, failures={fail_li:?}")
+  };
+  Ok((fail_li.is_empty(), detail))
+}
+
+/// Runs the shared and ranged reads of one chunked value.
+fn roundtrip_len(
+  client: &mut Client,
+  key: &str,
+  payload: &[u8],
+  peer: &str,
+  half: &[u8],
+  fail_li: &mut Vec<String>,
+) -> bool {
+  let len = payload.len();
+  let set = client
+    .cmd(&[b"SET", key.as_bytes(), payload])
+    .map_err(|err| err.to_string());
+  let set = match set {
+    Ok(reply) if reply.is_ok() => true,
+    Ok(_) => {
+      fail_li.push(format!("SET {len}"));
+      false
+    }
+    Err(err) => {
+      fail_li.push(err);
+      false
+    }
+  };
+  let got = client.cmd(&[b"GET", key.as_bytes()]);
+  if !matches!(&got, Ok(reply) if reply.bulk() == Some(payload)) {
+    fail_li.push(format!("GET {len}"));
+  }
+  let peer_set = client.cmd(&[b"SET", peer.as_bytes(), half]);
+  if !matches!(&peer_set, Ok(reply) if reply.is_ok()) {
+    fail_li.push(format!("SET peer {len}"));
+  }
+  let mget = client.cmd(&[b"MGET", key.as_bytes(), peer.as_bytes()]);
+  let mget_ok = mget.is_ok_and(|reply| {
+    reply.array().is_some_and(|item_li| {
+      item_li.len() == 2 && item_li[0].bulk() == Some(payload) && item_li[1].bulk() == Some(half)
+    })
+  });
+  if !mget_ok {
+    fail_li.push(format!("MGET {len}"));
+  }
+  set && got.is_ok() && peer_set.is_ok() && mget_ok
+}
+
+/// Deterministic payload of one chunked string.
+#[must_use]
+pub fn chunk_payload(len: usize) -> Vec<u8> {
+  (0..len)
+    .map(|idx| b'a'.saturating_add((idx % 26) as u8))
+    .collect()
 }
 
 /// Runs every memtier invocation and profiles AnyDB when requested.
@@ -397,12 +609,12 @@ async fn run_memtier_phase(
   opt: &RunOpt,
   plan: &Plan,
   work_dir: &WorkDir,
-  anydb_pid: Option<u32>,
+  gate: &Gate,
   report: &mut ValkeyReport,
 ) -> CoreResult<(), String> {
   let config = plan.config();
-  let base = report_base(&opt.out);
-  let perf_dir = PathBuf::from(format!("{base}.perf"));
+  let anydb_pid = gate.build.anydbd_pid;
+  let perf_dir = work_dir.path().join("profile");
   for inv in plan.memtier_invocation_li(work_dir.path()) {
     progress(&format!(
       "memtier {} {} {}P",
@@ -434,7 +646,32 @@ async fn run_memtier_phase(
     stop_result?;
     if let Some((_, data_path)) = perf {
       let label = format!("memtier-{}-p{}", inv.case.name(), inv.parallel_cnt);
-      report.push_profile(profile_collect(rt, &label, &data_path).await?);
+      let header = perf_header(rt, &data_path, work_dir.path()).await?;
+      let profile = profile_collect(rt, &label, &data_path).await?;
+      let folded_path = data_path.with_extension("folded");
+      let folded = fs::read_to_string(&folded_path)
+        .map_err(|err| format!("read {}: {err}", folded_path.display()))?;
+      let sample_cnt = parse_folded_sample_cnt(&folded);
+      let lost_sample_cnt = parse_lost_sample_cnt(&header);
+      let perf_event_paranoid = read_perf_event_paranoid()?;
+      let hotspot_cnt = profile.hotspot_li.len();
+      report.check(
+        "perf_sample_floor",
+        perf_sample_ok(sample_cnt) && hotspot_cnt > 0,
+        format!(
+          "label={label}, samples={sample_cnt}, min={PERF_SAMPLE_MIN_CNT}, lost={lost_sample_cnt}, hotspots={hotspot_cnt}, paranoid={perf_event_paranoid}"
+        ),
+      );
+      report.push_perf(PerfRecord {
+        label,
+        sample_cnt,
+        lost_sample_cnt,
+        perf_event_paranoid,
+        binary_sha256: gate.build.binary_sha256.clone(),
+        binary_profile: gate.build.build_profile.clone(),
+        hotspot_cnt,
+      });
+      report.push_profile(profile);
     }
     let path = work_dir.file(&inv.file_name);
     let text = fs::read_to_string(&path)
@@ -555,146 +792,4 @@ async fn run_ycsb_phase(
     format!("memtier={MEMTIER_VERSION}, go-ycsb={GO_YCSB_VERSION}, datatypes=string,hash"),
   );
   Ok(())
-}
-
-/// One anydbd process owned or observed by this run.
-struct Server {
-  /// Process id reported to `perf` and the RSS sampler.
-  pid: Option<u32>,
-  /// Whether this run must stop the process.
-  owned: bool,
-}
-
-/// Starts anydbd or adopts the operator-supplied pid.
-async fn start_anydb(rt: &Runtime, opt: &RunOpt) -> CoreResult<Server, String> {
-  if let Some(pid) = opt.anydbd_pid {
-    wait_ready(
-      &opt.config.host,
-      opt.config.anydb_port,
-      pid,
-      SERVER_READY_TIMEOUT,
-    )
-    .await?;
-    return Ok(Server {
-      pid: Some(pid),
-      owned: false,
-    });
-  }
-  let cmd = opt
-    .anydbd_cmd
-    .clone()
-    .unwrap_or_else(|| String::from(DEFAULT_ANYDB_CMD));
-  let mut env_li: Vec<(PathView<'_>, PathView<'_>)> =
-    vec![(PathView::new(b"RUST_MIN_STACK"), PathView::new(b"16777216"))];
-  if !opt.config.password.is_empty() {
-    env_li.push((
-      PathView::new(b"ANYDB_VALKEY_PASSWORD"),
-      PathView::new(opt.config.password.as_bytes()),
-    ));
-  }
-  let mut last_err = String::new();
-  for attempt in 0..SERVER_START_ATTEMPT_CNT {
-    let pid = spawn_server(rt, &cmd, &env_li)?;
-    match wait_ready(
-      &opt.config.host,
-      opt.config.anydb_port,
-      pid,
-      SERVER_START_TIMEOUT,
-    )
-    .await
-    {
-      Ok(()) => {
-        return Ok(Server {
-          pid: Some(pid),
-          owned: true,
-        });
-      }
-      Err(err) => {
-        last_err = err;
-        progress(&format!(
-          "anydbd start attempt {} of {SERVER_START_ATTEMPT_CNT} failed: {last_err}",
-          attempt + 1
-        ));
-        let _ = rt.driver().proc_kill(pid, ProcSignal::Terminate);
-        let _ = timeout(Duration::from_secs(5), wait_proc_exit(pid)).await;
-        sleep(SERVER_START_RETRY_DELAY).await;
-      }
-    }
-  }
-  Err(format!(
-    "anydbd did not accept connections after {SERVER_START_ATTEMPT_CNT} attempts: {last_err}"
-  ))
-}
-
-/// Stops the anydbd process when this run started it.
-async fn stop_anydb(rt: &Runtime, server: &Server) {
-  if !server.owned {
-    return;
-  }
-  let Some(pid) = server.pid else {
-    return;
-  };
-  let _ = rt.driver().proc_kill(pid, ProcSignal::Terminate);
-  if timeout(STOP_TIMEOUT, wait_proc_exit(pid)).await.is_err() {
-    let _ = rt.driver().proc_kill(pid, ProcSignal::Kill);
-    let _ = timeout(Duration::from_secs(2), wait_proc_exit(pid)).await;
-  }
-}
-
-/// Runs one Docker Compose subcommand against the Valkey project.
-async fn compose(rt: &Runtime, action: &str, ignore_error: bool) -> CoreResult<(), String> {
-  let script = format!(
-    "docker compose --project-name {COMPOSE_PROJECT} --env-file {ENV_FILE} -f {COMPOSE_FILE} {action}"
-  );
-  let result = run_shell(rt, &script, false).await;
-  if ignore_error { Ok(()) } else { result }
-}
-
-/// Counts the running container records of the Valkey project.
-async fn compose_ps_count(rt: &Runtime, work_dir: &WorkDir) -> CoreResult<usize, String> {
-  let path = work_dir.file("compose-ps.txt");
-  let script = format!(
-    "docker compose --project-name {COMPOSE_PROJECT} --env-file {ENV_FILE} -f {COMPOSE_FILE} ps -q > {}",
-    path.to_string_lossy()
-  );
-  run_shell(rt, &script, false).await?;
-  let text = fs::read_to_string(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
-  Ok(text.lines().filter(|line| !line.trim().is_empty()).count())
-}
-
-/// Normalizes `out` to a report base path.
-fn report_base(out: &str) -> String {
-  if let Some(stem) = out.strip_suffix(".json") {
-    stem.to_owned()
-  } else if let Some(stem) = out.strip_suffix(".md") {
-    stem.to_owned()
-  } else {
-    out.to_owned()
-  }
-}
-
-/// Writes the JSON and Markdown projections next to `base`.
-fn write_report(base: &str, report: &ValkeyReport) -> CoreResult<(), String> {
-  let json = report.to_json().map_err(|err| err.to_string())?;
-  let json_path = format!("{base}.json");
-  let md_path = format!("{base}.md");
-  write_file(&json_path, json.as_bytes())?;
-  write_file(&md_path, report.to_markdown().as_bytes())?;
-  progress(&format!("wrote {json_path} and {md_path}"));
-  Ok(())
-}
-
-/// Writes one file, creating its parent directory.
-fn write_file(path: &str, data: &[u8]) -> CoreResult<(), String> {
-  if let Some(parent) = Path::new(path).parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  fs::write(path, data).map_err(|err| format!("write {path}: {err}"))
-}
-
-/// Writes one progress line to standard error.
-fn progress(text: &str) {
-  let _ = writeln!(io::stderr(), "[valkey] {text}");
 }

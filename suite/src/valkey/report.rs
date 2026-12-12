@@ -21,7 +21,7 @@ use crate::{
     invariant::InvariantCase,
     invocation::{DataKind, MemtierCase},
     memtier::MemtierStat,
-    plan::{GO_YCSB_VERSION, MEMTIER_VERSION},
+    plan::{BuildRecord, GO_YCSB_VERSION, ImageRecord, MEMTIER_VERSION, PerfRecord},
     rss::{ACTIVE_SESSION_BYTE, IDLE_SLOT_BUDGET_BYTE, IDLE_SLOT_BYTE, IdleRssOutcome},
     target::ValkeyTarget,
   },
@@ -33,10 +33,22 @@ use crate::{
 pub struct ReportParam {
   /// Whether the run used the smoke sizing.
   pub is_smoke: bool,
-  /// Effective cluster image note, including any operator override.
-  pub server_note: String,
-  /// Operator note describing a reduced or qualified run.
+  /// Whether the output belongs to the published baseline directory.
+  pub is_baseline: bool,
+  /// Operator note; always empty in a baseline report.
   pub note: String,
+  /// Binary facts.
+  pub build: BuildRecord,
+  /// Image facts.
+  pub image: ImageRecord,
+  /// Inline value ceiling read from the daemon configuration.
+  pub inline_max_byte: u64,
+  /// Full comparison fingerprint.
+  pub config_fingerprint: String,
+  /// Planned memtier connection counts.
+  pub parallel_li: Vec<u32>,
+  /// Planned go-ycsb worker counts.
+  pub ycsb_thread_li: Vec<u32>,
   /// Logical element count of the invariant container.
   pub container_key_cnt: u64,
   /// Materialized keys of the invariant container.
@@ -141,6 +153,8 @@ pub struct ValkeyReport {
   pub idle: Option<IdleRssRow>,
   /// Recorded CPU profiles.
   pub profile_li: Vec<ValkeyProfileRow>,
+  /// Evidence of every recorded CPU profile.
+  pub perf_li: Vec<PerfRecord>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
   /// Containers still running after the cleanup pass.
@@ -168,6 +182,7 @@ impl ValkeyReport {
       invariant_li: Vec::new(),
       idle: None,
       profile_li: Vec::new(),
+      perf_li: Vec::new(),
       check_li: Vec::new(),
       residual_container_cnt: None,
     }
@@ -197,6 +212,11 @@ impl ValkeyReport {
   /// Records one completed CPU profile.
   pub fn push_profile(&mut self, profile: ValkeyProfileRow) {
     self.profile_li.push(profile);
+  }
+
+  /// Records the evidence of one completed CPU profile.
+  pub fn push_perf(&mut self, record: PerfRecord) {
+    self.perf_li.push(record);
   }
 
   /// Appends one assertion.
@@ -243,8 +263,42 @@ impl ValkeyReport {
     obj.insert("memtier_version", self.memtier_version);
     obj.insert("go_ycsb_version", self.go_ycsb_version);
     obj.insert("is_smoke", self.param.is_smoke);
-    obj.insert("server_note", self.param.server_note.as_str());
-    obj.insert("note", self.param.note.as_str());
+    obj.insert("is_baseline", self.param.is_baseline);
+    if !self.param.is_baseline {
+      obj.insert("note", self.param.note.as_str());
+    }
+    obj.insert("build_profile", self.param.build.build_profile.as_str());
+    obj.insert("binary_path", self.param.build.binary_path.as_str());
+    obj.insert("binary_sha256", self.param.build.binary_sha256.as_str());
+    obj.insert("binary_byte", self.param.build.binary_byte);
+    obj.insert("git_head", self.param.build.git_head.as_str());
+    obj.insert("git_status_clean", self.param.build.git_status_clean);
+    obj.insert(
+      "anydbd_pid",
+      match self.param.build.anydbd_pid {
+        Some(pid) => Value::new_u64(u64::from(pid)),
+        None => Value::new_null(),
+      },
+    );
+    obj.insert("cpu_cnt", u64::from(self.param.image.cpu_cnt));
+    obj.insert("pd_tag", self.param.image.pd_tag.as_str());
+    obj.insert("tikv_tag", self.param.image.tikv_tag.as_str());
+    obj.insert("valkey_image", self.param.image.valkey_image.as_str());
+    obj.insert("kvrocks_image", self.param.image.kvrocks_image.as_str());
+    obj.insert("valkey_digest", self.param.image.valkey_digest.as_str());
+    obj.insert("kvrocks_digest", self.param.image.kvrocks_digest.as_str());
+    obj.insert("inline_max_byte", self.param.inline_max_byte);
+    obj.insert("config_fingerprint", self.param.config_fingerprint.as_str());
+    let mut parallel_li = Array::new();
+    for value in &self.param.parallel_li {
+      parallel_li.push(u64::from(*value));
+    }
+    obj.insert("parallel_li", parallel_li);
+    let mut thread_li = Array::new();
+    for value in &self.param.ycsb_thread_li {
+      thread_li.push(u64::from(*value));
+    }
+    obj.insert("ycsb_thread_li", thread_li);
     obj.insert("container_key_cnt", self.param.container_key_cnt);
     obj.insert("sample_key_cnt", self.param.sample_key_cnt);
     obj.insert("batch_size", self.param.batch_size as u64);
@@ -284,6 +338,11 @@ impl ValkeyReport {
       profile_li.push(profile.to_value());
     }
     obj.insert("profile_li", profile_li);
+    let mut perf_li = Array::new();
+    for record in &self.perf_li {
+      perf_li.push(record.to_value());
+    }
+    obj.insert("perf_li", perf_li);
     let mut check_li = Array::new();
     for check in &self.check_li {
       let mut check_obj = Object::new();
@@ -311,10 +370,31 @@ impl ValkeyReport {
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "- smoke: `{}`\n- server: `{}`\n- note: `{}`\n- container_key_cnt: `{}`\n- sample_key_cnt: `{}`\n- batch_size: `{}`\n- op_cnt: `{}`\n- idle_conn_cnt: `{}`\n- field_cnt: `{}`\n- field_len: `{}`\n- generated_unix_s: `{}`\n- assertions: `{}/{}`",
+      "- baseline: `{}`\n- smoke: `{}`\n- build_profile: `{}`\n- binary_path: `{}`\n- binary_sha256: `{}`\n- binary_byte: `{}`\n- git_head: `{}`\n- git_status_clean: `{}`\n- anydbd_pid: `{}`\n- cpu_cnt: `{}`\n- pd_tag: `{}`\n- tikv_tag: `{}`\n- valkey_image: `{}`\n- valkey_digest: `{}`\n- kvrocks_image: `{}`\n- kvrocks_digest: `{}`\n- inline_max_byte: `{}`\n- parallel_li: `{:?}`\n- ycsb_thread_li: `{:?}`\n- config_fingerprint: `{}`\n- container_key_cnt: `{}`\n- sample_key_cnt: `{}`\n- batch_size: `{}`\n- op_cnt: `{}`\n- idle_conn_cnt: `{}`\n- field_cnt: `{}`\n- field_len: `{}`\n- generated_unix_s: `{}`\n- assertions: `{}/{}`",
+      self.param.is_baseline,
       self.param.is_smoke,
-      self.param.server_note,
-      self.param.note,
+      self.param.build.build_profile,
+      self.param.build.binary_path,
+      self.param.build.binary_sha256,
+      self.param.build.binary_byte,
+      self.param.build.git_head,
+      self.param.build.git_status_clean,
+      self
+        .param
+        .build
+        .anydbd_pid
+        .map_or_else(|| String::from("none"), |pid| pid.to_string()),
+      self.param.image.cpu_cnt,
+      self.param.image.pd_tag,
+      self.param.image.tikv_tag,
+      self.param.image.valkey_image,
+      self.param.image.valkey_digest,
+      self.param.image.kvrocks_image,
+      self.param.image.kvrocks_digest,
+      self.param.inline_max_byte,
+      self.param.parallel_li,
+      self.param.ycsb_thread_li,
+      self.param.config_fingerprint,
       self.param.container_key_cnt,
       self.param.sample_key_cnt,
       self.param.batch_size,
@@ -326,6 +406,9 @@ impl ValkeyReport {
       self.check_li.iter().filter(|check| check.passed).count(),
       self.check_li.len()
     );
+    if !self.param.note.is_empty() {
+      let _ = writeln!(out, "- note: `{}`", self.param.note);
+    }
     let _ = writeln!(out);
     self.write_memtier(&mut out);
     self.write_memtier_ratio(&mut out);
@@ -527,6 +610,29 @@ impl ValkeyReport {
       let _ = writeln!(out, "- `{}`", profile.hotspot_path);
       let _ = writeln!(out);
     }
+    if self.perf_li.is_empty() {
+      return;
+    }
+    let _ = writeln!(out, "### perf evidence");
+    let _ = writeln!(out);
+    let _ = writeln!(
+      out,
+      "| profile | samples | lost | perf_event_paranoid | binary profile | hotspot count |"
+    );
+    let _ = writeln!(out, "|---|---:|---:|---:|---|---:|");
+    for record in &self.perf_li {
+      let _ = writeln!(
+        out,
+        "| {} | {} | {} | {} | {} | {} |",
+        record.label,
+        record.sample_cnt,
+        record.lost_sample_cnt,
+        record.perf_event_paranoid,
+        record.binary_profile,
+        record.hotspot_cnt
+      );
+    }
+    let _ = writeln!(out);
   }
 
   /// Renders the assertion table.
@@ -610,6 +716,21 @@ impl IdleRssRow {
     obj.insert("slot_byte", IDLE_SLOT_BYTE);
     obj.insert("active_session_byte", ACTIVE_SESSION_BYTE);
     obj.insert("passed", outcome.within_budget());
+    obj.into_value()
+  }
+}
+
+impl PerfRecord {
+  /// Builds the JSON object of one profile evidence record.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("label", self.label.as_str());
+    obj.insert("sample_cnt", self.sample_cnt);
+    obj.insert("lost_sample_cnt", self.lost_sample_cnt);
+    obj.insert("perf_event_paranoid", i64::from(self.perf_event_paranoid));
+    obj.insert("binary_sha256", self.binary_sha256.as_str());
+    obj.insert("binary_profile", self.binary_profile.as_str());
+    obj.insert("hotspot_cnt", self.hotspot_cnt as u64);
     obj.into_value()
   }
 }
