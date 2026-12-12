@@ -439,7 +439,7 @@ impl SysPlan {
         )));
       }
       if anydb.phase.is_timed() {
-        let expected_time = format!("--time={}s", self.timed_seconds(anydb.phase));
+        let expected_time = format!("--time={}", self.timed_seconds(anydb.phase));
         if !fingerprint.contains(&expected_time) {
           return Err(Error::Input(format!(
             "plan pair missing timing window on {}",
@@ -502,7 +502,7 @@ impl SysPlan {
     arg_li.push(String::from("--histogram=on"));
     arg_li.push(String::from("--report-interval=0"));
     if phase.is_timed() {
-      arg_li.push(format!("--time={}s", self.timed_seconds(phase)));
+      arg_li.push(format!("--time={}", self.timed_seconds(phase)));
     }
     arg_li.push(String::from(phase.command()));
     arg_li
