@@ -4,8 +4,8 @@
 //! and TiDB samples share the warm-up window and the measured window.
 //! Throughput ratios are `anydbd / tidb-server` and therefore higher is
 //! better; latency ratios use the same direction, so lower is better. The
-//! report keeps the full per-transaction p50/p99 distribution of `NEW_ORDER`
-//! and `PAYMENT` instead of collapsing it into one aggregate row.
+//! report keeps the full per-transaction p50/p95/p99 distribution of
+//! `NEW_ORDER` and `PAYMENT` instead of collapsing it into one aggregate row.
 
 use std::{
   fmt::Write,
@@ -101,10 +101,14 @@ pub struct TpccPairRow {
   pub tpmc_ratio: f64,
   /// `NEW_ORDER` median latency ratio.
   pub new_order_p50_ratio: f64,
+  /// `NEW_ORDER` 95th percentile latency ratio.
+  pub new_order_p95_ratio: f64,
   /// `NEW_ORDER` 99th percentile latency ratio.
   pub new_order_p99_ratio: f64,
   /// `PAYMENT` median latency ratio.
   pub payment_p50_ratio: f64,
+  /// `PAYMENT` 95th percentile latency ratio.
+  pub payment_p95_ratio: f64,
   /// `PAYMENT` 99th percentile latency ratio.
   pub payment_p99_ratio: f64,
 }
@@ -233,8 +237,10 @@ impl TpccReport {
       thread_cnt,
       tpmc_ratio: ratio(tpmc(&anydb), tpmc(&tidb)),
       new_order_p50_ratio: ratio(op_p50(anydb_new_order), op_p50(tidb_new_order)),
+      new_order_p95_ratio: ratio(op_p95(anydb_new_order), op_p95(tidb_new_order)),
       new_order_p99_ratio: ratio(op_p99(anydb_new_order), op_p99(tidb_new_order)),
       payment_p50_ratio: ratio(op_p50(anydb_payment), op_p50(tidb_payment)),
+      payment_p95_ratio: ratio(op_p95(anydb_payment), op_p95(tidb_payment)),
       payment_p99_ratio: ratio(op_p99(anydb_payment), op_p99(tidb_payment)),
       anydb,
       tidb,
@@ -352,20 +358,22 @@ impl TpccReport {
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "| warehouses | threads | transaction | anydbd p50 | anydbd p99 | tidb-server p50 | tidb-server p99 |"
+      "| warehouses | threads | transaction | anydbd p50 | anydbd p95 | anydbd p99 | tidb-server p50 | tidb-server p95 | tidb-server p99 |"
     );
-    let _ = writeln!(out, "|---|---:|---|---:|---:|---:|---:|");
+    let _ = writeln!(out, "|---|---:|---|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
       for name in [OP_NEW_ORDER, OP_PAYMENT] {
         let anydb_op = row.anydb.op(name);
         let tidb_op = row.tidb.op(name);
         let anydb_p50 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p50_ms));
+        let anydb_p95 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p95_ms));
         let anydb_p99 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p99_ms));
         let tidb_p50 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p50_ms));
+        let tidb_p95 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p95_ms));
         let tidb_p99 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p99_ms));
         let _ = writeln!(
           out,
-          "| {} | {} | {name} | {anydb_p50} | {anydb_p99} | {tidb_p50} | {tidb_p99} |",
+          "| {} | {} | {name} | {anydb_p50} | {anydb_p95} | {anydb_p99} | {tidb_p50} | {tidb_p95} | {tidb_p99} |",
           row.warehouse_cnt, row.thread_cnt
         );
       }
@@ -382,17 +390,19 @@ impl TpccReport {
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "| warehouses | threads | NEW_ORDER p50 | NEW_ORDER p99 | PAYMENT p50 | PAYMENT p99 |"
+      "| warehouses | threads | NEW_ORDER p50 | NEW_ORDER p95 | NEW_ORDER p99 | PAYMENT p50 | PAYMENT p95 | PAYMENT p99 |"
     );
-    let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|");
+    let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
       let new_order_p50 = fmt.format(row.new_order_p50_ratio).to_owned();
+      let new_order_p95 = fmt.format(row.new_order_p95_ratio).to_owned();
       let new_order_p99 = fmt.format(row.new_order_p99_ratio).to_owned();
       let payment_p50 = fmt.format(row.payment_p50_ratio).to_owned();
+      let payment_p95 = fmt.format(row.payment_p95_ratio).to_owned();
       let payment_p99 = fmt.format(row.payment_p99_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {new_order_p50} | {new_order_p99} | {payment_p50} | {payment_p99} |",
+        "| {} | {} | {new_order_p50} | {new_order_p95} | {new_order_p99} | {payment_p50} | {payment_p95} | {payment_p99} |",
         row.warehouse_cnt, row.thread_cnt
       );
     }
@@ -464,8 +474,10 @@ impl TpccPairRow {
     obj.insert("tidb", self.tidb.to_value());
     obj.insert("tpmc_ratio", float_value(self.tpmc_ratio));
     obj.insert("new_order_p50_ratio", float_value(self.new_order_p50_ratio));
+    obj.insert("new_order_p95_ratio", float_value(self.new_order_p95_ratio));
     obj.insert("new_order_p99_ratio", float_value(self.new_order_p99_ratio));
     obj.insert("payment_p50_ratio", float_value(self.payment_p50_ratio));
+    obj.insert("payment_p95_ratio", float_value(self.payment_p95_ratio));
     obj.insert("payment_p99_ratio", float_value(self.payment_p99_ratio));
     obj.into_value()
   }
@@ -479,6 +491,11 @@ fn tpmc(sample: &TpccSample) -> f64 {
 /// Median latency of `op`, or zero when absent.
 fn op_p50(op: Option<&TpccOp>) -> f64 {
   op.map_or(0.0, |row| row.p50_ms)
+}
+
+/// 95th percentile latency of `op`, or zero when absent.
+fn op_p95(op: Option<&TpccOp>) -> f64 {
+  op.map_or(0.0, |row| row.p95_ms)
 }
 
 /// 99th percentile latency of `op`, or zero when absent.
