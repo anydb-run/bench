@@ -105,6 +105,7 @@ CREATE TABLE hits
     RefererHash BIGINT NOT NULL,
     URLHash BIGINT NOT NULL,
     CLID INTEGER NOT NULL,
+    -- Mirrors schema_pg.sql so neither engine gets a primary-key advantage.
     PRIMARY KEY (CounterID, EventDate, UserID, EventTime, WatchID)
 )
 ENGINE = InnoDB;

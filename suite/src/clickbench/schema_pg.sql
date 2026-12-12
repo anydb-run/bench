@@ -104,5 +104,7 @@ CREATE TABLE hits
     HasGCLID SMALLINT NOT NULL,
     RefererHash BIGINT NOT NULL,
     URLHash BIGINT NOT NULL,
-    CLID INTEGER NOT NULL
+    CLID INTEGER NOT NULL,
+    -- Mirrors schema_my.sql so neither engine gets a primary-key advantage.
+    PRIMARY KEY (CounterID, EventDate, UserID, EventTime, WatchID)
 );
