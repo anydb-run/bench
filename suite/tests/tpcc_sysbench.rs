@@ -480,10 +480,11 @@ fn sysbench_plan_parity_holds_across_targets() -> TestResult {
     let fingerprint = anydb.workload_fingerprint();
     assert!(fingerprint.contains(&format!("--threads={}", anydb.thread_cnt)));
     if anydb.phase == SysPhase::Run {
-      assert!(fingerprint.contains("--time=5s"));
+      // The native option is an `INT`; a trailing unit makes it reject `10s`.
+      assert!(fingerprint.lines().any(|line| line == "--time=5"));
     }
     if anydb.phase == SysPhase::WarmUp {
-      assert!(fingerprint.contains("--time=1s"));
+      assert!(fingerprint.lines().any(|line| line == "--time=1"));
     }
     assert!(fingerprint.contains("--histogram=on"));
     assert!(fingerprint.contains("--percentile=99"));
@@ -528,7 +529,7 @@ fn sysbench_measurement_parses_rate_latency_and_histogram() -> TestResult {
   assert_eq!(stat.reconnect_cnt, 0);
   assert!((stat.avg_ms - 2.0).abs() <= f64::EPSILON);
   assert!((stat.p99_ms - 7.5).abs() <= f64::EPSILON);
-  assert_eq!(stat.p50_ms, Some(4.0));
+  assert_eq!(stat.p50_ms, Some(8.0));
   assert!((stat.total_time_s - 5.0012).abs() <= 1e-9);
 
   assert!(SysStat::parse("").is_err());
@@ -615,7 +616,7 @@ fn sysbench_report_projects_paired_comparison_to_json_and_markdown() -> TestResu
     json["row_li"][0]["anydb"]["event_cnt"].as_u64(),
     Some(2_000)
   );
-  assert_eq!(json["row_li"][0]["anydb"]["p50_ms"].as_f64(), Some(4.0));
+  assert_eq!(json["row_li"][0]["anydb"]["p50_ms"].as_f64(), Some(8.0));
   assert_eq!(json["check_li"][0]["passed"].as_bool(), Some(true));
 
   let markdown = report.to_markdown();

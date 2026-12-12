@@ -2,13 +2,13 @@
 //!
 //! `sysbench oltp_read_write ... run` writes a general block with the event
 //! count, a SQL block with transaction and query rates, a latency block with
-//! the configured percentile, and, with `--histogram=on`, a cumulative latency
+//! the configured percentile, and, with `--histogram=on`, a per-bucket latency
 //! histogram. [`SysStat`] keeps the transaction and query rates, the error and
 //! reconnect counters, and the p50/p99 latencies.
 
 use crate::error::{Error, Result};
 
-/// Header of the cumulative latency histogram block.
+/// Header of the latency histogram block.
 pub const HISTOGRAM_HEADER: &str = "Latency histogram";
 
 /// Prefixes emitted by `sysbench` for genuine failures.
@@ -74,7 +74,7 @@ pub struct SysStat {
   pub max_ms: f64,
   /// Requested percentile latency in milliseconds.
   pub p99_ms: f64,
-  /// Median latency estimated from the cumulative histogram.
+  /// Median latency estimated from the latency histogram.
   pub p50_ms: Option<f64>,
 }
 
@@ -176,7 +176,12 @@ fn parse_percentile(text: &str) -> Option<f64> {
   })
 }
 
-/// Estimates the median from the cumulative latency histogram.
+/// Estimates the median from the per-bucket latency histogram.
+///
+/// `sysbench` prints one non-cumulative count per bucket, so the total is the
+/// sum of every bucket count rather than the last bucket alone. The median is
+/// the first bucket whose cumulative prefix reaches `ceil(total / 2)`, which
+/// matches `sysbench`'s own `floor(total * 50 / 100 + 0.5)` target.
 fn histogram_p50(text: &str) -> Option<f64> {
   let mut in_histogram = false;
   let mut row_seen = false;
@@ -211,10 +216,16 @@ fn histogram_p50(text: &str) -> Option<f64> {
     row_seen = true;
     sample_li.push((value, count));
   }
-  let total = sample_li.last().map(|(_, count)| *count)?;
-  let target = total.div_ceil(2);
-  sample_li
+  let total = sample_li
     .iter()
-    .find(|(_, count)| *count >= target)
-    .map(|(value, _)| *value)
+    .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+  if total == 0 {
+    return None;
+  }
+  let target = total.div_ceil(2);
+  let mut cumulative = 0_u64;
+  sample_li.iter().find_map(|(value, count)| {
+    cumulative = cumulative.saturating_add(*count);
+    (cumulative >= target).then_some(*value)
+  })
 }

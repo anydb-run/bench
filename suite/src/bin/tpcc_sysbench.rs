@@ -330,8 +330,7 @@ fn parse_cli() -> Result<CliAction, String> {
         target: Target::TiDb,
         cmd: take_value(&raw_li, &mut idx, arg)?,
       }),
-      // Cargo and libtest flags carry no meaning for the runner.
-      _ => {}
+      other => return Err(format!("unknown argument {other}")),
     }
     idx += 1;
   }
