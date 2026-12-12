@@ -1,0 +1,20 @@
+ 1   1.88%  anydb_valkey_server::command_zset::exec_zset_cmd::<anydb_kv::real::TiKvClient>::{closure#0}
+ 2   1.88%  core::ub_checks::check_language_ub
+ 3   1.41%  core::ptr::copy_nonoverlapping::precondition_check
+ 4   0.94%  <*const ()>::is_null
+ 5   0.94%  <alloc::raw_vec::RawVec<anydb_kv_proto::cdcpb::Event> as core::ops::drop::Drop>::drop
+ 6   0.94%  <anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::fetch::{closure#0}
+ 7   0.94%  <anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::chunk_mut
+ 8   0.94%  <core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<hio_slab::gen_slab::GenEntry<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#0}>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#1}> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::any::check<(hio_slab::ready_key::ReadyKey, &alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>), <hio_exec::timer::reclaim::ReclaimHookList>::has_active::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<()>>
+ 9   0.94%  <hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver> as hio_buf::comb::WriteRentExt>::write_vec_all::<alloc::vec::Vec<hio_buf::local::LocalBuf>>::{closure#0}
+10   0.94%  <hio_tcp::stream::TcpStream<hio_linux::select::LinuxDriver> as hio_trait::stream::AsyncReadRent>::read::<alloc::vec::Vec<u8>>::{closure#0}
+11   0.94%  <usize>::checked_mul
+12   0.94%  __vdso_clock_gettime
+13   0.94%  core::sync::atomic::atomic_load::<u64, false>
+14   0.94%  core::sync::atomic::atomic_store::<u8, false>
+15   0.94%  core::ub_checks::maybe_is_aligned_and_not_null
+16   0.47%  <*const ()>::is_aligned_to
+17   0.47%  <*mut ()>::is_null
+18   0.47%  <*mut _>::add::precondition_check
+19   0.47%  <*mut alloc::vec::Vec<u8>>::offset_from_unsigned
+20   0.47%  <*mut usize>::offset_from_unsigned

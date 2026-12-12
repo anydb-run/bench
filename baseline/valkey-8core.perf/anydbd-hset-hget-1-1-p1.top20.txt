@@ -1,0 +1,20 @@
+ 1   1.56%  <*const ()>::is_aligned_to
+ 2   1.56%  <core::cell::Cell<isize>>::get
+ 3   1.56%  core::ub_checks::check_language_ub
+ 4   1.04%  <anydb_valkey_store::store::ValkeyStore<anydb_kv::real::TiKvClient>>::hash_load_read::{closure#0}
+ 5   1.04%  <core::slice::iter::IterMut<u64> as core::iter::traits::iterator::Iterator>::next
+ 6   1.04%  alloc::collections::vec_deque::index::wrap_index
+ 7   1.04%  core::ub_checks::maybe_is_aligned_and_not_null
+ 8   1.04%  hio_exec::task::vtable::poll_future::<<anydb_kv::pd::tso::TsoBatcher<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::tso::{closure#0}::{closure#0}, hio_exec::queue::sched::CoreSched>
+ 9   1.04%  prost::encoding::message::merge::<anydb_kv_proto::kvrpcpb::stat::ScanDetailV2, &mut &[u8]>::{closure#0}
+10   1.04%  prost::encoding::varint::decode_varint::<&mut &[u8]>
+11   0.52%  <&alloc::vec::Vec<anydb_valkey_server::pubsub::PubSubPush> as core::iter::traits::collect::IntoIterator>::into_iter
+12   0.52%  <&mut &mut &[u8] as bytes::buf::buf_impl::Buf>::remaining
+13   0.52%  <&mut anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::remaining_mut
+14   0.52%  <*const ()>::is_null
+15   0.52%  <*const _>::offset_from_unsigned::precondition_check
+16   0.52%  <*mut _>::add::runtime_add_nowrap
+17   0.52%  <*mut _>::add::runtime_add_nowrap::runtime
+18   0.52%  <*mut anydb_net::server::task::CoreStat>::offset_from_unsigned
+19   0.52%  <[u64]>::iter
+20   0.52%  <alloc::raw_vec::RawVec<core::option::Option<alloc::vec::Vec<u8>>>>::ptr

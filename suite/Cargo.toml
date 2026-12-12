@@ -32,6 +32,11 @@ name = "analytic"
 bench = false
 test = false
 
+[[bin]]
+name = "valkey_bench"
+bench = false
+test = false
+
 [[bench]]
 name = "suite"
 harness = false
@@ -87,3 +92,7 @@ hio_idle.workspace = true
 hio_net.workspace = true
 hio_tcp.workspace = true
 hio_slab.workspace = true
+anydb_valkey_proto = { version = "0.1.0", path = "../../anydb/db/valkey/proto" }
+anydb_valkey_store = { version = "0.1.0", path = "../../anydb/db/valkey/store" }
+anydb_valkey_queue = { version = "0.1.0", path = "../../anydb/db/valkey/queue" }
+anydb_valkey_server = { version = "0.1.0", path = "../../anydb/db/valkey/server" }
