@@ -1,0 +1,20 @@
+ 1   2.11%  <*const ()>::is_aligned_to
+ 2   1.69%  <anydb_valkey_server::server::ValkeyServer>::cmd_other::{closure#0}
+ 3   1.68%  core::ub_checks::check_language_ub
+ 4   1.27%  anydb_valkey_server::command_store::exec_data_cmd::<anydb_kv::real::TiKvClient>::{closure#0}
+ 5   1.27%  anydb_valkey_server::command_string::exec_string_cmd::<anydb_kv::real::TiKvClient>::{closure#0}
+ 6   1.26%  anydb_grpc::h2::pump::read_pump::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}
+ 7   0.84%  <*mut _>::add::precondition_check
+ 8   0.84%  <anydb_kv::cdc::client::CdcClient<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}
+ 9   0.84%  <core::cell::Cell<bool>>::get
+10   0.84%  <core::ptr::non_null::NonNull<u64> as core::cmp::PartialEq>::eq
+11   0.84%  <u8>::to_ascii_uppercase
+12   0.84%  cfree
+13   0.84%  core::ptr::read::precondition_check
+14   0.84%  hio_buf::comb::skip_compact
+15   0.42%  <&mut &[u8] as bytes::buf::buf_impl::Buf>::advance
+16   0.42%  <&mut anydb_valkey_server::session_registry::await_either_abort::{closure#0} as core::ops::deref::DerefMut>::deref_mut
+17   0.42%  <(anydb_base::id::TenantId, anydb_base::id::DatabaseId) as core::borrow::Borrow<(anydb_base::id::TenantId, anydb_base::id::DatabaseId)>>::borrow
+18   0.42%  <*const ()>::is_null
+19   0.42%  <*const hio_slab::paged::Page>::is_null
+20   0.42%  <*mut _>::add::runtime_add_nowrap

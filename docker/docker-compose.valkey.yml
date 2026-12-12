@@ -1,0 +1,92 @@
+# Symmetric 8-core Valkey comparison cluster.
+#
+# The project name and every loopback port are disjoint from the PostgreSQL
+# cluster in docker-compose.yml, so both stacks can run at the same time. Each
+# server gets cpus: '8.0' to match anydbd's worker_core_cnt: 8.
+#
+#   docker compose --env-file docker/.env -f docker/docker-compose.valkey.yml up -d
+#   ./docker/wait_valkey_ready.sh
+#   ../anydb/target/release/anydbd -c docker/anydb-valkey.nt
+
+name: anydb-bench-valkey
+
+services:
+  pd:
+    image: pingcap/pd:${PD_TAG:-v9.0.0-beta.1}
+    container_name: anydb-bench-valkey-pd
+    restart: 'no'
+    network_mode: host
+    command:
+      - --name=pd
+      - --data-dir=/pd-data
+      - --client-urls=http://127.0.0.1:${VALKEY_PD_PORT:-22379}
+      - --peer-urls=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
+      - --advertise-client-urls=http://127.0.0.1:${VALKEY_PD_PORT:-22379}
+      - --advertise-peer-urls=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
+      - --initial-cluster=pd=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
+      - --config=/pd.toml
+    volumes:
+      - ./pd.toml:/pd.toml:ro
+      - valkey_pd_data:/pd-data
+
+  tikv:
+    image: pingcap/tikv:${TIKV_TAG:-v9.0.0-beta.1}
+    container_name: anydb-bench-valkey-tikv
+    restart: 'no'
+    network_mode: host
+    cpus: '8.0'
+    depends_on:
+      - pd
+    command:
+      - --config=/tikv.toml
+      - --addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
+      - --advertise-addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
+      - --status-addr=127.0.0.1:${VALKEY_TIKV_STATUS_PORT:-22080}
+      - --pd-endpoints=127.0.0.1:${VALKEY_PD_PORT:-22379}
+    volumes:
+      - ./tikv.toml:/tikv.toml:ro
+      - valkey_tikv_data:/tikv-data
+
+  valkey:
+    image: valkey/valkey:9.2.1
+    container_name: anydb-bench-valkey-server
+    restart: 'no'
+    network_mode: host
+    cpus: '8.0'
+    command:
+      - valkey-server
+      - --bind
+      - 127.0.0.1
+      - --protected-mode
+      - 'no'
+      - --port
+      - '${VALKEY_SERVER_PORT:-16379}'
+      - --io-threads
+      - '8'
+      - --requirepass
+      - '${VALKEY_PASSWORD:-anydb-bench}'
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+
+  kvrocks:
+    # Apache publishes the v2.17.0 release under the 2.17.0 image tag.
+    image: apache/kvrocks:2.17.0
+    container_name: anydb-bench-valkey-kvrocks
+    restart: 'no'
+    network_mode: host
+    cpus: '8.0'
+    command:
+      - --bind
+      - 127.0.0.1
+      - --port
+      - '${VALKEY_KVROCKS_PORT:-16666}'
+      - --workers
+      - '8'
+      - --requirepass
+      - '${VALKEY_PASSWORD:-anydb-bench}'
+
+volumes:
+  valkey_pd_data:
+  valkey_tikv_data:

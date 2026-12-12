@@ -1,0 +1,218 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 213  of event 'cpu-clock:u'
+# Event count (approx.): 2151515130
+#
+# Overhead  Command     Shared Object     Symbol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         
+# ........  ..........  ................  ...............................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................
+#
+     1.88%  hio-core-8  anydbd            [.] anydb_valkey_server::command_zset::exec_zset_cmd::<anydb_kv::real::TiKvClient>::{closure#0}
+     0.94%  hio-core-3  libc.so.6         [.] 0x000000000018f59b
+0.94% 0x7f880898f59b
+     0.94%  hio-core-8  [vdso]            [.] __vdso_clock_gettime
+     0.94%  hio-core-8  anydbd            [.] <*const ()>::is_null
+     0.94%  hio-core-8  anydbd            [.] <anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::chunk_mut
+     0.94%  hio-core-8  anydbd            [.] <core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<hio_slab::gen_slab::GenEntry<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#0}>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#1}> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::any::check<(hio_slab::ready_key::ReadyKey, &alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>), <hio_exec::timer::reclaim::ReclaimHookList>::has_active::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<()>>
+     0.94%  hio-core-8  anydbd            [.] <hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver> as hio_buf::comb::WriteRentExt>::write_vec_all::<alloc::vec::Vec<hio_buf::local::LocalBuf>>::{closure#0}
+     0.94%  hio-core-8  anydbd            [.] <hio_tcp::stream::TcpStream<hio_linux::select::LinuxDriver> as hio_trait::stream::AsyncReadRent>::read::<alloc::vec::Vec<u8>>::{closure#0}
+     0.94%  hio-core-8  anydbd            [.] core::ptr::copy_nonoverlapping::precondition_check
+     0.94%  hio-core-8  libc.so.6         [.] 0x000000000018f380
+0.94% 0x7f880898f380
+     0.94%  hio-core-8  libc.so.6         [.] 0x000000000018f58d
+     0.47%  hio-core-0  anydbd            [.] <core::cell::BorrowRef>::new
+     0.47%  hio-core-0  anydbd            [.] <hio_uring::net::UringSock>::belongs_to
+     0.47%  hio-core-0  anydbd            [.] core::sync::atomic::atomic_load::<usize, false>
+     0.47%  hio-core-0  libc.so.6         [.] 0x000000000018f41b
+     0.47%  hio-core-1  anydbd            [.] <alloc::raw_vec::RawVec<anydb_kv_proto::cdcpb::Event> as core::ops::drop::Drop>::drop
+     0.47%  hio-core-1  anydbd            [.] <alloc::vec::into_iter::IntoIter<(u64, u64)> as core::ops::drop::Drop>::drop
+     0.47%  hio-core-1  anydbd            [.] <core::cell::Ref<core::option::Option<hio_exec::join::JoinHandle<()>>> as core::ops::deref::Deref>::deref
+     0.47%  hio-core-1  anydbd            [.] <hio_exec::queue::ctx::CoreInner>::drive_wfq_budget
+     0.47%  hio-core-1  anydbd            [.] <std::time::Instant>::elapsed
+     0.47%  hio-core-1  anydbd            [.] core::sync::atomic::atomic_load::<u64, false>
+     0.47%  hio-core-1  anydbd            [.] core::sync::atomic::atomic_load::<u8, false>
+     0.47%  hio-core-1  anydbd            [.] hio_exec::sched::preempt_arm_from_anchor::{closure#0}
+     0.47%  hio-core-2  anydbd            [.] <alloc::vec::Vec<anydb_net::server::task::CoreStat>>::as_slice
+     0.47%  hio-core-2  anydbd            [.] <core::cell::Cell<isize>>::replace
+     0.47%  hio-core-2  anydbd            [.] <core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<u64>>, <hashbrown::set::HashSet<u64, ihash::hasher::IBuildHasher> as core::iter::traits::collect::Extend<u64>>::extend<core::iter::adapters::copied::Copied<core::slice::iter::Iter<u64>>>::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::traits::iterator::Iterator::for_each::call<(u64, ()), <hashbrown::map::HashMap<u64, (), ihash::hasher::IBuildHasher> as core::iter::traits::collect::Extend<(u64, ())>>::extend<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::slice::iter::Iter<u64>>, <hashbrown::set::HashSet<u64, ihash::hasher::IBuildHasher> as core::iter::traits::collect::Extend<u64>>::extend<core::iter::adapters::copied::Copied<core::slice::iter::Iter<u64>>>::{closure#0}>>::{closure#0}>::{closure#0}>
+     0.47%  hio-core-2  anydbd            [.] <core::option::Option<usize>>::is_none_or::<<core::iter::adapters::copied::Copied<std::collections::hash::map::Keys<u64, anydb_kv::cdc::grpc::RegionFeed>> as core::iter::traits::iterator::Iterator>::collect<alloc::vec::Vec<u64>>::{closure#0}>
+     0.47%  hio-core-2  anydbd            [.] <hio_slab::slot::InFlightSlot>::state
+     0.47%  hio-core-2  libc.so.6         [.] 0x000000000018f594
+     0.47%  hio-core-3  anydbd            [.] <alloc::raw_vec::RawVec<anydb_kv_proto::cdcpb::Event> as core::ops::drop::Drop>::drop
+     0.47%  hio-core-3  anydbd            [.] <alloc::vec::Vec<hio_slab::ready_key::ReadyKey>>::len
+     0.47%  hio-core-3  anydbd            [.] <hio_exec::tls::STATE::{K#0}::{closure#0} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<hio_exec::tls::ExecTlsState>>,)>>::call_once
+     0.47%  hio-core-3  anydbd            [.] alloc::vec::in_place_collect::from_iter_in_place::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<alloc::vec::into_iter::IntoIter<anydb_cdc::pipeline::CdcChange>, <anydb_srv::server::generic::valkey::ValkeyCdcFeed<anydb_runtime::runtime::cdc::GrpcFeed> as anydb_valkey_server::cdc_consumer::CdcRowFeed>::next_row_batch::{closure#0}::{closure#0}::{closure#0}>, <anydb_srv::server::generic::valkey::ValkeyCdcFeed<anydb_runtime::runtime::cdc::GrpcFeed> as anydb_valkey_server::cdc_consumer::CdcRowFeed>::next_row_batch::{closure#0}::{closure#0}::{closure#1}>, anydb_valkey_server::cdc_consumer::CdcRow>
+     0.47%  hio-core-4  anydbd            [.] <*mut ()>::is_null
+     0.47%  hio-core-4  anydbd            [.] <core::ptr::non_null::NonNull<u8>>::cast::<anydb_cdc::pipeline::CdcChange>
+     0.47%  hio-core-4  anydbd            [.] core::ptr::drop_glue::<core::cell::BorrowRefMut>
+     0.47%  hio-core-4  anydbd            [.] prost::encoding::message::merge::<anydb_kv_proto::cdcpb::ResolvedTs, &mut &[u8]>::{closure#0}
+     0.47%  hio-core-4  libc.so.6         [.] 0x000000000018f59b
+     0.47%  hio-core-5  anydbd            [.] <alloc::vec::Vec<core::task::wake::Waker> as core::default::Default>::default
+     0.47%  hio-core-5  anydbd            [.] <anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::fetch::{closure#0}
+     0.47%  hio-core-5  anydbd            [.] <anydb_kv::cdc::grpc::RxGuard>::take
+     0.47%  hio-core-5  anydbd            [.] <core::sync::atomic::Atomic<u32>>::load
+     0.47%  hio-core-5  anydbd            [.] <hashbrown::raw::RawTableInner>::prepare_resize::<alloc::alloc::Global>
+     0.47%  hio-core-5  anydbd            [.] <hio_sync::notify::Notified as core::future::future::Future>::poll
+     0.47%  hio-core-5  anydbd            [.] <std::time::Instant>::now
+     0.47%  hio-core-5  anydbd            [.] hio_exec::task::vtable::complete_pending::<anydb_srv::server::generic::valkey::spawn_feed_task::{closure#0}, hio_exec::queue::sched::CoreSched>
+     0.47%  hio-core-6  anydbd            [.] <anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::fetch::{closure#0}
+     0.47%  hio-core-6  anydbd            [.] <core::option::Option<core::task::wake::Waker>>::take
+     0.47%  hio-core-6  anydbd            [.] <core::slice::iter::Iter<core::task::wake::Waker> as core::default::Default>::default
+     0.47%  hio-core-6  anydbd            [.] anydb_grpc::h2::frame::read_frame::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}
+     0.47%  hio-core-6  anydbd            [.] core::sync::atomic::atomic_store::<u8, false>
+     0.47%  hio-core-6  anydbd            [.] hio_exec::task::access::queue_next_set
+     0.47%  hio-core-6  libc.so.6         [.] 0x000000000018f586
+     0.47%  hio-core-7  anydbd            [.] <core::option::Option<u64>>::or
+     0.47%  hio-core-7  anydbd            [.] <core::slice::iter::IterMut<u64> as core::iter::traits::iterator::Iterator>::next
+     0.47%  hio-core-7  anydbd            [.] <hio_exec::sched::SchedGroupTable>::push_extra
+     0.47%  hio-core-7  anydbd            [.] <usize>::checked_mul
+     0.47%  hio-core-7  anydbd            [.] core::sync::atomic::fence
+     0.47%  hio-core-7  anydbd            [.] core::ub_checks::check_language_ub
+     0.47%  hio-core-7  libc.so.6         [.] 0x000000000018f59b
+     0.47%  hio-core-8  anydbd            [.] <*const ()>::is_aligned_to
+     0.47%  hio-core-8  anydbd            [.] <*mut _>::add::precondition_check
+     0.47%  hio-core-8  anydbd            [.] <*mut alloc::vec::Vec<u8>>::offset_from_unsigned
+     0.47%  hio-core-8  anydbd            [.] <*mut usize>::offset_from_unsigned
+     0.47%  hio-core-8  anydbd            [.] <<anydb_kv::transport::TiKvTransport>::kv_call<anydb_kv_proto::kvrpcpb::txn::GetResponse, &anydb_kv::real::route::pick_get>::{closure#0} as core::future::into_future::IntoFuture>::into_future
+     0.47%  hio-core-8  anydbd            [.] <[alloc::vec::Vec<u8>]>::get::<core::ops::range::RangeFrom<usize>>
+     0.47%  hio-core-8  anydbd            [.] <[anydb_kv_proto::kvrpcpb::txn::Mutation]>::first
+     0.47%  hio-core-8  anydbd            [.] <[hio_slab::gen_slab::GenEntry<anydb_grpc::batch_mux::PendingCmd>]>::get::<usize>
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVec<anydb_kv_proto::cdcpb::Event>>::new
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVec<core::task::wake::Waker>>::capacity
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVec<hio_slab::paged::PageDir>>::ptr
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVec<u64>>::new
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVec<u8>>::allocator
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVecInner>::current_memory
+     0.47%  hio-core-8  anydbd            [.] <alloc::raw_vec::RawVecInner>::deallocate
+     0.47%  hio-core-8  anydbd            [.] <alloc::rcs::rc::Rc<core::cell::RefCell<hio_uring::uring::inner::DriverInner>>>::as_ptr
+     0.47%  hio-core-8  anydbd            [.] <alloc::string::String as core::ops::index::Index<core::ops::range::RangeFull>>::index
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::Vec<_, _>>::set_len::precondition_check
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>> as core::default::Default>::default
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::Vec<alloc::vec::Vec<u8>>>::as_ptr
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::Vec<anydb_kv_proto::tikvpb::BatchReq>>::is_empty
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::drain::Drain<core::task::wake::Waker> as core::iter::traits::iterator::Iterator>::next
+     0.47%  hio-core-8  anydbd            [.] <alloc::vec::into_iter::IntoIter<anydb_cdc::pipeline::CdcChange> as core::iter::traits::iterator::Iterator>::size_hint
+     0.47%  hio-core-8  anydbd            [.] <anydb_base::timeout::TimeoutBudget>::effective_deadline
+     0.47%  hio-core-8  anydbd            [.] <anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_grpc::batch_mux::BatchCmdMux>::submit::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::put::<&[u8]>
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv::pd::tso::BatchState<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::flush::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv::real::TiKvClient>::commit_region::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv::txn::TiKvTxn>::batch_get::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv::txn::state::TxnState>::held_shared_lock
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv_proto::kvrpcpb::stat::TimeDetailV2 as prost::message::Message>::merge_field::<&mut &[u8]>
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv_proto::kvrpcpb::txn::Mutation as <[_]>::to_vec_in::ConvertVec>::to_vec::<alloc::alloc::Global>
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv_proto::kvrpcpb::txn::Mutation as prost::message::Message>::encode_raw::<anydb_grpc::grpc::ProstBuf>
+     0.47%  hio-core-8  anydbd            [.] <anydb_kv_proto::tikvpb::BatchCommandsResponse as prost::message::Message>::merge::<&mut &[u8]>
+     0.47%  hio-core-8  anydbd            [.] <anydb_valkey_server::server::ValkeyServer as anydb_engine_spi::server::ProtocolServerSpi>::run_active::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <anydb_valkey_store::store::ValkeyStore<anydb_kv::real::TiKvClient>>::load_meta_view::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <core::alloc::layout::Layout>::is_size_align_valid
+     0.47%  hio-core-8  anydbd            [.] <core::alloc::layout::Layout>::size
+     0.47%  hio-core-8  anydbd            [.] <core::array::iter::iter_inner::PolymorphicIter<[core::mem::maybe_uninit::MaybeUninit<core::option::Option<u64>>; 3]>>::new_unchecked
+     0.47%  hio-core-8  anydbd            [.] <core::cell::Cell<bool>>::get
+     0.47%  hio-core-8  anydbd            [.] <core::cell::Cell<u32>>::set
+     0.47%  hio-core-8  anydbd            [.] <core::cell::Cell<usize>>::replace
+     0.47%  hio-core-8  anydbd            [.] <core::cell::RefCell<anydb_base::lru::LruState<(anydb_base::id::TenantId, anydb_base::id::DatabaseId), alloc::rcs::rc::Rc<anydb_valkey_store::store::ValkeyStore<anydb_kv::real::TiKvClient>>>>>::borrow
+     0.47%  hio-core-8  anydbd            [.] <core::cell::RefCell<anydb_kv::region::CacheState>>::try_borrow
+     0.47%  hio-core-8  anydbd            [.] <core::cell::RefCell<hio_exec::timer::wheel::TimerWheel>>::try_borrow_mut
+     0.47%  hio-core-8  anydbd            [.] <core::cell::RefCell<hio_uring::scratch::ScratchPool>>::try_borrow
+     0.47%  hio-core-8  anydbd            [.] <core::iter::adapters::enumerate::Enumerate<_> as core::iter::traits::iterator::Iterator>::fold::enumerate::<&u64, core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration>, core::iter::adapters::filter::filter_fold<(usize, &u64), core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration>, <hio_exec::timer::wheel::TimerWheel>::next_expiration::{closure#0}, core::iter::adapters::map::map_fold<(usize, &u64), hio_exec::timer::wheel::Expiration, core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration>, <hio_exec::timer::wheel::TimerWheel>::next_expiration::{closure#1}, core::iter::adapters::map::map_fold<hio_exec::timer::wheel::Expiration, core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration>, core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration>, core::iter::traits::iterator::Iterator::min_by_key::key<hio_exec::timer::wheel::Expiration, u64, <hio_exec::timer::wheel::TimerWheel>::next_expiration::{closure#2}>::{closure#0}, <core::cmp::KeyAndValue<u64, hio_exec::timer::wheel::Expiration> as core::cmp::Ord>::min>::{closure#0}>::{closure#0}>::{closure#0}>::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <core::iter::adapters::flatten::Flatten<core::array::iter::IntoIter<core::option::Option<u64>, 3>> as core::iter::traits::iterator::Iterator>::next
+     0.47%  hio-core-8  anydbd            [.] <core::iter::adapters::fuse::Fuse<core::slice::iter::Iter<core::option::Option<anydb_valkey_store::meta::ValkeyMeta>>> as core::iter::adapters::fuse::FuseImpl<core::slice::iter::Iter<core::option::Option<anydb_valkey_store::meta::ValkeyMeta>>>>::next
+     0.47%  hio-core-8  anydbd            [.] <core::iter::adapters::zip::Zip<alloc::vec::into_iter::IntoIter<usize>, alloc::vec::into_iter::IntoIter<core::option::Option<alloc::vec::Vec<u8>>>> as core::iter::traits::iterator::Iterator>::next
+     0.47%  hio-core-8  anydbd            [.] <core::mem::manually_drop::ManuallyDrop<alloc::alloc::Global>>::take
+     0.47%  hio-core-8  anydbd            [.] <core::num::niche_types::UsizeNoHighBit>::as_inner
+     0.47%  hio-core-8  anydbd            [.] <core::num::nonzero::NonZero<u64>>::ilog2
+     0.47%  hio-core-8  anydbd            [.] <core::ops::control_flow::ControlFlow<()> as core::cmp::PartialEq>::eq
+     0.47%  hio-core-8  anydbd            [.] <core::ops::range::RangeFrom<usize> as core::slice::index::SliceIndex<[u8]>>::index
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<(i64, core::num::niche_types::Nanoseconds)> as core::ops::try_trait::Try>::branch
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<(usize, hio_sync::oneshot::Sender<core::result::Result<u64, anydb_kv::error::KvError>>)> as core::ops::try_trait::FromResidual<core::option::Option<!>>>::from_residual
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<alloc::rcs::rc::Rc<hio_sync::oneshot::Inner<core::result::Result<anydb_kv_proto::tikvpb::BatchResp, anydb_grpc::error::GrpcError>>>>>::take
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<core::ptr::non_null::NonNull<hio_exec::task::tcb::TaskHdr>>>::is_some
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<core::ptr::non_null::NonNull<hio_slab::list::LinkNode>> as core::cmp::PartialEq>::eq
+     0.47%  hio-core-8  anydbd            [.] <core::option::Option<std::time::Instant>>::map::<hio_exec::timer::wait::Sleep, hio_exec::timer::entry::sleep_until<std::time::Instant>>
+     0.47%  hio-core-8  anydbd            [.] <core::panic::unwind_safe::AssertUnwindSafe<hio_exec::task::vtable::poll_task<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#2}, hio_exec::queue::sched::CoreSched>::{closure#0}> as core::ops::function::FnOnce<()>>::call_once
+     0.47%  hio-core-8  anydbd            [.] <core::pin::Pin<alloc::boxed::Box<<anydb_valkey_server::server::ValkeyServer>::exec_lua_cmd::{closure#0}>> as core::convert::From<alloc::boxed::Box<<anydb_valkey_server::server::ValkeyServer>::exec_lua_cmd::{closure#0}>>>::from
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<<anydb_kv::real::TiKvClient as anydb_kv::backend::KvTxnRpc>::commit::{closure#0}>>::cast::<u8>
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<hio_exec::timer::wheel::TimerNode> as core::convert::From<&hio_exec::timer::wheel::TimerNode>>::from
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<hio_exec::timer::wheel::TimerNode>>::from_ref
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<hio_slab::gen_slab::GenEntry<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>> as core::cmp::PartialEq>::eq
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<hio_slab::list::LinkNode> as core::cmp::PartialEq>::eq
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<u32>>::new_unchecked
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<u8>>::cast::<alloc::boxed::Box<dyn core::any::Any>>
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<u8>>::cast::<bool>
+     0.47%  hio-core-8  anydbd            [.] <core::ptr::non_null::NonNull<u8>>::new_unchecked
+     0.47%  hio-core-8  anydbd            [.] <core::result::Result<bool, std::thread::local::AccessError>>::ok
+     0.47%  hio-core-8  anydbd            [.] <core::result::Result<prost::encoding::wire_type::WireType, prost::error::DecodeError> as core::ops::try_trait::Try>::branch
+     0.47%  hio-core-8  anydbd            [.] <core::slice::iter::Iter<alloc::vec::Vec<u8>> as core::iter::traits::iterator::Iterator>::size_hint
+     0.47%  hio-core-8  anydbd            [.] <core::slice::iter::Iter<u64> as core::iter::traits::iterator::Iterator>::try_fold::<(), <core::iter::adapters::enumerate::Enumerate<_> as core::iter::traits::iterator::Iterator>::try_fold::enumerate<&u64, (), core::ops::control_flow::ControlFlow<(usize, &u64)>, core::iter::traits::iterator::Iterator::find::check<(usize, &u64), &mut <hio_exec::timer::wheel::TimerWheel>::next_expiration::{closure#0}>::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<(usize, &u64)>>
+     0.47%  hio-core-8  anydbd            [.] <core::sync::atomic::Atomic<usize>>::load
+     0.47%  hio-core-8  anydbd            [.] <hashbrown::raw::RawTable<(&[u8], ())>>::reserve_rehash::<hashbrown::map::make_hasher<&[u8], (), ihash::hasher::IBuildHasher>::{closure#0}>
+     0.47%  hio-core-8  anydbd            [.] <hashbrown::raw::RawTable<(u64, core::cell::Cell<u64>)>>::get::<hashbrown::map::equivalent_key<u64, u64, core::cell::Cell<u64>>::{closure#0}>
+     0.47%  hio-core-8  anydbd            [.] <hashbrown::rustc_entry::RustcVacantEntry<u64, (alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::vec::Vec<anydb_kv_proto::kvrpcpb::txn::Mutation>)>>::insert
+     0.47%  hio-core-8  anydbd            [.] <hio_buf::comb::VecCursor<alloc::vec::Vec<hio_buf::local::LocalBuf>> as hio_trait::buf::IoVecBuf>::into_raw_vec
+     0.47%  hio-core-8  anydbd            [.] <hio_buf::local::LocalBuf as hio_trait::buf::IoBuf>::buf_len
+     0.47%  hio-core-8  anydbd            [.] <hio_buf::local::write::LocalBufMut>::len
+     0.47%  hio-core-8  anydbd            [.] <hio_buf::slice::Slice<hio_buf::local::write::LocalBufMut> as hio_trait::buf::IoBufMut>::into_raw_mut
+     0.47%  hio-core-8  anydbd            [.] <hio_exec::timer::wheel::TimerWheel>::next_expiration::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <hio_queue::awake::WakeGate>::set_awake
+     0.47%  hio-core-8  anydbd            [.] <hio_queue::mpmc_ring::MpmcRing<core::result::Result<anydb_cdc::pipeline::CdcChangeBatch, anydb_cdc::error::Error>>>::try_claim_head
+     0.47%  hio-core-8  anydbd            [.] <hio_queue::seg_mpsc::MpscSeg<([u8; 8], u32), 8> as hio_queue::raw::RawQueue>::try_pop
+     0.47%  hio-core-8  anydbd            [.] <hio_slab::list::IntrusiveList<hio_exec::timer::wheel::TimerNode>>::unlink_raw
+     0.47%  hio-core-8  anydbd            [.] <hio_slab::ready_key::ReadyKey>::decode
+     0.47%  hio-core-8  anydbd            [.] <hio_sync::oneshot::Inner<core::result::Result<anydb_kv_proto::tikvpb::BatchResp, anydb_grpc::error::GrpcError>>>::take_value
+     0.47%  hio-core-8  anydbd            [.] <hio_uring::tcp::SendVecOp<hio_buf::comb::VecCursor<alloc::vec::Vec<hio_buf::local::LocalBuf>>> as hio_uring::cancel::UringOp>::submit_in
+     0.47%  hio-core-8  anydbd            [.] <hio_uring::uring::UringDriver as hio_trait::tcp::TcpDriver>::tcp_send_vec::<hio_buf::comb::VecCursor<alloc::vec::Vec<hio_buf::local::LocalBuf>>>::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] <hio_uring::uring::UringDriver>::settle_turn
+     0.47%  hio-core-8  anydbd            [.] <parking_lot::raw_mutex::RawMutex as lock_api::mutex::RawMutex>::lock
+     0.47%  hio-core-8  anydbd            [.] <std::thread::local::LocalKey<core::cell::Cell<u64>>>::with::<ihash::hasher::random_or_zero_seed::{closure#0}, u64>
+     0.47%  hio-core-8  anydbd            [.] <usize as core::cmp::Ord>::max
+     0.47%  hio-core-8  anydbd            [.] <usize as core::slice::index::SliceIndex<[core::mem::maybe_uninit::MaybeUninit<core::option::Option<std::time::Instant>>]>>::get_unchecked
+     0.47%  hio-core-8  anydbd            [.] <usize>::checked_mul
+     0.47%  hio-core-8  anydbd            [.] <usize>::checked_sub
+     0.47%  hio-core-8  anydbd            [.] anydb_kv::real::retry_mode::run_region_retry_mode::<anydb_kv_proto::kvrpcpb::txn::GetResponse, <anydb_kv::real::TiKvClient>::kv_retry<anydb_kv_proto::kvrpcpb::txn::GetResponse, <anydb_kv::real::TiKvClient>::get_one::{closure#0}::{closure#0}, anydb_kv::real::route::pick_get>::{closure#0}::{closure#0}, <anydb_kv::real::TiKvClient>::kv_retry<anydb_kv_proto::kvrpcpb::txn::GetResponse, <anydb_kv::real::TiKvClient>::get_one::{closure#0}::{closure#0}, anydb_kv::real::route::pick_get>::{closure#0}::{closure#0}::{closure#1}, <anydb_kv::real::TiKvClient>::kv_retry<anydb_kv_proto::kvrpcpb::txn::GetResponse, <anydb_kv::real::TiKvClient>::get_one::{closure#0}::{closure#0}, anydb_kv::real::route::pick_get>::{closure#0}::{closure#1}, <anydb_kv::real::TiKvClient>::kv_retry<anydb_kv_proto::kvrpcpb::txn::GetResponse, <anydb_kv::real::TiKvClient>::get_one::{closure#0}::{closure#0}, anydb_kv::real::route::pick_get>::{closure#0}::{closure#1}::{closure#0}>::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] anydb_valkey_server::command_store::exec_data_cmd::<anydb_kv::real::TiKvClient>::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] anydb_valkey_server::command_zset::cmd_zadd::<anydb_kv::real::TiKvClient>::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] core::intrinsics::rotate_right::<u64>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::copy_nonoverlapping::precondition_check
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<alloc::vec::Vec<core::task::wake::Waker>>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<anydb_kv::real::retry::PrewriteShared>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<core::iter::adapters::fuse::Fuse<core::array::iter::IntoIter<core::option::Option<std::time::Instant>, 3>>>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<core::option::Option<core::task::wake::Waker>>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<hio_exec::timer::wait::SleepWheel>
+     0.47%  hio-core-8  anydbd            [.] core::ptr::drop_glue::<hio_uring::cancel::OpState<hio_uring::tcp::SendVecOp<hio_buf::comb::VecCursor<alloc::vec::Vec<hio_buf::local::LocalBuf>>>>>
+     0.47%  hio-core-8  anydbd            [.] core::slice::index::range::<core::ops::range::RangeFull>
+     0.47%  hio-core-8  anydbd            [.] core::slice::raw::from_raw_parts::precondition_check
+     0.47%  hio-core-8  anydbd            [.] core::sync::atomic::atomic_load::<u64, false>
+     0.47%  hio-core-8  anydbd            [.] core::sync::atomic::atomic_store::<u8, false>
+     0.47%  hio-core-8  anydbd            [.] core::sync::atomic::compiler_fence
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::check_language_ub
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::check_language_ub
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::check_language_ub
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::maybe_is_aligned_and_not_null
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::maybe_is_aligned_and_not_null
+     0.47%  hio-core-8  anydbd            [.] core::ub_checks::maybe_is_nonoverlapping
+     0.47%  hio-core-8  anydbd            [.] hio_exec::comb::select::<anydb_valkey_server::session_registry::await_either_abort::{closure#0}, <anydb_valkey_server::server::ValkeyServer>::execute::{closure#0}>::{closure#0}::{closure#0}
+     0.47%  hio-core-8  anydbd            [.] hio_exec::queue::ready::chain_push
+     0.47%  hio-core-8  anydbd            [.] hio_exec::queue::sched::fresh_now_ns
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::access::sched_ptr::<<anydb_net::server::CoreServer<anydb_valkey_server::server::ValkeyServer, anydb_valkey_server::server_spi::ValkeyHook>>::spawn_raw::{closure#0}::{closure#0}, hio_exec::queue::sched::CoreSched>
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::access::slot_flag_get
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::access::state_get
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::access::state_set
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::vtable::poll_future::<<anydb_grpc::h2::conn::H2CoreConn>::from_split<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>, hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}, hio_exec::queue::sched::CoreSched>
+     0.47%  hio-core-8  anydbd            [.] hio_exec::task::vtable::poll_task::<<anydb_grpc::batch_mux::BatchCmdMux>::open::{closure#0}, hio_exec::queue::sched::CoreSched>
+     0.47%  hio-core-8  anydbd            [.] hio_uring::cancel::complete_recv::<hio_buf::slice::Slice<hio_buf::local::write::LocalBufMut>, hio_uring::net::SharedFd>
+     0.47%  hio-core-8  anydbd            [.] prost::encoding::encode_key::<anydb_grpc::grpc::ProstBuf>
+     0.47%  hio-core-8  anydbd            [.] prost::encoding::uint64::merge::<&mut &[u8]>
+     0.47%  hio-core-8  anydbd            [.] std::sys::time::unix::now
+     0.47%  hio-core-8  libc.so.6         [.] malloc
+     0.47%  hio-core-8  libc.so.6         [.] 0x0000000000185d5e
+     0.47%  hio-core-8  libc.so.6         [.] 0x000000000018f393
+     0.47%  hio-core-8  libc.so.6         [.] 0x000000000018f59b
+
+
+#
+# (Tip: Limit to show entries above 5% only: perf report --percent-limit 5)
+#

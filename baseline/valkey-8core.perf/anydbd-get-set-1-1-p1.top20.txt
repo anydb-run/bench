@@ -1,0 +1,20 @@
+ 1   2.61%  <*const ()>::is_null
+ 2   2.08%  core::ub_checks::check_language_ub
+ 3   1.56%  <core::cell::Cell<isize>>::get
+ 4   1.05%  <*const ()>::is_aligned_to
+ 5   1.05%  <anydb_kv::pd::client::PdClient>::tso_batch::{closure#0}
+ 6   1.05%  anydb_grpc::h2::frame::read_frame::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}
+ 7   1.05%  core::ub_checks::maybe_is_aligned_and_not_null
+ 8   1.04%  <*mut _>::add::runtime_add_nowrap::runtime
+ 9   1.04%  <usize>::checked_mul
+10   0.52%  <&alloc::vec::Vec<anydb_kv::cdc::CdcEvent> as core::iter::traits::collect::IntoIterator>::into_iter
+11   0.52%  <&mut &mut &[u8] as bytes::buf::buf_impl::Buf>::chunk
+12   0.52%  <*const _>::offset_from_unsigned::precondition_check
+13   0.52%  <*const hio_exec::tls::ExecTlsState>::as_ref
+14   0.52%  <<alloc::vec::into_iter::IntoIter<_, _> as core::ops::drop::Drop>::drop::DropGuard<core::option::Option<alloc::vec::Vec<u8>>, alloc::alloc::Global> as core::ops::drop::Drop>::drop
+15   0.52%  <[u8]>::eq_ignore_ascii_case_simple
+16   0.52%  <[u8]>::to_vec
+17   0.52%  <alloc::boxed::Box<anydb_kv_proto::kvrpcpb::stat::ExecDetailsV2> as prost::message::Message>::merge_field::<&mut &[u8]>
+18   0.52%  <alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge> as core::cmp::PartialEq>::eq
+19   0.52%  <alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::Leaf>>::as_leaf_ptr
+20   0.52%  <alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::LeafOrInternal>>::find_key_index::<[u8]>

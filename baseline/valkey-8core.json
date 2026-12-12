@@ -1,0 +1,1158 @@
+{
+  "memtier_li": [
+    {
+      "mix": "SET:GET=1:10",
+      "error_cnt": 0,
+      "avg_ms": 1.079,
+      "target": "anydbd",
+      "parallel_cnt": 1,
+      "p95_ms": 4.351,
+      "ops_sec": 923.41,
+      "p50_ms": 0.727,
+      "method": "get-set-1-10",
+      "count": 2773,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-anydbd-get-set-1-10-p1.json",
+      "p99_ms": 4.895
+    },
+    {
+      "p99_ms": 0.023,
+      "mix": "SET:GET=1:10",
+      "avg_ms": 0.014,
+      "error_cnt": 0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-valkey-server-get-set-1-10-p1.json",
+      "p95_ms": 0.023,
+      "target": "valkey-server",
+      "method": "get-set-1-10",
+      "count": 205446,
+      "parallel_cnt": 1,
+      "ops_sec": 68481.89,
+      "p50_ms": 0.015
+    },
+    {
+      "method": "get-set-1-10",
+      "ops_sec": 54973.84,
+      "avg_ms": 0.018,
+      "p99_ms": 0.031,
+      "p95_ms": 0.031,
+      "mix": "SET:GET=1:10",
+      "error_cnt": 0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-kvrocks-get-set-1-10-p1.json",
+      "target": "kvrocks",
+      "parallel_cnt": 1,
+      "count": 164922,
+      "p50_ms": 0.023
+    },
+    {
+      "mix": "SET:GET=1:1",
+      "target": "anydbd",
+      "method": "get-set-1-1",
+      "parallel_cnt": 1,
+      "avg_ms": 2.524,
+      "p95_ms": 4.575,
+      "count": 1187,
+      "ops_sec": 395.18,
+      "error_cnt": 0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-anydbd-get-set-1-1-p1.json",
+      "p50_ms": 3.727,
+      "p99_ms": 5.119
+    },
+    {
+      "mix": "SET:GET=1:1",
+      "avg_ms": 0.015,
+      "target": "valkey-server",
+      "method": "get-set-1-1",
+      "p99_ms": 0.031,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-valkey-server-get-set-1-1-p1.json",
+      "error_cnt": 0,
+      "ops_sec": 65104.18,
+      "parallel_cnt": 1,
+      "count": 195313,
+      "p50_ms": 0.015,
+      "p95_ms": 0.023
+    },
+    {
+      "target": "kvrocks",
+      "count": 151132,
+      "mix": "SET:GET=1:1",
+      "method": "get-set-1-1",
+      "parallel_cnt": 1,
+      "error_cnt": 0,
+      "p50_ms": 0.023,
+      "p95_ms": 0.031,
+      "p99_ms": 0.047,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-kvrocks-get-set-1-1-p1.json",
+      "avg_ms": 0.019,
+      "ops_sec": 50377.3
+    },
+    {
+      "p95_ms": 4.543,
+      "avg_ms": 1.173,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-anydbd-hset-hget-1-10-p1.json",
+      "count": 2553,
+      "ops_sec": 849.7,
+      "target": "anydbd",
+      "parallel_cnt": 1,
+      "method": "hset-hget-1-10",
+      "mix": "HSET:HGET=1:10",
+      "p50_ms": 0.807,
+      "p99_ms": 4.991,
+      "error_cnt": 0
+    },
+    {
+      "method": "hset-hget-1-10",
+      "ops_sec": 67044.84,
+      "target": "valkey-server",
+      "parallel_cnt": 1,
+      "p50_ms": 0.015,
+      "p99_ms": 0.031,
+      "mix": "HSET:HGET=1:10",
+      "count": 201135,
+      "avg_ms": 0.014,
+      "error_cnt": 0,
+      "p95_ms": 0.023,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-valkey-server-hset-hget-1-10-p1.json"
+    },
+    {
+      "mix": "HSET:HGET=1:10",
+      "p50_ms": 0.023,
+      "p95_ms": 0.031,
+      "count": 159860,
+      "parallel_cnt": 1,
+      "p99_ms": 0.039,
+      "error_cnt": 0,
+      "target": "kvrocks",
+      "method": "hset-hget-1-10",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-kvrocks-hset-hget-1-10-p1.json",
+      "avg_ms": 0.018,
+      "ops_sec": 53286.63
+    },
+    {
+      "ops_sec": 389.32,
+      "target": "anydbd",
+      "mix": "HSET:HGET=1:1",
+      "method": "hset-hget-1-1",
+      "avg_ms": 2.561,
+      "error_cnt": 0,
+      "count": 1169,
+      "p50_ms": 3.919,
+      "p99_ms": 5.055,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-anydbd-hset-hget-1-1-p1.json",
+      "parallel_cnt": 1,
+      "p95_ms": 4.543
+    },
+    {
+      "parallel_cnt": 1,
+      "target": "valkey-server",
+      "p95_ms": 0.023,
+      "p99_ms": 0.031,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-valkey-server-hset-hget-1-1-p1.json",
+      "mix": "HSET:HGET=1:1",
+      "ops_sec": 64429.38,
+      "avg_ms": 0.015,
+      "count": 193342,
+      "error_cnt": 0,
+      "p50_ms": 0.015,
+      "method": "hset-hget-1-1"
+    },
+    {
+      "parallel_cnt": 1,
+      "p50_ms": 0.023,
+      "error_cnt": 0,
+      "target": "kvrocks",
+      "mix": "HSET:HGET=1:1",
+      "count": 125955,
+      "method": "hset-hget-1-1",
+      "avg_ms": 0.023,
+      "ops_sec": 41984.68,
+      "p95_ms": 0.039,
+      "p99_ms": 0.071,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-kvrocks-hset-hget-1-1-p1.json"
+    },
+    {
+      "avg_ms": 5.077,
+      "p50_ms": 4.959,
+      "method": "zadd",
+      "target": "anydbd",
+      "ops_sec": 196.44,
+      "p95_ms": 5.727,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-anydbd-zadd-p1.json",
+      "error_cnt": 0,
+      "p99_ms": 6.239,
+      "mix": "ZADD only",
+      "parallel_cnt": 1,
+      "count": 590
+    },
+    {
+      "p99_ms": 0.031,
+      "parallel_cnt": 1,
+      "error_cnt": 0,
+      "ops_sec": 59693.04,
+      "avg_ms": 0.016,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-valkey-server-zadd-p1.json",
+      "method": "zadd",
+      "count": 179082,
+      "p95_ms": 0.023,
+      "p50_ms": 0.015,
+      "mix": "ZADD only",
+      "target": "valkey-server"
+    },
+    {
+      "mix": "ZADD only",
+      "avg_ms": 0.03,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/memtier-kvrocks-zadd-p1.json",
+      "target": "kvrocks",
+      "ops_sec": 33349.92,
+      "p50_ms": 0.031,
+      "method": "zadd",
+      "parallel_cnt": 1,
+      "count": 100050,
+      "p95_ms": 0.039,
+      "p99_ms": 0.055,
+      "error_cnt": 0
+    }
+  ],
+  "idle": {
+    "warmup_conn_cnt": 512,
+    "rss_before_byte": 126607360,
+    "rss_warm_byte": 127860736,
+    "rss_full_byte": 131665920,
+    "marginal_byte": 1061.7142857142858,
+    "budget_byte": 112,
+    "passed": false,
+    "active_session_byte": 928,
+    "slot_byte": 112,
+    "measure_conn_cnt": 3584,
+    "mean_byte": 1235.0
+  },
+  "residual_container_cnt": 0,
+  "sample_key_cnt": 10000,
+  "field_len": 50,
+  "ycsb_li": [
+    {
+      "target": "anydbd",
+      "workload": "A",
+      "datatype": "string",
+      "thread_cnt": 1,
+      "count": 1000,
+      "p50_us": 932.0,
+      "p95_us": 5427.0,
+      "ops": 346.1,
+      "p99_us": 5823.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-string-A-run-1t.json"
+    },
+    {
+      "datatype": "string",
+      "p99_us": 65.0,
+      "workload": "A",
+      "count": 1000,
+      "p50_us": 32.0,
+      "thread_cnt": 1,
+      "p95_us": 43.0,
+      "target": "valkey-server",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-string-A-run-1t.json",
+      "ops": 33786.8
+    },
+    {
+      "p95_us": 54.0,
+      "p99_us": 93.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-string-A-run-1t.json",
+      "target": "kvrocks",
+      "datatype": "string",
+      "ops": 27235.6,
+      "workload": "A",
+      "p50_us": 40.0,
+      "thread_cnt": 1,
+      "count": 1000
+    },
+    {
+      "p50_us": 4195.0,
+      "thread_cnt": 1,
+      "p95_us": 5287.0,
+      "ops": 349.5,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-hash-A-run-1t.json",
+      "datatype": "hash",
+      "workload": "A",
+      "p99_us": 5867.0,
+      "target": "anydbd",
+      "count": 1000
+    },
+    {
+      "target": "valkey-server",
+      "ops": 60767.2,
+      "p99_us": 25.0,
+      "count": 1000,
+      "p95_us": 19.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-hash-A-run-1t.json",
+      "workload": "A",
+      "p50_us": 14.0,
+      "datatype": "hash",
+      "thread_cnt": 1
+    },
+    {
+      "workload": "A",
+      "p99_us": 37.0,
+      "p50_us": 24.0,
+      "datatype": "hash",
+      "p95_us": 28.0,
+      "thread_cnt": 1,
+      "count": 1000,
+      "ops": 37647.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-hash-A-run-1t.json",
+      "target": "kvrocks"
+    },
+    {
+      "target": "anydbd",
+      "count": 1000,
+      "thread_cnt": 1,
+      "p50_us": 702.0,
+      "datatype": "string",
+      "p95_us": 4795.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-string-B-run-1t.json",
+      "workload": "B",
+      "ops": 1026.9,
+      "p99_us": 5659.0
+    },
+    {
+      "thread_cnt": 1,
+      "count": 1000,
+      "p95_us": 24.0,
+      "workload": "B",
+      "p50_us": 16.0,
+      "p99_us": 35.0,
+      "ops": 53173.1,
+      "target": "valkey-server",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-string-B-run-1t.json",
+      "datatype": "string"
+    },
+    {
+      "ops": 42538.9,
+      "workload": "B",
+      "p99_us": 52.0,
+      "target": "kvrocks",
+      "count": 1000,
+      "p50_us": 19.0,
+      "thread_cnt": 1,
+      "datatype": "string",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-string-B-run-1t.json",
+      "p95_us": 41.0
+    },
+    {
+      "datatype": "hash",
+      "count": 1000,
+      "p50_us": 1168.0,
+      "p99_us": 6835.0,
+      "ops": 674.4,
+      "p95_us": 5635.0,
+      "workload": "B",
+      "thread_cnt": 1,
+      "target": "anydbd",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-hash-B-run-1t.json"
+    },
+    {
+      "target": "valkey-server",
+      "count": 1000,
+      "thread_cnt": 1,
+      "p99_us": 42.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-hash-B-run-1t.json",
+      "ops": 38679.9,
+      "workload": "B",
+      "p95_us": 31.0,
+      "datatype": "hash",
+      "p50_us": 23.0
+    },
+    {
+      "p99_us": 44.0,
+      "datatype": "hash",
+      "workload": "B",
+      "ops": 38481.0,
+      "p50_us": 24.0,
+      "p95_us": 32.0,
+      "thread_cnt": 1,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-hash-B-run-1t.json",
+      "target": "kvrocks",
+      "count": 1000
+    },
+    {
+      "thread_cnt": 1,
+      "p99_us": 1844.0,
+      "workload": "C",
+      "ops": 904.2,
+      "p50_us": 1073.0,
+      "p95_us": 1251.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-string-C-run-1t.json",
+      "target": "anydbd",
+      "count": 1000,
+      "datatype": "string"
+    },
+    {
+      "thread_cnt": 1,
+      "ops": 35716.7,
+      "p95_us": 32.0,
+      "p99_us": 54.0,
+      "p50_us": 25.0,
+      "workload": "C",
+      "datatype": "string",
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-string-C-run-1t.json",
+      "target": "valkey-server",
+      "count": 1000
+    },
+    {
+      "p95_us": 36.0,
+      "p99_us": 71.0,
+      "workload": "C",
+      "p50_us": 21.0,
+      "ops": 37327.7,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-string-C-run-1t.json",
+      "target": "kvrocks",
+      "datatype": "string",
+      "thread_cnt": 1,
+      "count": 1000
+    },
+    {
+      "thread_cnt": 1,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-anydbd-hash-C-run-1t.json",
+      "datatype": "hash",
+      "p99_us": 2018.0,
+      "ops": 840.5,
+      "p50_us": 1151.0,
+      "workload": "C",
+      "count": 1000,
+      "target": "anydbd",
+      "p95_us": 1367.0
+    },
+    {
+      "p99_us": 36.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-valkey-server-hash-C-run-1t.json",
+      "p50_us": 17.0,
+      "target": "valkey-server",
+      "workload": "C",
+      "thread_cnt": 1,
+      "datatype": "hash",
+      "count": 1000,
+      "ops": 52102.5,
+      "p95_us": 23.0
+    },
+    {
+      "p50_us": 25.0,
+      "p99_us": 35.0,
+      "output_path": "/home/winix/.jcode/scratch/anydb-valkey-1138685-1797033542512159837-0/ycsb-kvrocks-hash-C-run-1t.json",
+      "workload": "C",
+      "thread_cnt": 1,
+      "count": 1000,
+      "p95_us": 30.0,
+      "target": "kvrocks",
+      "datatype": "hash",
+      "ops": 37146.3
+    }
+  ],
+  "check_li": [
+    {
+      "passed": true,
+      "detail": "methods=5, connections=[1], seconds=3",
+      "name": "memtier_plan_parity"
+    },
+    {
+      "passed": true,
+      "detail": "workloads=[\"A\", \"B\", \"C\"], datatypes=2, workers=[1]",
+      "name": "ycsb_plan_parity"
+    },
+    {
+      "name": "hundred_million_container_plan",
+      "passed": true,
+      "detail": "logical=100000000, materialized=10000, cap=100000"
+    },
+    {
+      "name": "ycsb_inline_record",
+      "detail": "field_cnt=4, field_len=50, inline_max=1024",
+      "passed": true
+    },
+    {
+      "detail": "sample=10000, sample_cap=100000, batch=256, batch_cap=1024",
+      "passed": true,
+      "name": "bounded_container_memory"
+    },
+    {
+      "name": "idle_slot_without_heap_session",
+      "detail": "ValkeyIdle=112 B, budget=112 B, ValkeySession=928 B",
+      "passed": true
+    },
+    {
+      "name": "memtier_row_coverage",
+      "passed": true,
+      "detail": "15 of 15 samples"
+    },
+    {
+      "passed": true,
+      "name": "memtier_no_error",
+      "detail": "0 failed requests, 0 empty runs"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "passed": true,
+      "detail": "A string anydbd 1T: 0 errors, 1000 samples"
+    },
+    {
+      "passed": true,
+      "detail": "A string valkey-server 1T: 0 errors, 1000 samples",
+      "name": "ycsb_no_operation_error"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "detail": "A string kvrocks 1T: 0 errors, 1000 samples",
+      "passed": true
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "passed": true,
+      "detail": "A hash anydbd 1T: 0 errors, 1000 samples"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "passed": true,
+      "detail": "A hash valkey-server 1T: 0 errors, 1000 samples"
+    },
+    {
+      "detail": "A hash kvrocks 1T: 0 errors, 1000 samples",
+      "passed": true,
+      "name": "ycsb_no_operation_error"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "passed": true,
+      "detail": "B string anydbd 1T: 0 errors, 1000 samples"
+    },
+    {
+      "detail": "B string valkey-server 1T: 0 errors, 1000 samples",
+      "passed": true,
+      "name": "ycsb_no_operation_error"
+    },
+    {
+      "passed": true,
+      "name": "ycsb_no_operation_error",
+      "detail": "B string kvrocks 1T: 0 errors, 1000 samples"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "detail": "B hash anydbd 1T: 0 errors, 1000 samples",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "ycsb_no_operation_error",
+      "detail": "B hash valkey-server 1T: 0 errors, 1000 samples"
+    },
+    {
+      "detail": "B hash kvrocks 1T: 0 errors, 1000 samples",
+      "name": "ycsb_no_operation_error",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "ycsb_no_operation_error",
+      "detail": "C string anydbd 1T: 0 errors, 1000 samples"
+    },
+    {
+      "detail": "C string valkey-server 1T: 0 errors, 1000 samples",
+      "name": "ycsb_no_operation_error",
+      "passed": true
+    },
+    {
+      "detail": "C string kvrocks 1T: 0 errors, 1000 samples",
+      "passed": true,
+      "name": "ycsb_no_operation_error"
+    },
+    {
+      "passed": true,
+      "name": "ycsb_no_operation_error",
+      "detail": "C hash anydbd 1T: 0 errors, 1000 samples"
+    },
+    {
+      "name": "ycsb_no_operation_error",
+      "detail": "C hash valkey-server 1T: 0 errors, 1000 samples",
+      "passed": true
+    },
+    {
+      "detail": "C hash kvrocks 1T: 0 errors, 1000 samples",
+      "passed": true,
+      "name": "ycsb_no_operation_error"
+    },
+    {
+      "name": "ycsb_row_coverage",
+      "detail": "18 of 18 samples",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "memtier=2.6.2, go-ycsb=v1.0.3, datatypes=string,hash",
+      "name": "ycsb_string_hash_only"
+    },
+    {
+      "detail": "logical=100000000, materialized=10000, bct_threshold=8192, cold=166482us, warm p50/p99=12902/34079us, delayed p50/p99=1571/3717us",
+      "passed": true,
+      "name": "invariant_zrank_lazy_bct"
+    },
+    {
+      "detail": "logical=100000000, materialized=10000, srandmember p50/p99=3000/6722us, spop p50/p99=9765/15630us, popped=500",
+      "passed": true,
+      "name": "invariant_srandmember_spop"
+    },
+    {
+      "passed": true,
+      "detail": "logical=100000000, materialized=10000, first_scan=5004us, hscan p50/p99=4133/7238us, hexpire=true, httl=true",
+      "name": "invariant_hexpire_hscan"
+    },
+    {
+      "name": "invariant_blpop_zero_poll",
+      "detail": "iterations=8, chunk_item_max=64, wake p50/p99=3021996/3185574us, limit=100000us, server_polling=none",
+      "passed": false
+    },
+    {
+      "detail": "materialized=10000, del=8066us, flushdb_sync=3115863us, limit=30000000us",
+      "name": "invariant_del_destroy_range",
+      "passed": true
+    },
+    {
+      "name": "invariant_evalsha",
+      "detail": "sha=d8f2fad9f8e86a53d2a6ebd960b33c4972cacc37, calls=500, evalsha p50/p99=6328/11026us",
+      "passed": true
+    },
+    {
+      "name": "invariant_ft_search",
+      "detail": "index=vkbench_idx, queries=500, search p50/p99=6939/11928us",
+      "passed": true
+    },
+    {
+      "name": "invariant_json_path",
+      "passed": true,
+      "detail": "paths=$.a,$.b[1], json.get p50/p99=1286/3934us"
+    },
+    {
+      "name": "invariant_binary_safe",
+      "passed": true,
+      "detail": "nul_and_ff=exact, bytes=6, get p50/p99=1107/3346us"
+    },
+    {
+      "name": "idle_rss_budget",
+      "passed": false,
+      "detail": "marginal=1061.71 B/conn, budget=112 B, connections=4096"
+    },
+    {
+      "detail": "0 containers still running",
+      "name": "zero_residual_container",
+      "passed": true
+    }
+  ],
+  "container_key_cnt": 100000000,
+  "op_cnt": 500,
+  "profile_li": [
+    {
+      "hotspot_li": [
+        {
+          "symbol": "<*const ()>::is_aligned_to",
+          "overhead_pct": 2.11
+        },
+        {
+          "overhead_pct": 1.69,
+          "symbol": "<anydb_valkey_server::server::ValkeyServer>::cmd_other::{closure#0}"
+        },
+        {
+          "symbol": "core::ub_checks::check_language_ub",
+          "overhead_pct": 1.68
+        },
+        {
+          "overhead_pct": 1.27,
+          "symbol": "anydb_valkey_server::command_store::exec_data_cmd::<anydb_kv::real::TiKvClient>::{closure#0}"
+        },
+        {
+          "symbol": "anydb_valkey_server::command_string::exec_string_cmd::<anydb_kv::real::TiKvClient>::{closure#0}",
+          "overhead_pct": 1.27
+        },
+        {
+          "symbol": "anydb_grpc::h2::pump::read_pump::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}",
+          "overhead_pct": 1.26
+        },
+        {
+          "symbol": "<*mut _>::add::precondition_check",
+          "overhead_pct": 0.84
+        },
+        {
+          "symbol": "<anydb_kv::cdc::client::CdcClient<anydb_kv::cdc::grpc::GrpcCdcSource>>::poll::{closure#0}",
+          "overhead_pct": 0.84
+        },
+        {
+          "overhead_pct": 0.84,
+          "symbol": "<core::cell::Cell<bool>>::get"
+        },
+        {
+          "overhead_pct": 0.84,
+          "symbol": "<core::ptr::non_null::NonNull<u64> as core::cmp::PartialEq>::eq"
+        },
+        {
+          "symbol": "<u8>::to_ascii_uppercase",
+          "overhead_pct": 0.84
+        },
+        {
+          "overhead_pct": 0.84,
+          "symbol": "cfree"
+        },
+        {
+          "symbol": "core::ptr::read::precondition_check",
+          "overhead_pct": 0.84
+        },
+        {
+          "symbol": "hio_buf::comb::skip_compact",
+          "overhead_pct": 0.84
+        },
+        {
+          "overhead_pct": 0.42,
+          "symbol": "<&mut &[u8] as bytes::buf::buf_impl::Buf>::advance"
+        },
+        {
+          "symbol": "<&mut anydb_valkey_server::session_registry::await_either_abort::{closure#0} as core::ops::deref::DerefMut>::deref_mut",
+          "overhead_pct": 0.42
+        },
+        {
+          "overhead_pct": 0.42,
+          "symbol": "<(anydb_base::id::TenantId, anydb_base::id::DatabaseId) as core::borrow::Borrow<(anydb_base::id::TenantId, anydb_base::id::DatabaseId)>>::borrow"
+        },
+        {
+          "overhead_pct": 0.42,
+          "symbol": "<*const ()>::is_null"
+        },
+        {
+          "overhead_pct": 0.42,
+          "symbol": "<*const hio_slab::paged::Page>::is_null"
+        },
+        {
+          "symbol": "<*mut _>::add::runtime_add_nowrap",
+          "overhead_pct": 0.42
+        }
+      ],
+      "hotspot_path": "baseline/valkey-8core.perf/anydbd-get-set-1-10-p1.top20.txt",
+      "label": "memtier-get-set-1-10-p1"
+    },
+    {
+      "hotspot_path": "baseline/valkey-8core.perf/anydbd-get-set-1-1-p1.top20.txt",
+      "hotspot_li": [
+        {
+          "overhead_pct": 2.61,
+          "symbol": "<*const ()>::is_null"
+        },
+        {
+          "overhead_pct": 2.08,
+          "symbol": "core::ub_checks::check_language_ub"
+        },
+        {
+          "overhead_pct": 1.56,
+          "symbol": "<core::cell::Cell<isize>>::get"
+        },
+        {
+          "symbol": "<*const ()>::is_aligned_to",
+          "overhead_pct": 1.05
+        },
+        {
+          "overhead_pct": 1.05,
+          "symbol": "<anydb_kv::pd::client::PdClient>::tso_batch::{closure#0}"
+        },
+        {
+          "symbol": "anydb_grpc::h2::frame::read_frame::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}",
+          "overhead_pct": 1.05
+        },
+        {
+          "overhead_pct": 1.05,
+          "symbol": "core::ub_checks::maybe_is_aligned_and_not_null"
+        },
+        {
+          "symbol": "<*mut _>::add::runtime_add_nowrap::runtime",
+          "overhead_pct": 1.04
+        },
+        {
+          "overhead_pct": 1.04,
+          "symbol": "<usize>::checked_mul"
+        },
+        {
+          "symbol": "<&alloc::vec::Vec<anydb_kv::cdc::CdcEvent> as core::iter::traits::collect::IntoIterator>::into_iter",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<&mut &mut &[u8] as bytes::buf::buf_impl::Buf>::chunk"
+        },
+        {
+          "symbol": "<*const _>::offset_from_unsigned::precondition_check",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<*const hio_exec::tls::ExecTlsState>::as_ref"
+        },
+        {
+          "symbol": "<<alloc::vec::into_iter::IntoIter<_, _> as core::ops::drop::Drop>::drop::DropGuard<core::option::Option<alloc::vec::Vec<u8>>, alloc::alloc::Global> as core::ops::drop::Drop>::drop",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<[u8]>::eq_ignore_ascii_case_simple"
+        },
+        {
+          "symbol": "<[u8]>::to_vec",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<alloc::boxed::Box<anydb_kv_proto::kvrpcpb::stat::ExecDetailsV2> as prost::message::Message>::merge_field::<&mut &[u8]>"
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<alloc::collections::btree::node::Handle<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::Leaf>, alloc::collections::btree::node::marker::Edge> as core::cmp::PartialEq>::eq"
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::Leaf>>::as_leaf_ptr"
+        },
+        {
+          "symbol": "<alloc::collections::btree::node::NodeRef<alloc::collections::btree::node::marker::Immut, alloc::vec::Vec<u8>, alloc::rcs::rc::Rc<anydb_kv::region::RegionMeta>, alloc::collections::btree::node::marker::LeafOrInternal>>::find_key_index::<[u8]>",
+          "overhead_pct": 0.52
+        }
+      ],
+      "label": "memtier-get-set-1-1-p1"
+    },
+    {
+      "hotspot_path": "baseline/valkey-8core.perf/anydbd-hset-hget-1-10-p1.top20.txt",
+      "hotspot_li": [
+        {
+          "symbol": "core::ub_checks::check_language_ub",
+          "overhead_pct": 2.05
+        },
+        {
+          "symbol": "anydb_valkey_server::command_hash::exec_hash_cmd::<anydb_kv::real::TiKvClient>::{closure#0}",
+          "overhead_pct": 1.65
+        },
+        {
+          "symbol": "<*const ()>::is_aligned_to",
+          "overhead_pct": 0.82
+        },
+        {
+          "overhead_pct": 0.82,
+          "symbol": "<anydb_kv::pd::client::PdClient>::tso_batch::{closure#0}"
+        },
+        {
+          "symbol": "<anydb_kv::pd::tso::TsoBatcher<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::tso::{closure#0}",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "<anydb_valkey_server::server::ValkeyServer>::cmd_other::{closure#0}",
+          "overhead_pct": 0.82
+        },
+        {
+          "overhead_pct": 0.82,
+          "symbol": "<bytes::buf::uninit_slice::UninitSlice>::copy_from_slice"
+        },
+        {
+          "overhead_pct": 0.82,
+          "symbol": "<core::num::nonzero::NonZero<u64>>::ilog2"
+        },
+        {
+          "symbol": "<core::option::Option<core::ptr::non_null::NonNull<hio_slab::list::LinkNode>> as core::cmp::PartialEq>::eq",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "<core::ptr::non_null::NonNull<alloc::rcs::rc::RcInner<hio_sync::oneshot::Inner<core::result::Result<anydb_kv_proto::tikvpb::BatchResp, anydb_grpc::error::GrpcError>>>>>::cast::<u8>",
+          "overhead_pct": 0.82
+        },
+        {
+          "overhead_pct": 0.82,
+          "symbol": "<hio_exec::queue::sched::CoreSched as hio_exec::task::tcb::TaskSched>::schedule_local"
+        },
+        {
+          "symbol": "<hio_uring::cancel::OpFuture<hio_uring::net::ops::SendOp<hio_buf::comb::Part<hio_buf::local::write::LocalBufMut>>>>::poll_with",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "<hio_uring::fixedfd::PENDING_FIXED_RELEASE::{K#0}::{closure#0} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<hio_slab::defer::DeferQueue<alloc::rcs::rc::Rc<core::cell::RefCell<hio_uring::uring::inner::DriverInner>>, u32>>>,)>>::call_once",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "anydb_grpc::h2::pump::read_pump::<hio_tcp::split::OwnedReadHalf<hio_linux::select::LinuxDriver>>::{closure#0}",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "anydb_grpc::h2::pump::write_pump::<hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver>>::{closure#0}",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "hio_slab::paged::slot_ptr",
+          "overhead_pct": 0.82
+        },
+        {
+          "symbol": "prost::encoding::varint::encoded_len_varint",
+          "overhead_pct": 0.82
+        },
+        {
+          "overhead_pct": 0.41,
+          "symbol": "<&alloc::vec::Vec<anydb_valkey_proto::frame::RespFrame> as core::iter::traits::collect::IntoIterator>::into_iter"
+        },
+        {
+          "overhead_pct": 0.41,
+          "symbol": "<&mut anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::remaining_mut"
+        },
+        {
+          "overhead_pct": 0.41,
+          "symbol": "<*const ()>::is_null"
+        }
+      ],
+      "label": "memtier-hset-hget-1-10-p1"
+    },
+    {
+      "hotspot_li": [
+        {
+          "symbol": "<*const ()>::is_aligned_to",
+          "overhead_pct": 1.56
+        },
+        {
+          "overhead_pct": 1.56,
+          "symbol": "<core::cell::Cell<isize>>::get"
+        },
+        {
+          "overhead_pct": 1.56,
+          "symbol": "core::ub_checks::check_language_ub"
+        },
+        {
+          "overhead_pct": 1.04,
+          "symbol": "<anydb_valkey_store::store::ValkeyStore<anydb_kv::real::TiKvClient>>::hash_load_read::{closure#0}"
+        },
+        {
+          "symbol": "<core::slice::iter::IterMut<u64> as core::iter::traits::iterator::Iterator>::next",
+          "overhead_pct": 1.04
+        },
+        {
+          "symbol": "alloc::collections::vec_deque::index::wrap_index",
+          "overhead_pct": 1.04
+        },
+        {
+          "symbol": "core::ub_checks::maybe_is_aligned_and_not_null",
+          "overhead_pct": 1.04
+        },
+        {
+          "overhead_pct": 1.04,
+          "symbol": "hio_exec::task::vtable::poll_future::<<anydb_kv::pd::tso::TsoBatcher<alloc::rcs::rc::Rc<anydb_kv::pd::client::PdClient>>>::tso::{closure#0}::{closure#0}, hio_exec::queue::sched::CoreSched>"
+        },
+        {
+          "overhead_pct": 1.04,
+          "symbol": "prost::encoding::message::merge::<anydb_kv_proto::kvrpcpb::stat::ScanDetailV2, &mut &[u8]>::{closure#0}"
+        },
+        {
+          "symbol": "prost::encoding::varint::decode_varint::<&mut &[u8]>",
+          "overhead_pct": 1.04
+        },
+        {
+          "symbol": "<&alloc::vec::Vec<anydb_valkey_server::pubsub::PubSubPush> as core::iter::traits::collect::IntoIterator>::into_iter",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<&mut &mut &[u8] as bytes::buf::buf_impl::Buf>::remaining"
+        },
+        {
+          "symbol": "<&mut anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::remaining_mut",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<*const ()>::is_null"
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<*const _>::offset_from_unsigned::precondition_check"
+        },
+        {
+          "symbol": "<*mut _>::add::runtime_add_nowrap",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<*mut _>::add::runtime_add_nowrap::runtime"
+        },
+        {
+          "symbol": "<*mut anydb_net::server::task::CoreStat>::offset_from_unsigned",
+          "overhead_pct": 0.52
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<[u64]>::iter"
+        },
+        {
+          "overhead_pct": 0.52,
+          "symbol": "<alloc::raw_vec::RawVec<core::option::Option<alloc::vec::Vec<u8>>>>::ptr"
+        }
+      ],
+      "label": "memtier-hset-hget-1-1-p1",
+      "hotspot_path": "baseline/valkey-8core.perf/anydbd-hset-hget-1-1-p1.top20.txt"
+    },
+    {
+      "hotspot_li": [
+        {
+          "symbol": "anydb_valkey_server::command_zset::exec_zset_cmd::<anydb_kv::real::TiKvClient>::{closure#0}",
+          "overhead_pct": 1.88
+        },
+        {
+          "overhead_pct": 1.88,
+          "symbol": "core::ub_checks::check_language_ub"
+        },
+        {
+          "overhead_pct": 1.41,
+          "symbol": "core::ptr::copy_nonoverlapping::precondition_check"
+        },
+        {
+          "symbol": "<*const ()>::is_null",
+          "overhead_pct": 0.94
+        },
+        {
+          "symbol": "<alloc::raw_vec::RawVec<anydb_kv_proto::cdcpb::Event> as core::ops::drop::Drop>::drop",
+          "overhead_pct": 0.94
+        },
+        {
+          "overhead_pct": 0.94,
+          "symbol": "<anydb_cdc::pipeline::CdcPipeline<anydb_kv::cdc::grpc::GrpcCdcSource>>::fetch::{closure#0}"
+        },
+        {
+          "overhead_pct": 0.94,
+          "symbol": "<anydb_grpc::grpc::ProstBuf as bytes::buf::buf_mut::BufMut>::chunk_mut"
+        },
+        {
+          "symbol": "<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Iter<hio_slab::gen_slab::GenEntry<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#0}>, <hio_slab::gen_slab::GenSlab<alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>>>::iter::{closure#1}> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::any::check<(hio_slab::ready_key::ReadyKey, &alloc::rcs::rc::Rc<dyn hio_trait::sched::ReclaimHook>), <hio_exec::timer::reclaim::ReclaimHookList>::has_active::{closure#0}>::{closure#0}, core::ops::control_flow::ControlFlow<()>>",
+          "overhead_pct": 0.94
+        },
+        {
+          "overhead_pct": 0.94,
+          "symbol": "<hio_tcp::split::OwnedWriteHalf<hio_linux::select::LinuxDriver> as hio_buf::comb::WriteRentExt>::write_vec_all::<alloc::vec::Vec<hio_buf::local::LocalBuf>>::{closure#0}"
+        },
+        {
+          "symbol": "<hio_tcp::stream::TcpStream<hio_linux::select::LinuxDriver> as hio_trait::stream::AsyncReadRent>::read::<alloc::vec::Vec<u8>>::{closure#0}",
+          "overhead_pct": 0.94
+        },
+        {
+          "symbol": "<usize>::checked_mul",
+          "overhead_pct": 0.94
+        },
+        {
+          "overhead_pct": 0.94,
+          "symbol": "__vdso_clock_gettime"
+        },
+        {
+          "symbol": "core::sync::atomic::atomic_load::<u64, false>",
+          "overhead_pct": 0.94
+        },
+        {
+          "symbol": "core::sync::atomic::atomic_store::<u8, false>",
+          "overhead_pct": 0.94
+        },
+        {
+          "overhead_pct": 0.94,
+          "symbol": "core::ub_checks::maybe_is_aligned_and_not_null"
+        },
+        {
+          "symbol": "<*const ()>::is_aligned_to",
+          "overhead_pct": 0.47
+        },
+        {
+          "symbol": "<*mut ()>::is_null",
+          "overhead_pct": 0.47
+        },
+        {
+          "symbol": "<*mut _>::add::precondition_check",
+          "overhead_pct": 0.47
+        },
+        {
+          "overhead_pct": 0.47,
+          "symbol": "<*mut alloc::vec::Vec<u8>>::offset_from_unsigned"
+        },
+        {
+          "symbol": "<*mut usize>::offset_from_unsigned",
+          "overhead_pct": 0.47
+        }
+      ],
+      "hotspot_path": "baseline/valkey-8core.perf/anydbd-zadd-p1.top20.txt",
+      "label": "memtier-zadd-p1"
+    }
+  ],
+  "server_note": "cores=8, pd=nightly, tikv=nightly, valkey/valkey:9.2.1, apache/kvrocks:2.17.0",
+  "note": "当前 anydbd 使用 TiKV 9 共享锁，v9.0.0-beta.1 镜像不支持，故 PD/TiKV 取 nightly；anydbd 为 debug 构建，并发写入在现有服务端出现事务冲突，故基准以单连接/单线程采集；string 记录取 4x50 内联布局，因分块字符串 GET 当前返回元数据损坏。两条不变式断言如实保留失败。",
+  "batch_size": 256,
+  "data_kind_li": [
+    "string",
+    "hash"
+  ],
+  "idle_conn_cnt": 4096,
+  "go_ycsb_version": "v1.0.3",
+  "invariant_li": [
+    {
+      "passed": true,
+      "p99_us": 34078.719,
+      "p50_us": 12902.399,
+      "case": "zrank_lazy_bct",
+      "detail": "logical=100000000, materialized=10000, bct_threshold=8192, cold=166482us, warm p50/p99=12902/34079us, delayed p50/p99=1571/3717us"
+    },
+    {
+      "detail": "logical=100000000, materialized=10000, srandmember p50/p99=3000/6722us, spop p50/p99=9765/15630us, popped=500",
+      "passed": true,
+      "case": "srandmember_spop",
+      "p50_us": 3000.319,
+      "p99_us": 6721.535
+    },
+    {
+      "p50_us": 4132.863,
+      "case": "hexpire_hscan",
+      "passed": true,
+      "p99_us": 7237.631,
+      "detail": "logical=100000000, materialized=10000, first_scan=5004us, hscan p50/p99=4133/7238us, hexpire=true, httl=true"
+    },
+    {
+      "passed": false,
+      "case": "blpop_zero_poll",
+      "p99_us": 3185573.887,
+      "p50_us": 3021996.031,
+      "detail": "iterations=8, chunk_item_max=64, wake p50/p99=3021996/3185574us, limit=100000us, server_polling=none"
+    },
+    {
+      "passed": true,
+      "p99_us": 3115862.6429999997,
+      "case": "del_destroy_range",
+      "p50_us": 8066.05,
+      "detail": "materialized=10000, del=8066us, flushdb_sync=3115863us, limit=30000000us"
+    },
+    {
+      "case": "evalsha",
+      "detail": "sha=d8f2fad9f8e86a53d2a6ebd960b33c4972cacc37, calls=500, evalsha p50/p99=6328/11026us",
+      "passed": true,
+      "p99_us": 11026.431,
+      "p50_us": 6328.319
+    },
+    {
+      "p99_us": 11927.551,
+      "detail": "index=vkbench_idx, queries=500, search p50/p99=6939/11928us",
+      "passed": true,
+      "case": "ft_search",
+      "p50_us": 6938.623
+    },
+    {
+      "passed": true,
+      "p99_us": 3934.207,
+      "detail": "paths=$.a,$.b[1], json.get p50/p99=1286/3934us",
+      "case": "json_path",
+      "p50_us": 1286.143
+    },
+    {
+      "case": "binary_safe",
+      "passed": true,
+      "detail": "nul_and_ff=exact, bytes=6, get p50/p99=1107/3346us",
+      "p99_us": 3346.431,
+      "p50_us": 1106.943
+    }
+  ],
+  "field_cnt": 4,
+  "title": "Valkey 9.2.1 memtier 2.6.2 / go-ycsb v1.0.3 anydbd vs valkey-server vs kvrocks",
+  "generated_unix_s": 1797033552,
+  "is_smoke": false,
+  "memtier_version": "2.6.2"
+}

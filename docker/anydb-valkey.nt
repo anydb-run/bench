@@ -1,0 +1,25 @@
+# anydbd configuration of the symmetric Valkey comparison cluster.
+#
+# The daemon shares the TiKV 9 / PD cluster of docker-compose.valkey.yml with
+# valkey-server and kvrocks. Only the Valkey protocol listener is enabled and
+# the worker core count matches the cpus: "8.0" quota of both competitors.
+
+keyspace_prefix: anydb
+auto_create_keyspace: true
+worker_core_cnt: 8
+
+pg:
+  enabled: false
+
+mariadb:
+  enabled: false
+
+oracle:
+  enabled: false
+
+valkey:
+  enabled: true
+  plain_listen: 127.0.0.1:6379
+
+tikv:
+  pd_endpoint_li: 127.0.0.1:22379
