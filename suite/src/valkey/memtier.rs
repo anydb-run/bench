@@ -1,14 +1,19 @@
-//! Parser for the JSON measurement block written by `memtier_benchmark`.
+//! Measurement parsing of the Valkey comparison run.
 //!
-//! `--json-out-file` writes one `ALL STATS` object whose `Totals` member
-//! carries the aggregate throughput and the latency percentiles requested with
-//! `--print-percentiles`. Latencies are already milliseconds in that document.
-//! The parser accepts both numeric and quoted fields because the upstream
-//! writer quotes strings but not numbers.
+//! `memtier_benchmark --json-out-file` writes one `ALL STATS` object whose
+//! `Totals` member carries the aggregate throughput and the latency
+//! percentiles requested with `--print-percentiles`. Latencies are already
+//! milliseconds in that document; the parser accepts both numeric and quoted
+//! fields because the upstream writer quotes strings but not numbers. The
+//! folded `perf report` documents of the baseline evidence are parsed here as
+//! well.
 
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
-use crate::error::{Error, Result};
+use crate::{
+  error::{Error, Result},
+  valkey::plan::PERF_SAMPLE_MIN_CNT,
+};
 
 /// Fixed aggregate member of the `ALL STATS` object.
 pub const MEMTIER_TOTAL: &str = "Totals";
@@ -158,4 +163,30 @@ fn number(value: &Value) -> Result<f64> {
   text
     .parse()
     .map_err(|err| Error::Input(format!("memtier numeric field: {err}")))
+}
+
+/// Sums the sample counts of one `perf report -g folded` document.
+#[must_use]
+pub fn parse_folded_sample_cnt(text: &str) -> u64 {
+  text
+    .lines()
+    .filter_map(|line| line.rsplit_once(' '))
+    .filter_map(|(_, count)| count.trim().parse::<u64>().ok())
+    .fold(0_u64, u64::saturating_add)
+}
+
+/// Reads the lost-event count of one `perf report --header-only` document.
+#[must_use]
+pub fn parse_lost_sample_cnt(text: &str) -> u64 {
+  text
+    .lines()
+    .filter(|line| line.to_ascii_lowercase().contains("lost"))
+    .find_map(|line| line.split_whitespace().find_map(|word| word.parse().ok()))
+    .unwrap_or_default()
+}
+
+/// Whether one profile carries enough samples to stand as evidence.
+#[must_use]
+pub const fn perf_sample_ok(sample_cnt: u64) -> bool {
+  sample_cnt >= PERF_SAMPLE_MIN_CNT
 }

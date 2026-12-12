@@ -9,11 +9,31 @@ use std::path::Path;
 use crate::{
   error::{Error, Result},
   valkey::{
-    plan::{DEFAULT_REQUEST_DISTRIBUTION, DEFAULT_TABLE, MEMTIER_PERCENTILE_LI, ValkeyConfig},
+    plan::{
+      DEFAULT_REQUEST_DISTRIBUTION, DEFAULT_TABLE, MEMTIER_PERCENTILE_LI, ValkeyConfig,
+      require_fixed_image_tag,
+    },
     target::ValkeyTarget,
   },
   ycsb::{Phase, Workload},
 };
+
+/// Execution flags that a published baseline must satisfy.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BaselineOption {
+  /// Whether the smoke sizing was requested.
+  pub is_smoke: bool,
+  /// Whether the memtier phase was skipped.
+  pub skip_memtier: bool,
+  /// Whether the go-ycsb phase was skipped.
+  pub skip_ycsb: bool,
+  /// Whether the container invariants were skipped.
+  pub skip_invariant: bool,
+  /// Whether the idle RSS sample was skipped.
+  pub skip_idle: bool,
+  /// Whether the AnyDB daemon is profiled.
+  pub flame_anydb: bool,
+}
 
 /// One go-ycsb value encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -298,6 +318,48 @@ impl Plan {
       workload_li,
       data_li,
     })
+  }
+
+  /// Requires the plan to cover every full comparison point and fixed image.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error naming the first reduced phase, method, workload,
+  /// datatype, sizing field or image tag.
+  pub fn baseline_parity(&self, opt: &BaselineOption, pd_tag: &str, tikv_tag: &str) -> Result<()> {
+    if opt.is_smoke {
+      return Err(Error::Input(String::from(
+        "baseline: --smoke sizing cannot publish a baseline",
+      )));
+    }
+    if opt.skip_memtier || opt.skip_ycsb || opt.skip_invariant || opt.skip_idle {
+      return Err(Error::Input(String::from(
+        "baseline: every measurement phase is mandatory",
+      )));
+    }
+    if !opt.flame_anydb {
+      return Err(Error::Input(String::from(
+        "baseline: --flamegraph anydbd is mandatory",
+      )));
+    }
+    self.config.full_parity()?;
+    if self.method_li != MemtierCase::LIST {
+      return Err(Error::Input(String::from(
+        "baseline: every memtier method is mandatory",
+      )));
+    }
+    if self.workload_li != [Workload::A, Workload::B, Workload::C] {
+      return Err(Error::Input(String::from(
+        "baseline: go-ycsb workloads A, B and C are mandatory",
+      )));
+    }
+    if self.data_li != DataKind::LIST {
+      return Err(Error::Input(String::from(
+        "baseline: every go-ycsb datatype is mandatory",
+      )));
+    }
+    require_fixed_image_tag("PD_TAG", pd_tag)?;
+    require_fixed_image_tag("TIKV_TAG", tikv_tag)
   }
 
   /// Shared configuration.

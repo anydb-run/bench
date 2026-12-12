@@ -65,3 +65,29 @@ perf report --stdio --no-children -g folded
 本机 `/proc/sys/kernel/perf_event_paranoid` 默认为 2，会拒绝 `cpu-clock` 软件事件；采样前需临时调为 1，采集完成后恢复为 2。
 
 自采样结果显示，按元数据前缀收敛订阅并修复初始化空键过滤后，CDC 轮询与目录重载已不再出现在前 20 热点中；当前自耗时集中在时钟读取（`__vdso_clock_gettime`）、内存分配与释放（`malloc` / `cfree`）、SQL 执行器门户与网络帧解析、gRPC 传输及 TSO 批处理。
+
+## Valkey 8 核基线门禁
+
+`valkey-8core.{json,md}` 与 `valkey-8core.perf/` 只在一次全部门禁通过的 release 运行后生成，当前仓库不再保留旧的 `37/39` 数据。
+
+生成条件：
+
+- `anydbd` 必须位于 `target/release/`，报告记录二进制 SHA-256、文件大小、`git rev-parse HEAD` 与 `git status --porcelain`。
+- `PD_TAG` 与 `TIKV_TAG` 固定为 `v9.0.0-beta.1`，镜像实际 digest 写入报告。
+- 尺寸与 `ValkeyConfig::full()` 逐字段一致；memtier 连接数必须保留 `1` 与 `16`，go-ycsb 线程数必须保留 `8` 与 `16`，实测集合与计划集合完全相等。
+- 记录布局必须越过内联上限，`valkey.inline_value_max_byte` 由 `docker/anydb-valkey.nt` 单一来源提供。
+- 分块字符串在 1025、65536、65537 字节上执行写读、批量读、范围读与追加并逐字节校验。
+- 112 B 空闲连接预算、零残留容器、perf 样本下限与热点非空均为硬断言。
+
+任一断言失败时进程返回非零，`baseline/` 不产生也不覆盖文件；诊断报告写入本次运行的工作目录，文件名以 `valkey-diagnostic-` 开头。
+
+复现流程：
+
+```bash
+cd bench
+PD_TAG=v9.0.0-beta.1 TIKV_TAG=v9.0.0-beta.1 \
+  cargo run --release -p anydb_bench --bin valkey_bench -- \
+  --out baseline/valkey-8core --flamegraph anydbd
+```
+
+`--note` 只写入非基线诊断，不会进入 `baseline/`。

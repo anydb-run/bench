@@ -10,7 +10,11 @@
 //! [`BATCH_MAX`] caps one in-flight batch, so neither the client nor the
 //! harness ever holds the whole container.
 
-use std::path::PathBuf;
+use core::result::Result as CoreResult;
+use std::{
+  fs,
+  path::{Path, PathBuf},
+};
 
 use crate::{
   error::{Error, Result},
@@ -96,12 +100,22 @@ pub const DEFAULT_DATA_SIZE: u64 = 100;
 pub const DEFAULT_KEY_MAX: u64 = 1_000_000;
 /// go-ycsb table name.
 pub const DEFAULT_TABLE: &str = "usertable";
-/// Default go-ycsb field count keeping one record inline.
-pub const DEFAULT_FIELD_CNT: u64 = 4;
-/// Default go-ycsb field width in bytes keeping one record inline.
-pub const DEFAULT_FIELD_LEN: u64 = 50;
-/// Inline value ceiling of the checked-in anydbd configuration.
-pub const INLINE_VALUE_MAX_BYTE: u64 = 1_024;
+/// Default go-ycsb field count of one record.
+pub const DEFAULT_FIELD_CNT: u64 = 10;
+/// Default go-ycsb field width in bytes of one record.
+pub const DEFAULT_FIELD_LEN: u64 = 100;
+/// go-ycsb per-field encoding overhead charged by the record layout check.
+pub const GO_YCSB_FIELD_OVERHEAD_BYTE: u64 = 16;
+/// anydbd configuration shared by the benchmark and the daemon.
+pub const SERVER_CONFIG_FILE: &str = "docker/anydb-valkey.nt";
+/// Fixed PD and TiKV release required of a published baseline.
+pub const FIXED_IMAGE_TAG: &str = "v9.0.0-beta.1";
+/// Official Valkey image of the comparison cluster.
+pub const VALKEY_IMAGE: &str = "valkey/valkey:9.2.1";
+/// Kvrocks image of the comparison cluster.
+pub const KVROCKS_IMAGE: &str = "apache/kvrocks:2.17.0";
+/// Minimum `perf` samples of one recorded profile.
+pub const PERF_SAMPLE_MIN_CNT: u64 = 1_000;
 /// go-ycsb request distribution.
 pub const DEFAULT_REQUEST_DISTRIBUTION: &str = "uniform";
 /// Benchmark-only shared credential of the checked-in Compose cluster.
@@ -240,6 +254,97 @@ impl ValkeyConfig {
     self.workload_dir.join(workload.file())
   }
 
+  /// Requires every sizing field of [`ValkeyConfig::full`].
+  ///
+  /// The two concurrency lists may add comparison points but must retain every
+  /// point of the full plan, so a reduced run can never pass itself off as a
+  /// baseline.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error naming the first field that differs.
+  pub fn full_parity(&self) -> Result<()> {
+    let full = Self::full();
+    let mismatch = [
+      (self.memtier != full.memtier, "memtier"),
+      (self.go_ycsb != full.go_ycsb, "go_ycsb"),
+      (self.workload_dir != full.workload_dir, "workload_dir"),
+      (self.host != full.host, "host"),
+      (self.anydb_port != full.anydb_port, "anydb_port"),
+      (self.valkey_port != full.valkey_port, "valkey_port"),
+      (self.kvrocks_port != full.kvrocks_port, "kvrocks_port"),
+      (self.password != full.password, "password"),
+      (self.data_size != full.data_size, "data_size"),
+      (self.key_max != full.key_max, "key_max"),
+      (self.test_time_s != full.test_time_s, "test_time_s"),
+      (
+        self.ycsb_record_cnt != full.ycsb_record_cnt,
+        "ycsb_record_cnt",
+      ),
+      (self.ycsb_op_cnt != full.ycsb_op_cnt, "ycsb_op_cnt"),
+      (self.field_cnt != full.field_cnt, "field_cnt"),
+      (self.field_len != full.field_len, "field_len"),
+      (self.ycsb_warmup_s != full.ycsb_warmup_s, "ycsb_warmup_s"),
+      (
+        self.ycsb_load_thread_cnt != full.ycsb_load_thread_cnt,
+        "ycsb_load_thread_cnt",
+      ),
+      (
+        self.container_key_cnt != full.container_key_cnt,
+        "container_key_cnt",
+      ),
+      (self.sample_key_cnt != full.sample_key_cnt, "sample_key_cnt"),
+      (self.batch_size != full.batch_size, "batch_size"),
+      (self.op_cnt != full.op_cnt, "op_cnt"),
+      (self.idle_conn_cnt != full.idle_conn_cnt, "idle_conn_cnt"),
+    ]
+    .into_iter()
+    .find_map(|(differs, field)| differs.then_some(field));
+    if let Some(field) = mismatch {
+      return Err(Error::Input(format!(
+        "baseline plan field {field} differs from ValkeyConfig::full()"
+      )));
+    }
+    require_superset(&self.parallel_li, &FULL_PARALLEL_LI, "parallel")?;
+    require_superset(&self.ycsb_thread_li, &FULL_YCSB_THREAD_LI, "ycsb-threads")
+  }
+
+  /// Stable fingerprint of every comparison parameter.
+  #[must_use]
+  pub fn fingerprint(&self) -> String {
+    let password = if self.password.is_empty() {
+      "empty"
+    } else {
+      "set"
+    };
+    format!(
+      "memtier={};go_ycsb={};workload_dir={};host={};ports={},{},{};password={password};data_size={};key_max={};test_time_s={};parallel={:?};ycsb_record_cnt={};ycsb_op_cnt={};field_cnt={};field_len={};ycsb_warmup_s={};ycsb_thread={:?};ycsb_load_thread_cnt={};container_key_cnt={};sample_key_cnt={};batch_size={};op_cnt={};idle_conn_cnt={}",
+      self.memtier.display(),
+      self.go_ycsb.display(),
+      self.workload_dir.display(),
+      self.host,
+      self.anydb_port,
+      self.valkey_port,
+      self.kvrocks_port,
+      self.data_size,
+      self.key_max,
+      self.test_time_s,
+      self.parallel_li,
+      self.ycsb_record_cnt,
+      self.ycsb_op_cnt,
+      self.field_cnt,
+      self.field_len,
+      self.ycsb_warmup_s,
+      self.ycsb_thread_li,
+      self.ycsb_load_thread_cnt,
+      self.container_key_cnt,
+      self.sample_key_cnt,
+      self.batch_size,
+      self.op_cnt,
+      self.idle_conn_cnt
+    )
+  }
+
   /// Rejects parameters that would make the comparison meaningless.
   ///
   /// # Errors
@@ -362,6 +467,84 @@ impl Default for ValkeyConfig {
   }
 }
 
+/// Requires `value_li` to retain every point of `required_li`.
+fn require_superset(value_li: &[u32], required_li: &[u32], label: &str) -> Result<()> {
+  for &required in required_li {
+    if !value_li.contains(&required) {
+      return Err(Error::Input(format!(
+        "baseline {label} must retain {required} (got {value_li:?})"
+      )));
+    }
+  }
+  Ok(())
+}
+
+/// Reads `valkey.inline_value_max_byte` from the daemon configuration.
+///
+/// The daemon and the benchmark share one file, so the record layout check can
+/// never drift from the value the server actually applies.
+///
+/// # Errors
+///
+/// Returns an input error when the file cannot be read, has no such member, or
+/// carries a non-numeric value.
+pub fn read_inline_value_max_byte(path: &Path) -> Result<u64> {
+  let text = fs::read_to_string(path)
+    .map_err(|err| Error::Input(format!("read {}: {err}", path.display())))?;
+  let mut in_valkey = false;
+  for line in text.lines() {
+    let line = line.split_once('#').map_or(line, |(body, _)| body);
+    if line.trim().is_empty() {
+      continue;
+    }
+    let indented = line.starts_with(' ') || line.starts_with('\t');
+    let (key, value) = line
+      .trim()
+      .split_once(':')
+      .ok_or_else(|| Error::Input(format!("{}: malformed line {line:?}", path.display())))?;
+    if !indented {
+      in_valkey = key.trim() == "valkey";
+      continue;
+    }
+    if in_valkey && key.trim() == "inline_value_max_byte" {
+      return value
+        .trim()
+        .parse()
+        .map_err(|err| Error::Input(format!("{}: inline_value_max_byte: {err}", path.display())));
+    }
+  }
+  Err(Error::Input(format!(
+    "{} has no valkey.inline_value_max_byte",
+    path.display()
+  )))
+}
+
+/// Encoded byte count of one go-ycsb record.
+#[must_use]
+pub fn record_byte(field_cnt: u64, field_len: u64) -> u64 {
+  field_cnt.saturating_mul(field_len.saturating_add(GO_YCSB_FIELD_OVERHEAD_BYTE))
+}
+
+/// Whether one record leaves the inline path and exercises chunked storage.
+#[must_use]
+pub fn record_crosses_inline(field_cnt: u64, field_len: u64, inline_max_byte: u64) -> bool {
+  record_byte(field_cnt, field_len) > inline_max_byte
+}
+
+/// Requires a fixed release tag instead of a moving `nightly` build.
+///
+/// # Errors
+///
+/// Returns an input error naming the variable and the rejected tag.
+pub fn require_fixed_image_tag(label: &str, tag: &str) -> Result<()> {
+  if tag == FIXED_IMAGE_TAG {
+    return Ok(());
+  }
+  Err(Error::Input(format!(
+    "baseline requires {label}={FIXED_IMAGE_TAG}, got {tag}"
+  )))
+}
+
 /// Validates one strictly ascending count list inside `min..`=`max`.
 fn validate_u32_li(value_li: &[u32], min: u32, max: u32, label: &str) -> Result<()> {
   if value_li.is_empty() {
@@ -384,4 +567,113 @@ fn validate_u32_li(value_li: &[u32], min: u32, max: u32, label: &str) -> Result<
     last = value;
   }
   Ok(())
+}
+
+/// Facts of the anydbd binary that produced the samples.
+#[derive(Debug, Clone)]
+pub struct BuildRecord {
+  /// Cargo profile directory, `release`, `debug` or `custom`.
+  pub build_profile: String,
+  /// Canonical binary path.
+  pub binary_path: String,
+  /// Lowercase SHA-256 of the binary.
+  pub binary_sha256: String,
+  /// Binary size in bytes.
+  pub binary_byte: u64,
+  /// `git rev-parse HEAD` of the benchmark repository.
+  pub git_head: String,
+  /// Whether `git status --porcelain` was empty.
+  pub git_status_clean: bool,
+  /// Adopted anydbd process, when the run did not own it.
+  pub anydbd_pid: Option<u32>,
+}
+
+/// Facts of the compared images.
+#[derive(Debug, Clone)]
+pub struct ImageRecord {
+  /// PD image tag.
+  pub pd_tag: String,
+  /// TiKV image tag.
+  pub tikv_tag: String,
+  /// Official Valkey image reference.
+  pub valkey_image: String,
+  /// Kvrocks image reference.
+  pub kvrocks_image: String,
+  /// `RepoDigests` of the Valkey image.
+  pub valkey_digest: String,
+  /// `RepoDigests` of the Kvrocks image.
+  pub kvrocks_digest: String,
+  /// CPU quota shared by every container and the daemon.
+  pub cpu_cnt: u32,
+}
+
+/// Evidence of one recorded `perf` profile.
+#[derive(Debug, Clone)]
+pub struct PerfRecord {
+  /// Profile label such as `memtier-get-set-1-10-p16`.
+  pub label: String,
+  /// Samples found in the folded report.
+  pub sample_cnt: u64,
+  /// Events the kernel dropped while sampling.
+  pub lost_sample_cnt: u64,
+  /// `/proc/sys/kernel/perf_event_paranoid` at recording time.
+  pub perf_event_paranoid: i32,
+  /// SHA-256 of the sampled binary.
+  pub binary_sha256: String,
+  /// Build profile of the sampled binary.
+  pub binary_profile: String,
+  /// Number of ranked hotspots.
+  pub hotspot_cnt: usize,
+}
+
+/// Classifies a canonical binary path by its Cargo profile directory.
+#[must_use]
+pub fn binary_profile(path: &Path) -> &'static str {
+  let component_li: Vec<String> = path
+    .components()
+    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+    .collect();
+  if component_li
+    .windows(2)
+    .any(|pair| pair[0] == "target" && pair[1] == "release")
+  {
+    "release"
+  } else if component_li
+    .windows(2)
+    .any(|pair| pair[0] == "target" && pair[1] == "debug")
+  {
+    "debug"
+  } else {
+    "custom"
+  }
+}
+
+/// Rejects a binary that was not built by `cargo build --release`.
+///
+/// # Errors
+///
+/// Returns a structured error naming the observed profile.
+pub fn require_release(profile: &str) -> CoreResult<(), String> {
+  if profile == "release" {
+    return Ok(());
+  }
+  Err(format!(
+    "baseline_rejected: anydbd build_profile={profile} instead of release"
+  ))
+}
+
+/// Quotes one path for a single `sh -c` invocation.
+#[must_use]
+pub fn shell_quote(text: &str) -> String {
+  let mut out = String::with_capacity(text.len() + 2);
+  out.push('\'');
+  for ch in text.chars() {
+    if ch == '\'' {
+      out.push_str("'\\''");
+    } else {
+      out.push(ch);
+    }
+  }
+  out.push('\'');
+  out
 }

@@ -2,23 +2,36 @@
 //! Valkey baseline projection.
 
 use core::hint::black_box;
-use std::env;
+use std::{
+  env, fs,
+  path::{Path, PathBuf},
+  process::id as process_id,
+  time::{SystemTime, UNIX_EPOCH},
+};
 
 use anydb_bench::{
   Error,
   valkey::{
     client::encode_command,
     invariant::InvariantCase,
-    invocation::{DataKind, MemtierCase, Plan, memtier_file_name, ycsb_file_name},
-    memtier::{MemtierMeasurement, MemtierStat},
+    invocation::{BaselineOption, DataKind, MemtierCase, Plan, memtier_file_name, ycsb_file_name},
+    memtier::{
+      MemtierMeasurement, MemtierStat, parse_folded_sample_cnt, parse_lost_sample_cnt,
+      perf_sample_ok,
+    },
     plan::{
-      BATCH_MAX, FULL_CONTAINER_KEY_CNT, IDLE_CONN_MAX, OP_CNT_MAX, SAMPLE_KEY_MAX, ValkeyConfig,
+      BATCH_MAX, BuildRecord, FIXED_IMAGE_TAG, FULL_CONTAINER_KEY_CNT, IDLE_CONN_MAX, ImageRecord,
+      OP_CNT_MAX, SAMPLE_KEY_MAX, ValkeyConfig, binary_profile, read_inline_value_max_byte,
+      record_crosses_inline, require_fixed_image_tag, require_release,
     },
     report::{InvariantRow, MemtierRow, ReportParam, ValkeyReport, YcsbRow},
     rss::{
       ACTIVE_SESSION_BYTE, IDLE_SLOT_BUDGET_BYTE, IDLE_SLOT_BYTE, IdleRssOutcome, parse_vm_rss_byte,
     },
-    run::FlameMode,
+    run::{
+      CHUNKED_LEN_LI, FlameMode, chunk_payload, is_baseline_path, measured_plan_parity, note_for,
+      publish_report, sha256_hex,
+    },
     target::ValkeyTarget,
   },
   ycsb::{OpLatency, Phase, Workload},
@@ -111,19 +124,51 @@ fn invariant_row(case: InvariantCase, passed: bool) -> InvariantRow {
   }
 }
 
+/// Build facts of a release baseline.
+fn build() -> BuildRecord {
+  BuildRecord {
+    build_profile: String::from("release"),
+    binary_path: String::from("/bench/target/release/anydbd"),
+    binary_sha256: String::from("deadbeef"),
+    binary_byte: 4_096,
+    git_head: String::from("0123456789abcdef"),
+    git_status_clean: true,
+    anydbd_pid: None,
+  }
+}
+
+/// Image facts of a fixed baseline cluster.
+fn image() -> ImageRecord {
+  ImageRecord {
+    pd_tag: String::from(FIXED_IMAGE_TAG),
+    tikv_tag: String::from(FIXED_IMAGE_TAG),
+    valkey_image: String::from("valkey/valkey:9.2.1"),
+    kvrocks_image: String::from("apache/kvrocks:2.17.0"),
+    valkey_digest: String::from("valkey@sha256:1"),
+    kvrocks_digest: String::from("kvrocks@sha256:2"),
+    cpu_cnt: 8,
+  }
+}
+
 /// Report parameters of a full baseline.
 fn param() -> ReportParam {
   ReportParam {
     is_smoke: false,
-    server_note: String::from("pd=v9.0.0-beta.1, tikv=v9.0.0-beta.1"),
+    is_baseline: true,
     note: String::new(),
+    build: build(),
+    image: image(),
+    inline_max_byte: 1_024,
+    config_fingerprint: ValkeyConfig::full().fingerprint(),
+    parallel_li: vec![1, 16],
+    ycsb_thread_li: vec![8, 16],
     container_key_cnt: FULL_CONTAINER_KEY_CNT,
     sample_key_cnt: SAMPLE_KEY_MAX,
     batch_size: BATCH_MAX,
     op_cnt: OP_CNT_MAX,
     idle_conn_cnt: 4_096,
-    field_cnt: 4,
-    field_len: 50,
+    field_cnt: 10,
+    field_len: 100,
   }
 }
 
@@ -394,6 +439,26 @@ fn report_projects_memtier_ycsb_invariant_and_idle_budget() -> TestResult {
 
   let json: Value = from_str(&report.to_json()?).expect("report json");
   assert_eq!(json["is_smoke"].as_bool(), Some(false));
+  assert_eq!(json["is_baseline"].as_bool(), Some(true));
+  assert!(json.get("note").is_none());
+  assert_eq!(
+    json["config_fingerprint"].as_str(),
+    Some(param().config_fingerprint.as_str())
+  );
+  assert_eq!(json["build_profile"].as_str(), Some("release"));
+  assert_eq!(json["binary_sha256"].as_str(), Some("deadbeef"));
+  assert_eq!(json["git_status_clean"].as_bool(), Some(true));
+  assert_eq!(json["pd_tag"].as_str(), Some(FIXED_IMAGE_TAG));
+  assert_eq!(json["valkey_digest"].as_str(), Some("valkey@sha256:1"));
+  assert_eq!(json["inline_max_byte"].as_u64(), Some(1_024));
+  assert_eq!(
+    json["parallel_li"].as_array().map(|item| item.len()),
+    Some(2)
+  );
+  assert_eq!(
+    json["ycsb_thread_li"].as_array().map(|item| item.len()),
+    Some(2)
+  );
   assert_eq!(
     json["container_key_cnt"].as_u64(),
     Some(FULL_CONTAINER_KEY_CNT)
@@ -526,4 +591,210 @@ fn flame_mode_parses_only_the_supported_server() {
   assert!(!FlameMode::Off.covers_anydb());
   assert!(FlameMode::AnyDb.covers_anydb());
   assert_eq!(FlameMode::default(), FlameMode::Off);
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+  let stamp = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .expect("clock")
+    .as_nanos();
+  let dir = env::temp_dir().join(format!("anydb-valkey-{tag}-{}-{stamp}", process_id()));
+  fs::create_dir_all(&dir).expect("temp dir");
+  dir
+}
+
+fn baseline_option() -> BaselineOption {
+  BaselineOption {
+    flame_anydb: true,
+    ..BaselineOption::default()
+  }
+}
+
+#[test]
+fn baseline_requires_a_release_binary() {
+  assert_eq!(
+    binary_profile(Path::new("/w/target/release/anydbd")),
+    "release"
+  );
+  assert_eq!(binary_profile(Path::new("/w/target/debug/anydbd")), "debug");
+  assert!(require_release("release").is_ok());
+  for profile in ["debug", "custom"] {
+    let err = require_release(profile).expect_err("non-release must be rejected");
+    assert!(err.contains(profile), "{err}");
+  }
+}
+
+#[test]
+fn baseline_rejects_a_reduced_or_smoke_plan() {
+  let config = ValkeyConfig::full();
+  assert!(config.full_parity().is_ok());
+  let mut short_time = config.clone();
+  short_time.test_time_s = 3;
+  let err = short_time.full_parity().expect_err("short time must fail");
+  assert!(err.to_string().contains("test_time_s"), "{err}");
+  let mut one_conn = config.clone();
+  one_conn.parallel_li = vec![1];
+  assert!(one_conn.full_parity().is_err());
+  let mut one_thread = config.clone();
+  one_thread.ycsb_thread_li = vec![8];
+  assert!(one_thread.full_parity().is_err());
+  let mut extra = config.clone();
+  extra.parallel_li = vec![1, 8, 16];
+  extra.ycsb_thread_li = vec![8, 12, 16];
+  assert!(extra.full_parity().is_ok());
+  let plan = Plan::new(
+    config,
+    MemtierCase::LIST.to_vec(),
+    vec![Workload::A, Workload::B, Workload::C],
+    DataKind::LIST.to_vec(),
+  )
+  .expect("plan");
+  assert!(
+    plan
+      .baseline_parity(&baseline_option(), FIXED_IMAGE_TAG, FIXED_IMAGE_TAG)
+      .is_ok()
+  );
+  for (is_smoke, skip_ycsb, flame_anydb) in [
+    (true, false, true),
+    (false, true, true),
+    (false, false, false),
+  ] {
+    let opt = BaselineOption {
+      is_smoke,
+      skip_ycsb,
+      flame_anydb,
+      ..baseline_option()
+    };
+    assert!(
+      plan
+        .baseline_parity(&opt, FIXED_IMAGE_TAG, FIXED_IMAGE_TAG)
+        .is_err()
+    );
+  }
+  let err = require_fixed_image_tag("PD_TAG", "nightly").expect_err("nightly must fail");
+  assert!(err.to_string().contains("nightly"), "{err}");
+}
+
+#[test]
+fn inline_limit_comes_from_the_daemon_config() {
+  let dir = temp_dir("inline");
+  let path = dir.join("anydb-valkey.nt");
+  fs::write(
+    &path,
+    "valkey:\n  enabled: true\n  plain_listen: 127.0.0.1:6379\n  inline_value_max_byte: 1024\n",
+  )
+  .expect("write config");
+  assert_eq!(read_inline_value_max_byte(&path).expect("inline"), 1_024);
+  fs::write(&path, "valkey:\n  enabled: true\n").expect("write config");
+  assert!(read_inline_value_max_byte(&path).is_err());
+  let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docker/anydb-valkey.nt");
+  assert_eq!(
+    read_inline_value_max_byte(&repo).expect("repo config"),
+    1_024
+  );
+  assert!(record_crosses_inline(10, 100, 1_024));
+  assert!(!record_crosses_inline(4, 50, 1_024));
+  fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn measured_concurrency_must_equal_the_plan() {
+  let config = ValkeyConfig::full();
+  let mut report = ValkeyReport::new(param());
+  report.push_memtier(memtier_row(
+    ValkeyTarget::AnyDb,
+    MemtierCase::ZAdd,
+    1,
+    1.0,
+    1.0,
+  ));
+  report.push_ycsb(ycsb_row(
+    ValkeyTarget::AnyDb,
+    Workload::A,
+    DataKind::Str,
+    8,
+    1.0,
+  ));
+  let err = measured_plan_parity(&report, &config).expect_err("degraded run must fail");
+  assert!(err.contains("measured [1]"), "{err}");
+  report.push_memtier(memtier_row(
+    ValkeyTarget::AnyDb,
+    MemtierCase::ZAdd,
+    16,
+    1.0,
+    1.0,
+  ));
+  report.push_ycsb(ycsb_row(
+    ValkeyTarget::AnyDb,
+    Workload::A,
+    DataKind::Str,
+    16,
+    1.0,
+  ));
+  assert!(measured_plan_parity(&report, &config).is_ok());
+}
+
+#[test]
+fn a_failed_run_writes_only_a_diagnostic() {
+  let dir = temp_dir("publish");
+  let base = dir.join("baseline/valkey-8core");
+  let work = dir.join("work");
+  fs::create_dir_all(&work).expect("work dir");
+  assert!(is_baseline_path(&base.to_string_lossy()));
+  let mut failed = ValkeyReport::new(param());
+  failed.check("deliberate_failure", false, "synthetic");
+  publish_report(
+    &base.to_string_lossy(),
+    &failed,
+    &work,
+    &dir.join("profile"),
+  )
+  .expect_err("failure must not publish");
+  assert!(!base.with_extension("json").exists());
+  assert!(!base.with_extension("md").exists());
+  let has_diagnostic = fs::read_dir(&work)
+    .expect("work dir")
+    .flatten()
+    .any(|entry| {
+      entry
+        .file_name()
+        .to_string_lossy()
+        .starts_with("valkey-diagnostic-")
+    });
+  assert!(has_diagnostic);
+  assert_eq!(note_for(true, "debug build"), "");
+  assert_eq!(note_for(false, "operator note"), "operator note");
+  fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn sha256_matches_known_vectors() {
+  assert_eq!(
+    sha256_hex(b""),
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  );
+  assert_eq!(
+    sha256_hex(b"abc"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  );
+}
+
+#[test]
+fn perf_evidence_rejects_a_thin_profile() {
+  assert_eq!(parse_folded_sample_cnt("a;b 3\nc;d 5\n"), 8);
+  assert_eq!(parse_lost_sample_cnt("# lost 7 events\n"), 7);
+  assert!(!perf_sample_ok(999));
+}
+
+#[test]
+fn chunked_payload_covers_the_inline_boundary() {
+  assert_eq!(CHUNKED_LEN_LI, [1_025, 65_536, 65_537]);
+  for len in CHUNKED_LEN_LI {
+    let payload = chunk_payload(len);
+    assert_eq!(payload.len(), len);
+    assert_eq!(
+      payload[len - 1],
+      b'a'.saturating_add(((len - 1) % 26) as u8)
+    );
+  }
 }
