@@ -350,8 +350,10 @@ fn tpcc_report_projects_paired_comparison_to_json_and_markdown() -> TestResult {
   let row = &report.row_li[0];
   assert!((row.tpmc_ratio - 1.2).abs() <= 1e-9);
   assert!((row.new_order_p50_ratio - 2.0).abs() <= 1e-9);
+  assert!((row.new_order_p95_ratio - 1.0).abs() <= 1e-9);
   assert!((row.new_order_p99_ratio - 1.5).abs() <= 1e-9);
   assert!((row.payment_p50_ratio - 2.0).abs() <= 1e-9);
+  assert!((row.payment_p95_ratio - 1.0).abs() <= 1e-9);
 
   let json: Value = from_str(&report.to_json()?)?;
   assert_eq!(json["row_li"].as_array().map(|array| array.len()), Some(1));
@@ -377,6 +379,8 @@ fn tpcc_report_projects_paired_comparison_to_json_and_markdown() -> TestResult {
   assert!(markdown.contains("# go-tpc v1.0.12 TPC-C anydbd vs tidb-server"));
   assert!(markdown.contains("## Throughput (tpmC)"));
   assert!(markdown.contains("## Transaction latency (milliseconds)"));
+  assert!(markdown.contains("anydbd p95"));
+  assert!(markdown.contains("NEW_ORDER p95"));
   assert!(markdown.contains("## Latency ratios"));
   assert!(markdown.contains("| 1 | 1 | NEW_ORDER |"));
   assert!(markdown.contains("| 1 | 1 | PAYMENT |"));
@@ -530,6 +534,7 @@ fn sysbench_measurement_parses_rate_latency_and_histogram() -> TestResult {
   assert!((stat.avg_ms - 2.0).abs() <= f64::EPSILON);
   assert!((stat.p99_ms - 7.5).abs() <= f64::EPSILON);
   assert_eq!(stat.p50_ms, Some(8.0));
+  assert_eq!(stat.p95_ms, Some(8.0));
   assert!((stat.total_time_s - 5.0012).abs() <= 1e-9);
 
   assert!(SysStat::parse("").is_err());
@@ -604,6 +609,7 @@ fn sysbench_report_projects_paired_comparison_to_json_and_markdown() -> TestResu
   let row = &report.row_li[0];
   assert!((row.txn_ratio - 1.25).abs() <= 1e-9);
   assert!((row.p99_ratio - 2.0).abs() <= 1e-9);
+  assert!((row.p95_ratio - 1.0).abs() <= 1e-9);
   assert!((row.p50_ratio - 1.0).abs() <= 1e-9);
 
   let json: Value = from_str(&report.to_json()?)?;
@@ -617,6 +623,7 @@ fn sysbench_report_projects_paired_comparison_to_json_and_markdown() -> TestResu
     Some(2_000)
   );
   assert_eq!(json["row_li"][0]["anydb"]["p50_ms"].as_f64(), Some(8.0));
+  assert_eq!(json["row_li"][0]["anydb"]["p95_ms"].as_f64(), Some(8.0));
   assert_eq!(json["check_li"][0]["passed"].as_bool(), Some(true));
 
   let markdown = report.to_markdown();
@@ -625,10 +632,13 @@ fn sysbench_report_projects_paired_comparison_to_json_and_markdown() -> TestResu
   assert!(markdown.contains("## Latency (milliseconds)"));
   assert!(markdown.contains("## Latency ratios"));
   assert!(markdown.contains("| oltp_read_write | 2 |"));
+  assert!(markdown.contains("anydbd p95"));
+  assert!(markdown.contains("p95 ratio"));
   assert!(markdown.contains("| measured_event_count | PASS |"));
   assert!(markdown.contains("| no_ignored_error | PASS |"));
   assert!(markdown.contains("| no_reconnect | PASS |"));
   assert!(markdown.contains("| p50_available | PASS |"));
+  assert!(markdown.contains("| p95_available | PASS |"));
   Ok(())
 }
 

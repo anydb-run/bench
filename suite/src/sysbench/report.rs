@@ -95,6 +95,8 @@ pub struct SysPairRow {
   pub query_ratio: f64,
   /// Median latency ratio `anydbd / tidb-server`.
   pub p50_ratio: f64,
+  /// 95th percentile latency ratio `anydbd / tidb-server`.
+  pub p95_ratio: f64,
   /// 99th percentile latency ratio `anydbd / tidb-server`.
   pub p99_ratio: f64,
 }
@@ -197,6 +199,14 @@ impl SysReport {
         workload.name()
       ),
     );
+    self.check(
+      "p95_available",
+      anydb.stat.p95_ms.is_some() && tidb.stat.p95_ms.is_some(),
+      format!(
+        "{} {thread_cnt}T: both latency histograms parsed",
+        workload.name()
+      ),
+    );
     let expected_param = SysParam {
       table_cnt: self.table_cnt,
       table_size: self.table_size,
@@ -228,6 +238,10 @@ impl SysReport {
       p50_ratio: ratio(
         anydb.stat.p50_ms.unwrap_or_default(),
         tidb.stat.p50_ms.unwrap_or_default(),
+      ),
+      p95_ratio: ratio(
+        anydb.stat.p95_ms.unwrap_or_default(),
+        tidb.stat.p95_ms.unwrap_or_default(),
       ),
       p99_ratio: ratio(anydb.stat.p99_ms, tidb.stat.p99_ms),
       anydb,
@@ -344,19 +358,21 @@ impl SysReport {
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "| workload | threads | anydbd avg | anydbd p50 | anydbd p99 | tidb-server avg | tidb-server p50 | tidb-server p99 |"
+      "| workload | threads | anydbd avg | anydbd p50 | anydbd p95 | anydbd p99 | tidb-server avg | tidb-server p50 | tidb-server p95 | tidb-server p99 |"
     );
-    let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|");
+    let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
       let anydb_avg = fmt.format(row.anydb.stat.avg_ms).to_owned();
       let anydb_p50 = fmt_opt(&mut fmt, row.anydb.stat.p50_ms);
+      let anydb_p95 = fmt_opt(&mut fmt, row.anydb.stat.p95_ms);
       let anydb_p99 = fmt.format(row.anydb.stat.p99_ms).to_owned();
       let tidb_avg = fmt.format(row.tidb.stat.avg_ms).to_owned();
       let tidb_p50 = fmt_opt(&mut fmt, row.tidb.stat.p50_ms);
+      let tidb_p95 = fmt_opt(&mut fmt, row.tidb.stat.p95_ms);
       let tidb_p99 = fmt.format(row.tidb.stat.p99_ms).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_avg} | {anydb_p50} | {anydb_p99} | {tidb_avg} | {tidb_p50} | {tidb_p99} |",
+        "| {} | {} | {anydb_avg} | {anydb_p50} | {anydb_p95} | {anydb_p99} | {tidb_avg} | {tidb_p50} | {tidb_p95} | {tidb_p99} |",
         row.workload.name(),
         row.thread_cnt
       );
@@ -373,16 +389,17 @@ impl SysReport {
     let _ = writeln!(out);
     let _ = writeln!(
       out,
-      "| workload | threads | p50 ratio | p99 ratio | query ratio |"
+      "| workload | threads | p50 ratio | p95 ratio | p99 ratio | query ratio |"
     );
-    let _ = writeln!(out, "|---|---:|---:|---:|---:|");
+    let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
       let p50_ratio = fmt.format(row.p50_ratio).to_owned();
+      let p95_ratio = fmt.format(row.p95_ratio).to_owned();
       let p99_ratio = fmt.format(row.p99_ratio).to_owned();
       let query_ratio = fmt.format(row.query_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {p50_ratio} | {p99_ratio} | {query_ratio} |",
+        "| {} | {} | {p50_ratio} | {p95_ratio} | {p99_ratio} | {query_ratio} |",
         row.workload.name(),
         row.thread_cnt
       );
@@ -413,6 +430,10 @@ impl SysSample {
       "p50_ms",
       self.stat.p50_ms.map_or_else(Value::new_null, float_value),
     );
+    obj.insert(
+      "p95_ms",
+      self.stat.p95_ms.map_or_else(Value::new_null, float_value),
+    );
     obj.insert("p99_ms", float_value(self.stat.p99_ms));
     obj.into_value()
   }
@@ -429,6 +450,7 @@ impl SysPairRow {
     obj.insert("txn_ratio", float_value(self.txn_ratio));
     obj.insert("query_ratio", float_value(self.query_ratio));
     obj.insert("p50_ratio", float_value(self.p50_ratio));
+    obj.insert("p95_ratio", float_value(self.p95_ratio));
     obj.insert("p99_ratio", float_value(self.p99_ratio));
     obj.into_value()
   }

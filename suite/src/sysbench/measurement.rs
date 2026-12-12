@@ -4,7 +4,7 @@
 //! count, a SQL block with transaction and query rates, a latency block with
 //! the configured percentile, and, with `--histogram=on`, a per-bucket latency
 //! histogram. [`SysStat`] keeps the transaction and query rates, the error and
-//! reconnect counters, and the p50/p99 latencies.
+//! reconnect counters, and the p50/p95/p99 latencies.
 
 use crate::error::{Error, Result};
 
@@ -76,6 +76,8 @@ pub struct SysStat {
   pub p99_ms: f64,
   /// Median latency estimated from the latency histogram.
   pub p50_ms: Option<f64>,
+  /// 95th percentile latency estimated from the latency histogram.
+  pub p95_ms: Option<f64>,
 }
 
 impl SysStat {
@@ -103,8 +105,11 @@ impl SysStat {
       .ok_or_else(|| Error::Input(String::from("sysbench lacks average latency")))?;
     let max_ms = parse_f64_after(text, "max:")
       .ok_or_else(|| Error::Input(String::from("sysbench lacks maximum latency")))?;
+    let histogram = Histogram::parse(text);
+    let p50_ms = histogram.as_ref().and_then(|hist| hist.percentile(50));
+    let p95_ms = histogram.as_ref().and_then(|hist| hist.percentile(95));
     let p99_ms = parse_percentile(text)
-      .or_else(|| histogram_p50(text))
+      .or_else(|| histogram.as_ref().and_then(|hist| hist.percentile(99)))
       .ok_or_else(|| Error::Input(String::from("sysbench lacks percentile latency")))?;
     Ok(Self {
       total_time_s,
@@ -118,7 +123,8 @@ impl SysStat {
       avg_ms,
       max_ms,
       p99_ms,
-      p50_ms: histogram_p50(text),
+      p50_ms,
+      p95_ms,
     })
   }
 }
@@ -176,56 +182,70 @@ fn parse_percentile(text: &str) -> Option<f64> {
   })
 }
 
-/// Estimates the median from the per-bucket latency histogram.
+/// Parsed per-bucket latency histogram.
 ///
 /// `sysbench` prints one non-cumulative count per bucket, so the total is the
-/// sum of every bucket count rather than the last bucket alone. The median is
-/// the first bucket whose cumulative prefix reaches `ceil(total / 2)`, which
-/// matches `sysbench`'s own `floor(total * 50 / 100 + 0.5)` target.
-fn histogram_p50(text: &str) -> Option<f64> {
-  let mut in_histogram = false;
-  let mut row_seen = false;
-  let mut sample_li: Vec<(f64, u64)> = Vec::new();
-  for line in text.lines() {
-    let trimmed = line.trim();
-    if trimmed.starts_with(HISTOGRAM_HEADER) {
-      in_histogram = true;
-      continue;
-    }
-    if !in_histogram {
-      continue;
-    }
-    if trimmed.is_empty() {
-      if row_seen {
-        break;
+/// sum of every bucket count rather than the last bucket alone. One parse
+/// serves every requested percentile.
+struct Histogram {
+  /// Bucket upper bound in milliseconds and its count.
+  sample_li: Vec<(f64, u64)>,
+  /// Sum of every bucket count.
+  total: u64,
+}
+
+impl Histogram {
+  /// Parses the histogram block of one transcript.
+  fn parse(text: &str) -> Option<Self> {
+    let mut in_histogram = false;
+    let mut row_seen = false;
+    let mut sample_li: Vec<(f64, u64)> = Vec::new();
+    for line in text.lines() {
+      let trimmed = line.trim();
+      if trimmed.starts_with(HISTOGRAM_HEADER) {
+        in_histogram = true;
+        continue;
       }
-      continue;
+      if !in_histogram {
+        continue;
+      }
+      if trimmed.is_empty() {
+        if row_seen {
+          break;
+        }
+        continue;
+      }
+      if trimmed.starts_with("value") {
+        continue;
+      }
+      let mut token_iter = trimmed.split_whitespace();
+      let (Some(value), Some(_), Some(count)) =
+        (token_iter.next(), token_iter.next(), token_iter.next())
+      else {
+        continue;
+      };
+      let (Ok(value), Ok(count)) = (value.parse::<f64>(), count.parse::<u64>()) else {
+        continue;
+      };
+      row_seen = true;
+      sample_li.push((value, count));
     }
-    if trimmed.starts_with("value") {
-      continue;
-    }
-    let mut token_iter = trimmed.split_whitespace();
-    let (Some(value), Some(_), Some(count)) =
-      (token_iter.next(), token_iter.next(), token_iter.next())
-    else {
-      continue;
-    };
-    let (Ok(value), Ok(count)) = (value.parse::<f64>(), count.parse::<u64>()) else {
-      continue;
-    };
-    row_seen = true;
-    sample_li.push((value, count));
+    let total = sample_li
+      .iter()
+      .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+    (total > 0).then_some(Self { sample_li, total })
   }
-  let total = sample_li
-    .iter()
-    .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
-  if total == 0 {
-    return None;
+
+  /// Bucket value whose cumulative prefix reaches `percent`.
+  ///
+  /// The median target `ceil(total / 2)` matches `sysbench`'s own
+  /// `floor(total * 50 / 100 + 0.5)`.
+  fn percentile(&self, percent: u32) -> Option<f64> {
+    let target = self.total.saturating_mul(u64::from(percent)).div_ceil(100);
+    let mut cumulative = 0_u64;
+    self.sample_li.iter().find_map(|(value, count)| {
+      cumulative = cumulative.saturating_add(*count);
+      (cumulative >= target).then_some(*value)
+    })
   }
-  let target = total.div_ceil(2);
-  let mut cumulative = 0_u64;
-  sample_li.iter().find_map(|(value, count)| {
-    cumulative = cumulative.saturating_add(*count);
-    (cumulative >= target).then_some(*value)
-  })
 }
