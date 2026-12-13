@@ -33,7 +33,7 @@ use hio::{
   time::sleep,
   try_join,
 };
-use hio_idle::IdleTcpSet;
+use hio_tcp::idle::IdleTcpSet;
 use hio_mock::MockDriver;
 use hio_net::NetCore;
 use hio_slab::PAGE_SLOT_CNT;

@@ -4,7 +4,7 @@
 //! operating-system `hio::Runtime`: loopback TCP transports are dehydrated into
 //! `IdleSlot`, promoted to Tier 2A page arenas, unparked and rehydrated on
 //! wake, then reclaimed. The million-connection run drives the same
-//! `hio_idle::IdleTcpSet` slab with the deterministic mock driver, because one
+//! `hio_tcp::idle::IdleTcpSet` slab with the deterministic mock driver, because one
 //! million host sockets exceed every practical descriptor budget.
 //!
 //! Tier 1 metadata is reported from the real `IDLE_SLOT_META_BYTE` constant and

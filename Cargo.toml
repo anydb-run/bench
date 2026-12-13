@@ -220,7 +220,7 @@ path = "../anydb/app/cli"
 version = "0.1.0"
 
 [workspace.dependencies.hio]
-version = "0.1.6"
+version = "0.1.8"
 
 [workspace.dependencies.hio_buf]
 version = "0.1.9"
@@ -257,9 +257,6 @@ version = "0.1.6"
 
 [workspace.dependencies.hio_mesh]
 version = "0.1.4"
-
-[workspace.dependencies.hio_idle]
-version = "0.1.0"
 
 [profile.release]
 opt-level = 3
