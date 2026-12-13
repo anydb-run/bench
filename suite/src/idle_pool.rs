@@ -24,10 +24,9 @@ use anydb_base::{Error as BaseError, now_ms};
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
 use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
 use hio::{
-  DriverCfg, RuntimeBuilder,
+  RuntimeBuilder, current_net_core,
   buf::{PageArena, page_byte},
   idle::IdleEvent,
-  net::current_net_core,
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},
   time::sleep,
@@ -74,8 +73,6 @@ const RSS_STAT_PATH: &str = "/proc/self/statm";
 
 /// Compact session state carrying the dehydrated overlay.
 pub(crate) struct BenchSession {
-  /// Session epoch captured at dehydration.
-  epoch: u64,
   /// Overlay handed to the pool at park time.
   overlay: Option<DehydratedOverlay>,
   /// Bytes restored by the last rehydration.
@@ -84,13 +81,11 @@ pub(crate) struct BenchSession {
 
 impl BenchSession {
   /// Builds a session with one scratch-heavy overlay of `overlay_byte`.
-  fn new(epoch: u64, overlay_byte: usize) -> Self {
+  fn new(overlay_byte: usize) -> Self {
     let mut payload = Vec::with_capacity(OVERLAY_SCRATCH_BYTE);
     payload.resize(overlay_byte, 0x5a);
     Self {
-      epoch,
       overlay: Some(DehydratedOverlay {
-        epoch,
         payload: payload.into_boxed_slice(),
       }),
       rehydrated_byte: 0,
@@ -100,10 +95,6 @@ impl BenchSession {
 
 impl IdleSessionSpi for BenchSession {
   #[inline]
-  fn can_dehydrate(&self) -> bool {
-    true
-  }
-
   #[inline]
   fn idle_timeout_ms(&self) -> u64 {
     0
@@ -113,23 +104,22 @@ impl IdleSessionSpi for BenchSession {
     self.overlay.take()
   }
 
-  fn rehydrate_overlay(&mut self, epoch: u64, payload: &[u8]) -> CoreResult<(), BaseError> {
-    debug_assert_eq!(epoch, self.epoch);
+  fn rehydrate_overlay(&mut self, payload: &[u8]) -> CoreResult<(), BaseError> {
     self.rehydrated_byte = payload.len();
     Ok(())
   }
 }
 
 /// Tier 2A cold page arena holding a dehydrated overlay.
+#[cfg(feature = "idle-mock")]
 struct DeepOverlay {
   /// Page arena holding the serialized payload.
   page: PageArena,
-  /// Session epoch captured at dehydration time.
-  epoch: u64,
   /// Valid byte count at the front of `page`.
   len: usize,
 }
 
+#[cfg(feature = "idle-mock")]
 impl DeepOverlay {
   /// Moves a hot overlay into a cold arena and discards unused trailing pages.
   fn from_overlay(overlay: &DehydratedOverlay) -> Result<Self> {
@@ -146,25 +136,19 @@ impl DeepOverlay {
     }
     let tail = len.next_multiple_of(page_byte());
     let _ = page.discard_range(tail, page.len().saturating_sub(tail));
-    Ok(Self {
-      page,
-      epoch: overlay.epoch,
-      len,
-    })
+    Ok(Self { page, len })
   }
 
   /// Restores the cold overlay into a heap payload.
   fn into_overlay(self) -> DehydratedOverlay {
     let used = self.len.min(self.page.len());
     let payload = self.page.as_slice()[..used].to_vec().into_boxed_slice();
-    DehydratedOverlay {
-      epoch: self.epoch,
-      payload,
-    }
+    DehydratedOverlay { payload }
   }
 }
 
 /// Tier 1 hot or Tier 2A cold retained overlay.
+#[cfg(feature = "idle-mock")]
 enum OverlayState {
   /// No overlay is retained.
   None,
@@ -175,6 +159,7 @@ enum OverlayState {
 }
 
 /// One connection stored inline inside the deterministic `IdleTcpSet`.
+#[cfg(feature = "idle-mock")]
 struct BenchSlot {
   /// Dehydrated session handed back on wake.
   session: BenchSession,
@@ -184,6 +169,7 @@ struct BenchSlot {
   deep_at_ms: u64,
 }
 
+#[cfg(feature = "idle-mock")]
 impl BenchSlot {
   /// Dehydrates `session` and builds one inline slot.
   fn new(mut session: BenchSession, deep_at_ms: u64) -> Self {
@@ -213,6 +199,7 @@ impl BenchSlot {
   }
 }
 
+#[cfg(feature = "idle-mock")]
 impl OverlayState {
   /// Releases the retained overlay and returns it for rehydration.
   fn into_overlay(self) -> Option<DehydratedOverlay> {
@@ -312,7 +299,7 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
           io: server,
           tls: IdleTls::Plain,
           abort: abort.token(),
-          session: BenchSession::new(index as u64, REAL_OVERLAY_BYTE),
+          session: BenchSession::new(REAL_OVERLAY_BYTE),
           deep_delay_ms,
         },
       )
@@ -386,6 +373,7 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
 }
 
 /// Runs `conn_cnt` parked connections through the deterministic `IdleTcpSet`.
+#[cfg(feature = "idle-mock")]
 pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
   let (driver, _wake) = MockDriver::new(&DriverCfg::new())?;
   let core = NetCore::new(driver);
@@ -399,7 +387,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     let (sock, peer) = core.driver().uds_pair()?;
     peer_li.push(peer);
     let deep_at_ms = if index < DEEP_SAMPLE_CNT { now } else { 0 };
-    let slot = BenchSlot::new(BenchSession::new(index as u64, OVERLAY_BYTE), deep_at_ms);
+    let slot = BenchSlot::new(BenchSession::new(OVERLAY_BYTE), deep_at_ms);
     let stream = MockTcpStream::from_raw_sock(core.clone(), sock);
     let begin = Instant::now();
     let key = set
@@ -432,7 +420,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     } = slot;
     if let Some(overlay) = overlay.into_overlay() {
       session
-        .rehydrate_overlay(overlay.epoch, &overlay.payload)
+        .rehydrate_overlay(&overlay.payload)
         .map_err(|err| Error::Idle(format!("idle rehydrate: {err:?}")))?;
     }
     restored_byte = restored_byte.saturating_add(session.rehydrated_byte);

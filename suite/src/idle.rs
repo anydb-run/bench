@@ -36,7 +36,7 @@ use hio_slab::PAGE_SLOT_CNT;
 use hipstr::LocalHipStr;
 
 use crate::{
-  error::Result,
+  error::{Error, Result},
   hist::LatSummary,
   idle_pool::{self, PoolOut},
   report::{AblationSpec, BenchReport},
@@ -257,7 +257,16 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   } = if scale.idle_conn_cnt <= idle_pool::REAL_POOL_LIMIT {
     idle_pool::run_real(scale.idle_conn_cnt)?
   } else {
-    idle_pool::run_mock(scale.idle_conn_cnt)?
+    #[cfg(feature = "idle-mock")]
+    {
+      idle_pool::run_mock(scale.idle_conn_cnt)?
+    }
+    #[cfg(not(feature = "idle-mock"))]
+    {
+      return Err(Error::Idle(String::from(
+        "million-connection idle bench requires the idle-mock feature",
+      )));
+    }
   };
 
   let slot_meta_byte = IDLE_SLOT_META_BYTE;

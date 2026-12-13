@@ -41,6 +41,10 @@ test = false
 name = "suite"
 harness = false
 
+[features]
+default = []
+idle-mock = []
+
 [dependencies]
 hdrhistogram = "7.6.0"
 hio = { workspace = true, features = [
