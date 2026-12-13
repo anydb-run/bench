@@ -24,19 +24,19 @@ use anydb_base::{Error as BaseError, now_ms};
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
 use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
 use hio::{
-  RuntimeBuilder, current_net_core,
+  RuntimeBuilder,
   buf::{PageArena, page_byte},
+  current_net_core,
   idle::IdleEvent,
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},
   time::sleep,
   try_join,
 };
-use hio_tcp::idle::IdleTcpSet;
 use hio_mock::MockDriver;
 use hio_net::NetCore;
 use hio_slab::PAGE_SLOT_CNT;
-use hio_tcp::TcpStream as MockTcpStream;
+use hio_tcp::{TcpStream as MockTcpStream, idle::IdleTcpSet};
 
 use crate::{
   error::{Error, Result},

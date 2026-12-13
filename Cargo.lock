@@ -343,8 +343,6 @@ dependencies = [
  "flate2",
  "hio",
  "hio_req",
- "hio_slab",
- "hio_trait",
  "ihash",
  "itoa",
  "prost",
@@ -524,7 +522,6 @@ dependencies = [
  "anydb_base",
  "anydb_engine_spi",
  "hio",
- "hio_trait",
  "hipstr",
  "ihash",
  "log",
@@ -871,7 +868,6 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_sql_ir",
  "anydb_tuple",
- "hashbrown",
  "hipstr",
  "ihash",
  "smallvec",
@@ -1034,7 +1030,6 @@ dependencies = [
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_tuple",
- "fastrand",
  "hio",
  "hio_sync",
  "hipstr",
@@ -1746,6 +1741,8 @@ checksum = "190d53123e5468f00d65463c086dfd753a29649ffd024f83676302f85d9c32cf"
 dependencies = [
  "hio_bare",
  "hio_buf",
+ "hio_cert",
+ "hio_cert_trait",
  "hio_chan",
  "hio_dns",
  "hio_exec",
@@ -1790,6 +1787,32 @@ dependencies = [
  "thiserror",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "hio_cert"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92bddaa0fbadf593b382376c08f189d4f317d9be13d40d66f7dba0b7f7b5c118"
+dependencies = [
+ "graviola-quic",
+ "hio_cert_trait",
+ "hio_exec",
+ "hio_signal",
+ "hio_sync",
+ "hio_tls",
+ "ihash",
+ "log",
+ "rustls",
+ "rustls-graviola-quic",
+ "rustls-pemfile",
+ "thiserror",
+]
+
+[[package]]
+name = "hio_cert_trait"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d95a7302b288e6164d6653e8c8aec2aca5816b39288d40100549e964b20537a4"
 
 [[package]]
 name = "hio_chan"
