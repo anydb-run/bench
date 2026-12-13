@@ -29,6 +29,7 @@ use hio::{
   current_net_core,
   idle::IdleEvent,
   sync::AbortSource,
+  r#trait::DriverCfg,
   tcp::{TcpListener, TcpStream},
   time::sleep,
   try_join,
@@ -94,7 +95,6 @@ impl BenchSession {
 }
 
 impl IdleSessionSpi for BenchSession {
-  #[inline]
   #[inline]
   fn idle_timeout_ms(&self) -> u64 {
     0
@@ -392,7 +392,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     let begin = Instant::now();
     let key = set
       .park_with(stream, slot)
-      .map_err(|(_stream, err)| Error::Idle(format!("idle park: {err:?}")))?;
+      .map_err(|(_stream, _slot, err)| Error::Idle(format!("idle park: {err:?}")))?;
     park_hist.record_duration(begin.elapsed())?;
     key_li.push(key);
   }

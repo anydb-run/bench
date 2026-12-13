@@ -36,7 +36,7 @@ use hio_slab::PAGE_SLOT_CNT;
 use hipstr::LocalHipStr;
 
 use crate::{
-  error::{Error, Result},
+  error::Result,
   hist::LatSummary,
   idle_pool::{self, PoolOut},
   report::{AblationSpec, BenchReport},

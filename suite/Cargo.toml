@@ -59,7 +59,7 @@ hio = { workspace = true, features = [
   "proc",
   "watch"
 ] }
-hio_mock.workspace = true
+hio_mock = { workspace = true, features = ["idle"] }
 hio_trait.workspace = true
 hipstr = "0.8.2"
 ihash = "0.2.5"

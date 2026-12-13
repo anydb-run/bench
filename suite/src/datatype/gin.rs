@@ -58,24 +58,25 @@ impl GinStore for BenchGinStore {
   async fn scan(
     &mut self,
     begin: &[u8],
-    end: &[u8],
+    end: Option<&[u8]>,
     limit: u32,
     _budget: TimeoutBudget,
   ) -> anydb_fts::Result<Vec<KvPair>> {
-    if !end.is_empty() && begin >= end {
+    if let Some(end) = end
+      && begin >= end
+    {
       return Ok(Vec::new());
     }
     let take = limit as usize;
-    let row_li = if end.is_empty() {
-      self
-        .map
-        .range::<[u8], _>((Bound::Included(begin), Bound::Unbounded))
-        .take(take)
-    } else {
-      self
+    let row_li = match end {
+      Some(end) => self
         .map
         .range::<[u8], _>((Bound::Included(begin), Bound::Excluded(end)))
-        .take(take)
+        .take(take),
+      None => self
+        .map
+        .range::<[u8], _>((Bound::Included(begin), Bound::Unbounded))
+        .take(take),
     };
     Ok(row_li.map(|(k, v)| (k.clone(), v.clone())).collect())
   }

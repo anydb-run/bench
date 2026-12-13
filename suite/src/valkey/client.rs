@@ -15,7 +15,7 @@ use std::{
   time::Duration,
 };
 
-use anydb_valkey_proto::{RespDecoder, RespFrame};
+use anydb_valkey_proto::{Error as AnydbValkeyProtoError, RespDecoder, RespFrame};
 
 use crate::error::{Error, Result};
 
@@ -189,7 +189,7 @@ impl Client {
         Ok(None) => {
           self.read_more()?;
         }
-        Err(anydb_valkey_proto::Error::Incomplete) => {
+        Err(AnydbValkeyProtoError::Incomplete) => {
           self.read_more()?;
         }
         Err(err) => return Err(Error::Wire(format!("decode reply: {err}"))),
