@@ -20,23 +20,29 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::{Error as BaseError, now_ms};
+use anydb_base::Error as BaseError;
+#[cfg(feature = "idle-mock")]
+use anydb_base::now_ms;
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
 use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
 use hio::{
   RuntimeBuilder,
-  buf::{PageArena, page_byte},
+  buf::page_byte,
   current_net_core,
   idle::IdleEvent,
   sync::AbortSource,
-  r#trait::DriverCfg,
   tcp::{TcpListener, TcpStream},
   time::sleep,
   try_join,
 };
+#[cfg(feature = "idle-mock")]
+use hio::{buf::PageArena, r#trait::DriverCfg};
+#[cfg(feature = "idle-mock")]
 use hio_mock::MockDriver;
+#[cfg(feature = "idle-mock")]
 use hio_net::NetCore;
 use hio_slab::PAGE_SLOT_CNT;
+#[cfg(feature = "idle-mock")]
 use hio_tcp::{TcpStream as MockTcpStream, idle::IdleTcpSet};
 
 use crate::{
@@ -48,6 +54,7 @@ use crate::{
 ///
 /// The million-connection run keeps the minimum payload so one million parked
 /// slots stay within the metadata budget.
+#[cfg(feature = "idle-mock")]
 const OVERLAY_BYTE: usize = 64;
 /// Tier 1 overlay payload retained per real parked connection.
 ///

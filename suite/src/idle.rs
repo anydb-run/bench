@@ -35,6 +35,8 @@ use hio::buf::page_byte;
 use hio_slab::PAGE_SLOT_CNT;
 use hipstr::LocalHipStr;
 
+#[cfg(not(feature = "idle-mock"))]
+use crate::error::Error;
 use crate::{
   error::Result,
   hist::LatSummary,
