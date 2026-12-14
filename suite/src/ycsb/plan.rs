@@ -3,7 +3,9 @@
 //! One [`YcsbConfig`] feeds both targets. [`Plan::invocation_li`] emits, for
 //! every workload, the schema load on both targets and then each thread count
 //! as an AnyDB run immediately followed by a TiDB run, so environmental drift
-//! affects a pair equally instead of biasing whichever target ran later.
+//! affects a pair equally instead of biasing whichever target ran later. The
+//! AnyDB side is selected by `primary` and may be the PostgreSQL or MariaDB
+//! listener.
 
 use std::path::{Path, PathBuf};
 
@@ -63,6 +65,8 @@ pub const DEFAULT_REQUEST_DISTRIBUTION: &str = "uniform";
 /// Every parameter both targets share.
 #[derive(Debug, Clone)]
 pub struct YcsbConfig {
+  /// AnyDB endpoint compared first; either PostgreSQL or MariaDB.
+  pub primary: Target,
   /// `go-ycsb` binary.
   pub go_ycsb: PathBuf,
   /// Directory holding `workloada` through `workloadf`.
@@ -71,14 +75,22 @@ pub struct YcsbConfig {
   pub host: String,
   /// `anydbd` wire port.
   pub anydb_port: u16,
+  /// `anydbd` MariaDB wire port.
+  pub mariadb_port: u16,
   /// `tidb-server` wire port.
   pub tidb_port: u16,
   /// `anydbd` database name.
   pub anydb_db: String,
+  /// `anydbd` MariaDB database name.
+  pub mariadb_db: String,
   /// `anydbd` login user.
   pub anydb_user: String,
+  /// `anydbd` MariaDB login user.
+  pub mariadb_user: String,
   /// `anydbd` login password.
   pub anydb_password: String,
+  /// `anydbd` MariaDB login password.
+  pub mariadb_password: String,
   /// `tidb-server` database name.
   pub tidb_db: String,
   /// `tidb-server` login user.
@@ -112,14 +124,19 @@ impl YcsbConfig {
   #[must_use]
   pub fn smoke() -> Self {
     Self {
+      primary: Target::AnyDb,
       go_ycsb: PathBuf::from(DEFAULT_GO_YCSB),
       workload_dir: PathBuf::from(DEFAULT_WORKLOAD_DIR),
       host: String::from(DEFAULT_HOST),
       anydb_port: Target::AnyDb.port(),
+      mariadb_port: Target::AnyDbMariaDb.port(),
       tidb_port: Target::TiDb.port(),
       anydb_db: String::from(DEFAULT_ANYDB_DB),
+      mariadb_db: String::from(DEFAULT_ANYDB_DB),
       anydb_user: String::from(DEFAULT_ANYDB_USER),
+      mariadb_user: String::from(DEFAULT_ANYDB_USER),
       anydb_password: String::from(DEFAULT_ANYDB_PASSWORD),
+      mariadb_password: String::from(DEFAULT_ANYDB_PASSWORD),
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
@@ -154,6 +171,7 @@ impl YcsbConfig {
   pub const fn port(&self, target: Target) -> u16 {
     match target {
       Target::AnyDb => self.anydb_port,
+      Target::AnyDbMariaDb => self.mariadb_port,
       Target::TiDb => self.tidb_port,
     }
   }
@@ -163,6 +181,7 @@ impl YcsbConfig {
   pub fn db(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_db,
+      Target::AnyDbMariaDb => &self.mariadb_db,
       Target::TiDb => &self.tidb_db,
     }
   }
@@ -172,6 +191,7 @@ impl YcsbConfig {
   pub fn user(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_user,
+      Target::AnyDbMariaDb => &self.mariadb_user,
       Target::TiDb => &self.tidb_user,
     }
   }
@@ -181,8 +201,15 @@ impl YcsbConfig {
   pub fn password(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_password,
+      Target::AnyDbMariaDb => &self.mariadb_password,
       Target::TiDb => &self.tidb_password,
     }
+  }
+
+  /// Compared endpoint pair, AnyDB first and TiDB second.
+  #[inline]
+  pub const fn pair(&self) -> [Target; 2] {
+    [self.primary, Target::TiDb]
   }
 
   /// Upstream property file of `workload`.
@@ -201,7 +228,9 @@ impl YcsbConfig {
     for (name, value) in [
       ("host", self.host.as_str()),
       ("anydb_db", self.anydb_db.as_str()),
+      ("mariadb_db", self.mariadb_db.as_str()),
       ("anydb_user", self.anydb_user.as_str()),
+      ("mariadb_user", self.mariadb_user.as_str()),
       ("tidb_db", self.tidb_db.as_str()),
       ("tidb_user", self.tidb_user.as_str()),
       ("table", self.table.as_str()),
@@ -210,6 +239,11 @@ impl YcsbConfig {
       if value.is_empty() {
         return Err(Error::Input(format!("{name} must not be empty")));
       }
+    }
+    if !self.primary.is_anydb() {
+      return Err(Error::Input(String::from(
+        "primary must be an anydbd PostgreSQL or MariaDB endpoint",
+      )));
     }
     if self.record_cnt == 0 || self.op_cnt == 0 {
       return Err(Error::Input(String::from(
@@ -336,7 +370,7 @@ impl Invocation {
   #[must_use]
   pub fn workload_fingerprint(&self) -> String {
     let mut skip_li: Vec<&str> = vec!["measurement.output_file"];
-    for target in Target::LIST {
+    for target in [Target::AnyDb, Target::AnyDbMariaDb, Target::TiDb] {
       skip_li.extend(ycsb_key_li(target));
       skip_li.extend(ycsb_extra_li(target).iter().map(|(key, _)| *key));
     }
@@ -409,16 +443,17 @@ impl Plan {
   /// one JSON file per invocation.
   #[must_use]
   pub fn invocation_li(&self, out_dir: &Path) -> Vec<Invocation> {
+    let pair = self.config.pair();
     let thread_cnt = self.config.thread_li.len();
     let mut out_li = Vec::with_capacity(
-      self.workload_li.len() * (Target::LIST.len() + thread_cnt * Target::LIST.len()),
+      self.workload_li.len() * (pair.len() + thread_cnt * pair.len()),
     );
     for &workload in &self.workload_li {
-      for target in Target::LIST {
+      for target in pair {
         out_li.push(self.load_invocation(target, workload, out_dir));
       }
       for &thread_cnt in &self.config.thread_li {
-        for target in Target::LIST {
+        for target in pair {
           out_li.push(self.run_invocation(target, workload, thread_cnt, out_dir));
         }
       }
@@ -442,7 +477,7 @@ impl Plan {
       return Err(Error::Input(String::from("unpaired plan invocation")));
     }
     for [anydb, tidb] in pair_li {
-      if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+      if anydb.target != self.config.primary || tidb.target != Target::TiDb {
         return Err(Error::Input(String::from(
           "plan pair target order mismatch",
         )));

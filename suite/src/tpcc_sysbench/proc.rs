@@ -187,6 +187,7 @@ pub(crate) async fn server_start(
     });
     let port = match cmd.target {
       Target::AnyDb => cli.tpcc.anydb_port,
+      Target::AnyDbMariaDb => cli.tpcc.mariadb_port,
       Target::TiDb => cli.tpcc.tidb_port,
     };
     wait_ready(&cli.tpcc.host, port, pid).await?;

@@ -382,7 +382,7 @@ async fn run_all(
         if let Some(profile) = profile {
           report.push_profile(profile);
         }
-        if inv.target == Target::AnyDb {
+        if inv.target.is_anydb() {
           pending = Some(sample);
         } else {
           let anydb = pending

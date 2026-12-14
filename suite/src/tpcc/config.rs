@@ -4,8 +4,9 @@
 //! per warehouse count, a best-effort cleanup and a schema load on both
 //! targets, each thread count as an AnyDB warm-up and measured run followed
 //! immediately by the TiDB pair, and finally the strict consistency check on
-//! both targets. Keeping each AnyDB run next to its TiDB twin keeps
-//! environmental drift symmetric.
+//! both targets. The AnyDB side can be the PostgreSQL listener or the MariaDB
+//! listener; `primary` selects it statically. Keeping each AnyDB run next to
+//! its TiDB twin keeps environmental drift symmetric.
 
 use std::path::{Path, PathBuf};
 
@@ -63,20 +64,30 @@ const CONNECTION_FLAG_LI: [&str; 7] = ["-H", "-P", "-U", "-p", "-D", "-d", "--co
 /// Every parameter both targets share.
 #[derive(Debug, Clone)]
 pub struct TpccConfig {
+  /// AnyDB endpoint compared first; either PostgreSQL or MariaDB.
+  pub primary: Target,
   /// `go-tpc` binary.
   pub go_tpc: PathBuf,
   /// Server host shared by both targets.
   pub host: String,
   /// `anydbd` wire port.
   pub anydb_port: u16,
+  /// `anydbd` MariaDB wire port.
+  pub mariadb_port: u16,
   /// `tidb-server` wire port.
   pub tidb_port: u16,
   /// `anydbd` database name.
   pub anydb_db: String,
+  /// `anydbd` MariaDB database name.
+  pub mariadb_db: String,
   /// `anydbd` login user.
   pub anydb_user: String,
+  /// `anydbd` MariaDB login user.
+  pub mariadb_user: String,
   /// `anydbd` login password.
   pub anydb_password: String,
+  /// `anydbd` MariaDB login password.
+  pub mariadb_password: String,
   /// `tidb-server` database name.
   pub tidb_db: String,
   /// `tidb-server` login user.
@@ -100,13 +111,18 @@ impl TpccConfig {
   #[must_use]
   pub fn smoke() -> Self {
     Self {
+      primary: Target::AnyDb,
       go_tpc: PathBuf::from(DEFAULT_GO_TPC),
       host: String::from(DEFAULT_HOST),
       anydb_port: Target::AnyDb.port(),
+      mariadb_port: Target::AnyDbMariaDb.port(),
       tidb_port: Target::TiDb.port(),
       anydb_db: String::from(DEFAULT_ANYDB_DB),
+      mariadb_db: String::from(DEFAULT_ANYDB_DB),
       anydb_user: String::from(DEFAULT_ANYDB_USER),
+      mariadb_user: String::from(DEFAULT_ANYDB_USER),
       anydb_password: String::from(DEFAULT_ANYDB_PASSWORD),
+      mariadb_password: String::from(DEFAULT_ANYDB_PASSWORD),
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
@@ -136,6 +152,7 @@ impl TpccConfig {
   pub const fn port(&self, target: Target) -> u16 {
     match target {
       Target::AnyDb => self.anydb_port,
+      Target::AnyDbMariaDb => self.mariadb_port,
       Target::TiDb => self.tidb_port,
     }
   }
@@ -145,6 +162,7 @@ impl TpccConfig {
   pub fn db(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_db,
+      Target::AnyDbMariaDb => &self.mariadb_db,
       Target::TiDb => &self.tidb_db,
     }
   }
@@ -154,6 +172,7 @@ impl TpccConfig {
   pub fn user(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_user,
+      Target::AnyDbMariaDb => &self.mariadb_user,
       Target::TiDb => &self.tidb_user,
     }
   }
@@ -163,8 +182,15 @@ impl TpccConfig {
   pub fn password(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_password,
+      Target::AnyDbMariaDb => &self.mariadb_password,
       Target::TiDb => &self.tidb_password,
     }
+  }
+
+  /// Compared endpoint pair, AnyDB first and TiDB second.
+  #[inline]
+  pub const fn pair(&self) -> [Target; 2] {
+    [self.primary, Target::TiDb]
   }
 
   /// Rejects parameters that would make the comparison meaningless.
@@ -178,13 +204,20 @@ impl TpccConfig {
     for (name, value) in [
       ("host", self.host.as_str()),
       ("anydb_db", self.anydb_db.as_str()),
+      ("mariadb_db", self.mariadb_db.as_str()),
       ("anydb_user", self.anydb_user.as_str()),
+      ("mariadb_user", self.mariadb_user.as_str()),
       ("tidb_db", self.tidb_db.as_str()),
       ("tidb_user", self.tidb_user.as_str()),
     ] {
       if value.is_empty() {
         return Err(Error::Input(format!("{name} must not be empty")));
       }
+    }
+    if !self.primary.is_anydb() {
+      return Err(Error::Input(String::from(
+        "primary must be an anydbd PostgreSQL or MariaDB endpoint",
+      )));
     }
     if self.load_thread_cnt == 0 {
       return Err(Error::Input(String::from(
@@ -373,10 +406,11 @@ impl TpccPlan {
   #[must_use]
   pub fn invocation_li(&self) -> Vec<TpccInvocation> {
     let config = &self.config;
-    let per_warehouse = Target::LIST.len() * (2 + config.thread_li.len() * 2) + Target::LIST.len();
+    let pair = config.pair();
+    let per_warehouse = pair.len() * (2 + config.thread_li.len() * 2) + pair.len();
     let mut out_li = Vec::with_capacity(config.warehouse_li.len() * per_warehouse);
     for &warehouse_cnt in &config.warehouse_li {
-      for target in Target::LIST {
+      for target in pair {
         out_li.push(self.invocation(
           target,
           warehouse_cnt,
@@ -384,7 +418,7 @@ impl TpccPlan {
           config.load_thread_cnt,
         ));
       }
-      for target in Target::LIST {
+      for target in pair {
         out_li.push(self.invocation(
           target,
           warehouse_cnt,
@@ -394,12 +428,12 @@ impl TpccPlan {
       }
       for &thread_cnt in &config.thread_li {
         for phase in [Phase::WarmUp, Phase::Run] {
-          for target in Target::LIST {
+          for target in pair {
             out_li.push(self.invocation(target, warehouse_cnt, phase, thread_cnt));
           }
         }
       }
-      for target in Target::LIST {
+      for target in pair {
         out_li.push(self.invocation(target, warehouse_cnt, Phase::Check, config.load_thread_cnt));
       }
     }
@@ -419,7 +453,7 @@ impl TpccPlan {
       return Err(Error::Input(String::from("unpaired plan invocation")));
     }
     for [anydb, tidb] in pair_li {
-      if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+      if anydb.target != self.config.primary || tidb.target != Target::TiDb {
         return Err(Error::Input(String::from(
           "plan pair target order mismatch",
         )));

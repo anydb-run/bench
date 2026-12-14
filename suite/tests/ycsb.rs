@@ -172,6 +172,27 @@ fn plan_pairs_identical_workloads_across_targets() -> TestResult {
 }
 
 #[test]
+fn plan_pairs_mariadb_with_tidb_over_mysql() -> TestResult {
+  let mut config = config();
+  config.primary = Target::AnyDbMariaDb;
+  let plan = Plan::new(config, Workload::LIST.to_vec())?;
+  let out_dir = env::temp_dir().join("ycsb-mariadb-plan-test");
+  plan.verify_pair_parity(&out_dir)?;
+  let inv_li = plan.invocation_li(&out_dir);
+  let (pair_li, rem) = inv_li.as_chunks::<2>();
+  assert!(rem.is_empty());
+  for [anydb, tidb] in pair_li {
+    assert_eq!(anydb.target, Target::AnyDbMariaDb);
+    assert_eq!(tidb.target, Target::TiDb);
+    assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
+    let cmd = anydb.command_line(Path::new("go-ycsb"));
+    assert!(cmd.contains("mysql.port=3306"));
+    assert!(!cmd.contains("pg.port"));
+  }
+  Ok(())
+}
+
+#[test]
 fn plan_rejects_invalid_thread_list() {
   for thread_li in [vec![4_u32], vec![64], vec![32, 8], vec![8, 8], Vec::new()] {
     let mut config = YcsbConfig::smoke();

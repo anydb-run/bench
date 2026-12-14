@@ -504,6 +504,56 @@ fn sysbench_plan_parity_holds_across_targets() -> TestResult {
 }
 
 #[test]
+fn mariadb_target_is_mysql_and_pairs_with_tidb() -> TestResult {
+  assert_eq!(Target::parse("anydbd-mariadb"), Some(Target::AnyDbMariaDb));
+  assert_eq!(Target::parse("mariadb"), Some(Target::AnyDbMariaDb));
+  assert_eq!(Target::AnyDbMariaDb.port(), 3306);
+  assert!(!Target::AnyDbMariaDb.is_pg());
+  assert!(Target::AnyDbMariaDb.is_anydb());
+  assert_eq!(Target::AnyDbMariaDb.name(), "anydbd-mariadb");
+
+  let mut config = tpcc_config();
+  config.primary = Target::AnyDbMariaDb;
+  let plan = TpccPlan::new(config)?;
+  plan.verify_pair_parity()?;
+  let inv_li = plan.invocation_li();
+  let (pair_li, rem) = inv_li.as_chunks::<2>();
+  assert!(rem.is_empty());
+  for [anydb, tidb] in pair_li {
+    assert_eq!(anydb.target, Target::AnyDbMariaDb);
+    assert_eq!(tidb.target, Target::TiDb);
+    assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
+    assert!(
+      anydb
+        .command_line(Path::new("go-tpc"))
+        .contains("-d mysql")
+    );
+    assert!(
+      anydb
+        .command_line(Path::new("go-tpc"))
+        .contains("-P 3306")
+    );
+  }
+
+  let mut sys = sys_config();
+  sys.primary = Target::AnyDbMariaDb;
+  let plan = SysPlan::new(sys, SysWorkload::LIST.to_vec())?;
+  plan.verify_pair_parity()?;
+  let inv_li = plan.invocation_li();
+  let (pair_li, rem) = inv_li.as_chunks::<2>();
+  assert!(rem.is_empty());
+  for [anydb, tidb] in pair_li {
+    assert_eq!(anydb.target, Target::AnyDbMariaDb);
+    assert_eq!(tidb.target, Target::TiDb);
+    assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
+    let cmd = anydb.command_line(Path::new("sysbench"));
+    assert!(cmd.contains("--db-driver=mysql"));
+    assert!(cmd.contains("--mysql-port=3306"));
+  }
+  Ok(())
+}
+
+#[test]
 fn sysbench_plan_rejects_invalid_thread() {
   for thread_li in [vec![0_u32], vec![2, 1], vec![1, 1], Vec::new()] {
     let mut config = SysConfig::smoke();

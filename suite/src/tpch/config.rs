@@ -45,14 +45,22 @@ pub struct TpchConfig {
   pub host: String,
   /// `anydbd` wire port.
   pub anydb_port: u16,
+  /// `anydbd` MariaDB wire port.
+  pub mariadb_port: u16,
   /// `tidb-server` wire port.
   pub tidb_port: u16,
   /// `anydbd` database.
   pub anydb_db: String,
+  /// `anydbd` MariaDB database.
+  pub mariadb_db: String,
   /// `anydbd` login user.
   pub anydb_user: String,
+  /// `anydbd` MariaDB login user.
+  pub mariadb_user: String,
   /// `anydbd` login password.
   pub anydb_password: String,
+  /// `anydbd` MariaDB login password.
+  pub mariadb_password: String,
   /// `tidb-server` database.
   pub tidb_db: String,
   /// `tidb-server` login user.
@@ -77,10 +85,14 @@ impl TpchConfig {
       go_tpc: PathBuf::from(DEFAULT_GO_TPC),
       host: String::from(DEFAULT_HOST),
       anydb_port: Target::AnyDb.port(),
+      mariadb_port: Target::AnyDbMariaDb.port(),
       tidb_port: Target::TiDb.port(),
       anydb_db: String::from(DEFAULT_ANYDB_DB),
+      mariadb_db: String::from(DEFAULT_ANYDB_DB),
       anydb_user: String::from(DEFAULT_ANYDB_USER),
+      mariadb_user: String::from(DEFAULT_ANYDB_USER),
       anydb_password: String::from(DEFAULT_ANYDB_PASSWORD),
+      mariadb_password: String::from(DEFAULT_ANYDB_PASSWORD),
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
@@ -105,6 +117,7 @@ impl TpchConfig {
   pub const fn port(&self, target: Target) -> u16 {
     match target {
       Target::AnyDb => self.anydb_port,
+      Target::AnyDbMariaDb => self.mariadb_port,
       Target::TiDb => self.tidb_port,
     }
   }
@@ -114,6 +127,7 @@ impl TpchConfig {
   pub fn db(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_db,
+      Target::AnyDbMariaDb => &self.mariadb_db,
       Target::TiDb => &self.tidb_db,
     }
   }
@@ -123,6 +137,7 @@ impl TpchConfig {
   pub fn user(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_user,
+      Target::AnyDbMariaDb => &self.mariadb_user,
       Target::TiDb => &self.tidb_user,
     }
   }
@@ -132,6 +147,7 @@ impl TpchConfig {
   pub fn password(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_password,
+      Target::AnyDbMariaDb => &self.mariadb_password,
       Target::TiDb => &self.tidb_password,
     }
   }
@@ -164,7 +180,9 @@ impl TpchConfig {
     for (name, value) in [
       ("host", self.host.as_str()),
       ("anydb_db", self.anydb_db.as_str()),
+      ("mariadb_db", self.mariadb_db.as_str()),
       ("anydb_user", self.anydb_user.as_str()),
+      ("mariadb_user", self.mariadb_user.as_str()),
       ("tidb_db", self.tidb_db.as_str()),
       ("tidb_user", self.tidb_user.as_str()),
     ] {

@@ -41,18 +41,24 @@ Options:
       --table-size <n>       sysbench rows per table (default 1000000)
       --sysbench-workloads <list>  oltp_read_write,oltp_point_select
       --host <host>          Shared server host (default 127.0.0.1)
+      --primary <name>       anydbd endpoint compared first (anydbd or anydbd-mariadb)
       --db <name>            Override database name for both targets
       --user <name>          Override login user for both targets
       --password <pass>      Override login password for both targets
       --anydb-port <port>    anydbd wire port (default 5432)
+      --mariadb-port <port>  anydbd MariaDB wire port (default 3306)
       --anydb-db <name>      anydbd database name (default anydb)
+      --mariadb-db <name>    anydbd MariaDB database name (default anydb)
       --anydb-user <name>    anydbd login user (default anydb)
+      --mariadb-user <name>  anydbd MariaDB login user (default anydb)
       --anydb-password <pw>  anydbd login password (default secret)
+      --mariadb-password <pw>  anydbd MariaDB login password (default secret)
       --tidb-port <port>     tidb-server wire port (default 14000)
       --tidb-db <name>       tidb-server database name (default test)
       --tidb-user <name>     tidb-server login user (default root)
       --tidb-password <pw>   tidb-server login password (default empty)
       --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
+      --anydb-mariadb-cmd <cmd>  Spawn and stop the MariaDB anydbd listener
       --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
 ";
 
@@ -184,31 +190,50 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
         cli.tpcc.host = value.clone();
         cli.sys.host = value;
       }
+      "--primary" => {
+        let value = take_value(&raw_li, &mut idx, arg)?;
+        let target = Target::parse(&value)
+          .filter(|target| target.is_anydb())
+          .ok_or_else(|| format!("{arg}: expected anydbd or anydbd-mariadb, got {value}"))?;
+        cli.tpcc.primary = target;
+        cli.sys.primary = target;
+      }
       "--db" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.anydb_db = value.clone();
+        cli.tpcc.mariadb_db = value.clone();
         cli.tpcc.tidb_db = value.clone();
         cli.sys.anydb_db = value.clone();
+        cli.sys.mariadb_db = value.clone();
         cli.sys.tidb_db = value;
       }
       "--user" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.anydb_user = value.clone();
+        cli.tpcc.mariadb_user = value.clone();
         cli.tpcc.tidb_user = value.clone();
         cli.sys.anydb_user = value.clone();
+        cli.sys.mariadb_user = value.clone();
         cli.sys.tidb_user = value;
       }
       "--password" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.anydb_password = value.clone();
+        cli.tpcc.mariadb_password = value.clone();
         cli.tpcc.tidb_password = value.clone();
         cli.sys.anydb_password = value.clone();
+        cli.sys.mariadb_password = value.clone();
         cli.sys.tidb_password = value;
       }
       "--anydb-port" => {
         let port: u16 = parse_value(&take_value(&raw_li, &mut idx, arg)?, arg)?;
         cli.tpcc.anydb_port = port;
         cli.sys.anydb_port = port;
+      }
+      "--mariadb-port" => {
+        let port: u16 = parse_value(&take_value(&raw_li, &mut idx, arg)?, arg)?;
+        cli.tpcc.mariadb_port = port;
+        cli.sys.mariadb_port = port;
       }
       "--tidb-port" => {
         let port: u16 = parse_value(&take_value(&raw_li, &mut idx, arg)?, arg)?;
@@ -220,15 +245,30 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
         cli.tpcc.anydb_db = value.clone();
         cli.sys.anydb_db = value;
       }
+      "--mariadb-db" => {
+        let value = take_value(&raw_li, &mut idx, arg)?;
+        cli.tpcc.mariadb_db = value.clone();
+        cli.sys.mariadb_db = value;
+      }
       "--anydb-user" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.anydb_user = value.clone();
         cli.sys.anydb_user = value;
       }
+      "--mariadb-user" => {
+        let value = take_value(&raw_li, &mut idx, arg)?;
+        cli.tpcc.mariadb_user = value.clone();
+        cli.sys.mariadb_user = value;
+      }
       "--anydb-password" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.anydb_password = value.clone();
         cli.sys.anydb_password = value;
+      }
+      "--mariadb-password" => {
+        let value = take_value(&raw_li, &mut idx, arg)?;
+        cli.tpcc.mariadb_password = value.clone();
+        cli.sys.mariadb_password = value;
       }
       "--tidb-db" => {
         let value = take_value(&raw_li, &mut idx, arg)?;
@@ -247,6 +287,10 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
       }
       "--anydbd-cmd" => cli.server_cmd_li.push(ServerCmd {
         target: Target::AnyDb,
+        cmd: take_value(&raw_li, &mut idx, arg)?,
+      }),
+      "--anydb-mariadb-cmd" => cli.server_cmd_li.push(ServerCmd {
+        target: Target::AnyDbMariaDb,
         cmd: take_value(&raw_li, &mut idx, arg)?,
       }),
       "--tidb-cmd" => cli.server_cmd_li.push(ServerCmd {

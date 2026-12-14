@@ -15,7 +15,7 @@ pub(crate) fn pair_push<Sample, R: PairReport<Sample>>(
   sample: Sample,
   report: &mut R,
 ) -> Result<(), String> {
-  if target == Target::AnyDb {
+  if target.is_anydb() {
     *pending = Some(sample);
     return Ok(());
   }

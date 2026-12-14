@@ -175,7 +175,7 @@ impl YcsbReport {
   /// Returns an input error when the samples come from different workloads or
   /// thread counts, or when the target order is reversed.
   pub fn push_pair(&mut self, anydb: Sample, tidb: Sample) -> Result<()> {
-    if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+    if !anydb.target.is_anydb() || tidb.target != Target::TiDb {
       return Err(Error::Input(String::from(
         "pair must hold the anydbd sample first and the tidb-server sample second",
       )));

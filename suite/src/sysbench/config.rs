@@ -60,6 +60,8 @@ const CONNECTION_PREFIX_LI: [&str; 3] = ["--db-driver=", "--pgsql-", "--mysql-"]
 /// Every parameter both targets share.
 #[derive(Debug, Clone)]
 pub struct SysConfig {
+  /// AnyDB endpoint compared first; either PostgreSQL or MariaDB.
+  pub primary: Target,
   /// `sysbench` binary.
   pub sysbench: PathBuf,
   /// Directory holding `oltp_read_write.lua` and `oltp_point_select.lua`.
@@ -68,14 +70,22 @@ pub struct SysConfig {
   pub host: String,
   /// `anydbd` wire port.
   pub anydb_port: u16,
+  /// `anydbd` MariaDB wire port.
+  pub mariadb_port: u16,
   /// `tidb-server` wire port.
   pub tidb_port: u16,
   /// `anydbd` database name.
   pub anydb_db: String,
+  /// `anydbd` MariaDB database name.
+  pub mariadb_db: String,
   /// `anydbd` login user.
   pub anydb_user: String,
+  /// `anydbd` MariaDB login user.
+  pub mariadb_user: String,
   /// `anydbd` login password.
   pub anydb_password: String,
+  /// `anydbd` MariaDB login password.
+  pub mariadb_password: String,
   /// `tidb-server` database name.
   pub tidb_db: String,
   /// `tidb-server` login user.
@@ -101,14 +111,19 @@ impl SysConfig {
   #[must_use]
   pub fn smoke() -> Self {
     Self {
+      primary: Target::AnyDb,
       sysbench: PathBuf::from(DEFAULT_SYSBENCH),
       lua_dir: PathBuf::from(DEFAULT_SYSBENCH_LUA_DIR),
       host: String::from(DEFAULT_HOST),
       anydb_port: Target::AnyDb.port(),
+      mariadb_port: Target::AnyDbMariaDb.port(),
       tidb_port: Target::TiDb.port(),
       anydb_db: String::from(DEFAULT_ANYDB_DB),
+      mariadb_db: String::from(DEFAULT_ANYDB_DB),
       anydb_user: String::from(DEFAULT_ANYDB_USER),
+      mariadb_user: String::from(DEFAULT_ANYDB_USER),
       anydb_password: String::from(DEFAULT_ANYDB_PASSWORD),
+      mariadb_password: String::from(DEFAULT_ANYDB_PASSWORD),
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
@@ -138,6 +153,7 @@ impl SysConfig {
   pub const fn port(&self, target: Target) -> u16 {
     match target {
       Target::AnyDb => self.anydb_port,
+      Target::AnyDbMariaDb => self.mariadb_port,
       Target::TiDb => self.tidb_port,
     }
   }
@@ -147,6 +163,7 @@ impl SysConfig {
   pub fn db(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_db,
+      Target::AnyDbMariaDb => &self.mariadb_db,
       Target::TiDb => &self.tidb_db,
     }
   }
@@ -156,6 +173,7 @@ impl SysConfig {
   pub fn user(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_user,
+      Target::AnyDbMariaDb => &self.mariadb_user,
       Target::TiDb => &self.tidb_user,
     }
   }
@@ -165,8 +183,15 @@ impl SysConfig {
   pub fn password(&self, target: Target) -> &str {
     match target {
       Target::AnyDb => &self.anydb_password,
+      Target::AnyDbMariaDb => &self.mariadb_password,
       Target::TiDb => &self.tidb_password,
     }
+  }
+
+  /// Compared endpoint pair, AnyDB first and TiDB second.
+  #[inline]
+  pub const fn pair(&self) -> [Target; 2] {
+    [self.primary, Target::TiDb]
   }
 
   /// Rejects parameters that would make the comparison meaningless.
@@ -179,13 +204,20 @@ impl SysConfig {
     for (name, value) in [
       ("host", self.host.as_str()),
       ("anydb_db", self.anydb_db.as_str()),
+      ("mariadb_db", self.mariadb_db.as_str()),
       ("anydb_user", self.anydb_user.as_str()),
+      ("mariadb_user", self.mariadb_user.as_str()),
       ("tidb_db", self.tidb_db.as_str()),
       ("tidb_user", self.tidb_user.as_str()),
     ] {
       if value.is_empty() {
         return Err(Error::Input(format!("{name} must not be empty")));
       }
+    }
+    if !self.primary.is_anydb() {
+      return Err(Error::Input(String::from(
+        "primary must be an anydbd PostgreSQL or MariaDB endpoint",
+      )));
     }
     if self.table_cnt == 0 || self.table_size == 0 {
       return Err(Error::Input(String::from(
@@ -375,18 +407,19 @@ impl SysPlan {
   #[must_use]
   pub fn invocation_li(&self) -> Vec<SysInvocation> {
     let config = &self.config;
+    let pair = config.pair();
     let per_workload = config.phase_count();
     let mut out_li =
-      Vec::with_capacity(Target::LIST.len() * 2 + self.workload_li.len() * per_workload);
+      Vec::with_capacity(pair.len() * 2 + self.workload_li.len() * per_workload);
     for phase in [Phase::Cleanup, Phase::Prepare] {
-      for target in Target::LIST {
+      for target in pair {
         out_li.push(self.invocation(target, self.workload_li[0], phase, config.load_thread_cnt));
       }
     }
     for &workload in &self.workload_li {
       for &thread_cnt in &config.thread_li {
         for phase in [Phase::WarmUp, Phase::Run] {
-          for target in Target::LIST {
+          for target in pair {
             out_li.push(self.invocation(target, workload, phase, thread_cnt));
           }
         }
@@ -408,7 +441,7 @@ impl SysPlan {
       return Err(Error::Input(String::from("unpaired plan invocation")));
     }
     for [anydb, tidb] in pair_li {
-      if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+      if anydb.target != self.config.primary || tidb.target != Target::TiDb {
         return Err(Error::Input(String::from(
           "plan pair target order mismatch",
         )));
@@ -513,7 +546,7 @@ impl SysConfig {
   /// Invocation count of one workload across every thread count.
   #[inline]
   const fn phase_count(&self) -> usize {
-    self.thread_li.len() * 2 * Target::LIST.len()
+    self.thread_li.len() * 2 * self.pair().len()
   }
 }
 

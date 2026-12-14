@@ -29,21 +29,28 @@ Options:
       --operationcount <n>   Measured operations per invocation
       --warmup <sec>         Warm-up seconds excluded from histograms
       --host <host>          Shared server host (default 127.0.0.1)
+      --primary <name>       anydbd endpoint compared first (anydbd or anydbd-mariadb)
       --db <name>            Override database name for both targets
       --user <name>          Override login user for both targets
       --password <pass>      Override login password for both targets
       --anydb-port <port>    anydbd wire port (default 5432)
+      --mariadb-port <port>  anydbd MariaDB wire port (default 3306)
       --anydb-db <name>      anydbd database name (default anydb)
+      --mariadb-db <name>    anydbd MariaDB database name (default anydb)
       --anydb-user <name>    anydbd login user (default anydb)
+      --mariadb-user <name>  anydbd MariaDB login user (default anydb)
       --anydb-password <pw>  anydbd login password (default secret)
+      --mariadb-password <pw>  anydbd MariaDB login password (default secret)
       --tidb-port <port>     tidb-server wire port (default 14000)
       --tidb-db <name>       tidb-server database name (default test)
       --tidb-user <name>     tidb-server login user (default root)
       --tidb-password <pw>   tidb-server login password (default empty)
       --table <name>         Benchmark table name (default usertable)
       --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
+      --anydb-mariadb-cmd <cmd>  Spawn and stop the MariaDB anydbd listener
       --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
       --anydbd-pid <pid>     Existing anydbd PID for --flamegraph
+      --anydb-mariadb-pid <pid>  Existing MariaDB anydbd PID for --flamegraph
       --tidb-pid <pid>       Existing tidb-server PID for --flamegraph
       --flamegraph <mode>    off, anydbd, tidb, or both (default off)
 ";
@@ -77,7 +84,7 @@ impl FlameMode {
   pub(super) fn covers(self, target: Target) -> bool {
     match self {
       Self::Off => false,
-      Self::AnyDb => target == Target::AnyDb,
+      Self::AnyDb => target.is_anydb(),
       Self::TiDb => target == Target::TiDb,
       Self::Both => true,
     }
@@ -179,30 +186,46 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       }
       "--warmup" => cli.config.warmup_s = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?,
       "--host" => cli.config.host = take_value(&raw_li, &mut idx, arg)?,
+      "--primary" => {
+        let value = take_value(&raw_li, &mut idx, arg)?;
+        let target = Target::parse(&value)
+          .filter(|target| target.is_anydb())
+          .ok_or_else(|| format!("{arg}: expected anydbd or anydbd-mariadb, got {value}"))?;
+        cli.config.primary = target;
+      }
       "--db" => {
         let val = take_value(&raw_li, &mut idx, arg)?;
         cli.config.anydb_db = val.clone();
+        cli.config.mariadb_db = val.clone();
         cli.config.tidb_db = val;
       }
       "--user" => {
         let val = take_value(&raw_li, &mut idx, arg)?;
         cli.config.anydb_user = val.clone();
+        cli.config.mariadb_user = val.clone();
         cli.config.tidb_user = val;
       }
       "--password" => {
         let val = take_value(&raw_li, &mut idx, arg)?;
         cli.config.anydb_password = val.clone();
+        cli.config.mariadb_password = val.clone();
         cli.config.tidb_password = val;
       }
       "--anydb-db" => cli.config.anydb_db = take_value(&raw_li, &mut idx, arg)?,
+      "--mariadb-db" => cli.config.mariadb_db = take_value(&raw_li, &mut idx, arg)?,
       "--anydb-user" => cli.config.anydb_user = take_value(&raw_li, &mut idx, arg)?,
+      "--mariadb-user" => cli.config.mariadb_user = take_value(&raw_li, &mut idx, arg)?,
       "--anydb-password" => cli.config.anydb_password = take_value(&raw_li, &mut idx, arg)?,
+      "--mariadb-password" => cli.config.mariadb_password = take_value(&raw_li, &mut idx, arg)?,
       "--tidb-db" => cli.config.tidb_db = take_value(&raw_li, &mut idx, arg)?,
       "--tidb-user" => cli.config.tidb_user = take_value(&raw_li, &mut idx, arg)?,
       "--tidb-password" => cli.config.tidb_password = take_value(&raw_li, &mut idx, arg)?,
       "--table" => cli.config.table = take_value(&raw_li, &mut idx, arg)?,
       "--anydb-port" => {
         cli.config.anydb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
+      }
+      "--mariadb-port" => {
+        cli.config.mariadb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
       }
       "--tidb-port" => {
         cli.config.tidb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
@@ -211,12 +234,20 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
         target: Target::AnyDb,
         cmd: take_value(&raw_li, &mut idx, arg)?,
       }),
+      "--anydb-mariadb-cmd" => cli.server_cmd_li.push(ServerCmd {
+        target: Target::AnyDbMariaDb,
+        cmd: take_value(&raw_li, &mut idx, arg)?,
+      }),
       "--tidb-cmd" => cli.server_cmd_li.push(ServerCmd {
         target: Target::TiDb,
         cmd: take_value(&raw_li, &mut idx, arg)?,
       }),
       "--anydbd-pid" => cli.server_pid_li.push((
         Target::AnyDb,
+        parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
+      )),
+      "--anydb-mariadb-pid" => cli.server_pid_li.push((
+        Target::AnyDbMariaDb,
         parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
       )),
       "--tidb-pid" => cli.server_pid_li.push((

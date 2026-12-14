@@ -2,7 +2,6 @@
 //! assembly.
 
 use anydb_bench::{
-  target::Target,
   tpcc::{
     Phase as TpccPhase, TpccCheck, TpccInvocation, TpccMeasurement, TpccParam, TpccPlan,
     TpccReport, TpccSample, check::failure_line_li,
@@ -100,7 +99,7 @@ pub(crate) async fn run_tpcc(
     report.pair_cnt() == expected,
     format!("{} of {expected} pairs", report.pair_cnt()),
   );
-  let expected_check = config.warehouse_li.len() * Target::LIST.len();
+  let expected_check = config.warehouse_li.len() * config.pair().len();
   let check_cnt = report
     .check_li
     .iter()

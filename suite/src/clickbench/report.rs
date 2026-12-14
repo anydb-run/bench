@@ -114,7 +114,7 @@ impl ClickBenchReport {
   /// Returns an input error for a reversed target order or mismatched query
   /// numbers.
   pub fn push_pair(&mut self, anydb: ClickBenchSample, tidb: ClickBenchSample) -> Result<()> {
-    if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+    if !anydb.target.is_anydb() || tidb.target != Target::TiDb {
       return Err(Error::Input(String::from(
         "pair must hold the anydbd sample first and the tidb-server sample second",
       )));

@@ -107,7 +107,7 @@ impl TpchReport {
   ///
   /// Returns an input error for a reversed target order.
   pub fn push_pair(&mut self, anydb: TpchRun<'_>, tidb: TpchRun<'_>) -> Result<()> {
-    if anydb.target != Target::AnyDb || tidb.target != Target::TiDb {
+    if !anydb.target.is_anydb() || tidb.target != Target::TiDb {
       return Err(Error::Input(String::from(
         "pair must hold the anydbd run first and the tidb-server run second",
       )));

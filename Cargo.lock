@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_autoid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
@@ -67,11 +67,10 @@ dependencies = [
 
 [[package]]
 name = "anydb_base"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "anydb_int",
  "bigdecimal",
- "coarsetime",
  "crc32fast",
  "fastrand",
  "getrandom 0.4.4",
@@ -140,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_catalog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_cdc",
@@ -162,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_cdc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_engine_spi",
@@ -188,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_ddl"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_autoid",
  "anydb_base",
@@ -211,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_engine_spi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "hio",
@@ -256,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_expr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_fts_core",
@@ -284,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_frame"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crc32fast",
  "lz4_flex",
@@ -294,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_fts"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_autoid",
  "anydb_base",
@@ -309,8 +308,9 @@ dependencies = [
 
 [[package]]
 name = "anydb_fts_core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
+ "anydb_base",
  "hipstr",
  "ihash",
  "itoa",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_grpc"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "anydb_kv_proto",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_index"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_kv"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "anydb_grpc",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_kv_proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "prost",
 ]
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_mariadb_parser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_mariadb_err",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_mariadb_proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_mariadb_err",
@@ -520,7 +520,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_net"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "anydb_base",
  "anydb_engine_spi",
@@ -528,7 +528,6 @@ dependencies = [
  "hipstr",
  "ihash",
  "log",
- "ring",
  "rustls",
  "rustls-graviola-quic",
  "rustls-pemfile",
@@ -537,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_oracle_err"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_sql_dialect",
@@ -546,7 +545,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_oracle_parser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_oracle_err",
@@ -573,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_oracle_proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_oracle_err",
@@ -637,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_parser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_pg_err",
@@ -652,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_partition"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
@@ -667,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_pg_abi"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "anydb_pg_err",
@@ -775,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_pg_net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "anydb_engine_spi",
@@ -789,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_pg_proto"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "anydb_engine_spi",
@@ -884,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_plpgsql"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_parser",
@@ -899,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_plugin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
@@ -917,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_plugin_spi"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anydb_base",
  "hio_sync",
@@ -960,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_sql_dialect"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "phf",
@@ -968,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_sql_ir"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "hipstr",
@@ -977,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_sql_vm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_sql_dialect",
@@ -988,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
@@ -1029,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_tenant"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
@@ -1062,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "anydb_tuple"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anydb_base",
  "smallvec",
@@ -1366,17 +1365,6 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
-
-[[package]]
-name = "coarsetime"
-version = "0.1.39"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fac4e93cbc186356a9c9ba9e78f934bf370c92c1ec80969b32687c192928b41"
-dependencies = [
- "libc",
- "wasix",
- "wasm-bindgen",
-]
 
 [[package]]
 name = "const-oid"
@@ -3378,15 +3366,6 @@ name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
-
-[[package]]
-name = "wasix"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae86f02046da16a333a9129d31451423e1657737ecdafed4193838a5f54c5cfe"
-dependencies = [
- "wasi",
-]
 
 [[package]]
 name = "wasm-bindgen"
