@@ -4,6 +4,7 @@
 # cluster in docker-compose.yml, so both stacks can run at the same time. Each
 # server gets cpus: '8.0' to match anydbd's worker_core_cnt: 8.
 #
+#   (cd ../docker && docker compose -f image/compose.yaml build)
 #   docker compose --env-file docker/.env -f docker/docker-compose.valkey.yml up -d
 #   ./docker/wait_valkey_ready.sh
 #   ../anydb/target/release/anydbd -c docker/anydb-valkey.nt
@@ -12,7 +13,7 @@ name: anydb-bench-valkey
 
 services:
   pd:
-    image: pingcap/pd:${PD_TAG:-v9.0.0-beta.1}
+    image: anydb/pd:${PD_TAG}
     container_name: anydb-bench-valkey-pd
     restart: 'no'
     network_mode: host
@@ -27,10 +28,10 @@ services:
       - --config=/pd.toml
     volumes:
       - ./pd.toml:/pd.toml:ro
-      - valkey_pd_data:/pd-data
+      - valkey_pd_pre2:/pd-data
 
   tikv:
-    image: pingcap/tikv:${TIKV_TAG:-v9.0.0-beta.1}
+    image: anydb/tikv:${TIKV_TAG}
     container_name: anydb-bench-valkey-tikv
     restart: 'no'
     network_mode: host
@@ -39,13 +40,14 @@ services:
       - pd
     command:
       - --config=/tikv.toml
+      - --data-dir=/tikv-data
       - --addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
       - --advertise-addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
       - --status-addr=127.0.0.1:${VALKEY_TIKV_STATUS_PORT:-22080}
       - --pd-endpoints=127.0.0.1:${VALKEY_PD_PORT:-22379}
     volumes:
       - ./tikv.toml:/tikv.toml:ro
-      - valkey_tikv_data:/tikv-data
+      - valkey_tikv_pre2:/tikv-data
 
   valkey:
     image: valkey/valkey:9.2.1
@@ -88,5 +90,5 @@ services:
       - '${VALKEY_PASSWORD:-anydb-bench}'
 
 volumes:
-  valkey_pd_data:
-  valkey_tikv_data:
+  valkey_pd_pre2:
+  valkey_tikv_pre2:

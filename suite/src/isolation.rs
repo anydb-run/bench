@@ -535,8 +535,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     && point_b.min() == 50
     && a_after == 100
     && b_after == 50
-    && GcCoordinator::validate_service_id(gc_id_a, coord_a.service_id())
-    && !GcCoordinator::validate_service_id(gc_id_b, coord_a.service_id());
+    && GcCoordinator::validate_service_id(gc_id_a, coord_a.service_id()).is_ok()
+    && GcCoordinator::validate_service_id(gc_id_b, coord_a.service_id()).is_err();
   let gc_safe_point_pair = (a_after, b_after);
 
   let resolve = resolve_hist.summary();

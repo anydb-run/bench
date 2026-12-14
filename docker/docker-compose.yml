@@ -5,6 +5,7 @@
 # hostname resolution or NAT.
 #
 # Start the cluster and wait for readiness:
+#   (cd ../docker && docker compose -f image/compose.yaml build)
 #   docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
 #   ./docker/wait_ready.sh
 #
@@ -17,7 +18,7 @@ name: anydb-bench
 
 services:
   pd:
-    image: pingcap/pd:${PD_TAG}
+    image: anydb/pd:${PD_TAG}
     container_name: anydb-bench-pd
     restart: unless-stopped
     network_mode: host
@@ -32,10 +33,10 @@ services:
       - --config=/pd.toml
     volumes:
       - ./pd.toml:/pd.toml:ro
-      - pd_data:/pd-data
+      - pd_pre2:/pd-data
 
   tikv:
-    image: pingcap/tikv:${TIKV_TAG}
+    image: anydb/tikv:${TIKV_TAG}
     container_name: anydb-bench-tikv
     restart: unless-stopped
     network_mode: host
@@ -43,13 +44,14 @@ services:
       - pd
     command:
       - --config=/tikv.toml
+      - --data-dir=/tikv-data
       - --addr=127.0.0.1:${TIKV_PORT}
       - --advertise-addr=127.0.0.1:${TIKV_PORT}
       - --status-addr=127.0.0.1:${TIKV_STATUS_PORT}
       - --pd-endpoints=127.0.0.1:${PD_PORT}
     volumes:
       - ./tikv.toml:/tikv.toml:ro
-      - tikv_data:/tikv-data
+      - tikv_pre2:/tikv-data
 
   tidb:
     image: pingcap/tidb:${TIDB_TAG}
@@ -75,5 +77,5 @@ services:
       - ./tidb.toml:/tidb.toml:ro
 
 volumes:
-  pd_data:
-  tikv_data:
+  pd_pre2:
+  tikv_pre2:

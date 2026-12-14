@@ -20,8 +20,8 @@ use anydb_bench::{
       perf_sample_ok,
     },
     plan::{
-      BATCH_MAX, BuildRecord, FIXED_IMAGE_TAG, FULL_CONTAINER_KEY_CNT, IDLE_CONN_MAX, ImageRecord,
-      OP_CNT_MAX, SAMPLE_KEY_MAX, ValkeyConfig, binary_profile, read_inline_value_max_byte,
+      BATCH_MAX, BuildRecord, FULL_CONTAINER_KEY_CNT, IDLE_CONN_MAX, ImageRecord, OP_CNT_MAX,
+      PD_TAG, SAMPLE_KEY_MAX, TIKV_TAG, ValkeyConfig, binary_profile, read_inline_value_max_byte,
       record_crosses_inline, require_fixed_image_tag, require_release,
     },
     report::{InvariantRow, MemtierRow, ReportParam, ValkeyReport, YcsbRow},
@@ -140,8 +140,8 @@ fn build() -> BuildRecord {
 /// Image facts of a fixed baseline cluster.
 fn image() -> ImageRecord {
   ImageRecord {
-    pd_tag: String::from(FIXED_IMAGE_TAG),
-    tikv_tag: String::from(FIXED_IMAGE_TAG),
+    pd_tag: String::from(PD_TAG),
+    tikv_tag: String::from(TIKV_TAG),
     valkey_image: String::from("valkey/valkey:9.2.1"),
     kvrocks_image: String::from("apache/kvrocks:2.17.0"),
     valkey_digest: String::from("valkey@sha256:1"),
@@ -448,7 +448,7 @@ fn report_projects_memtier_ycsb_invariant_and_idle_budget() -> TestResult {
   assert_eq!(json["build_profile"].as_str(), Some("release"));
   assert_eq!(json["binary_sha256"].as_str(), Some("deadbeef"));
   assert_eq!(json["git_status_clean"].as_bool(), Some(true));
-  assert_eq!(json["pd_tag"].as_str(), Some(FIXED_IMAGE_TAG));
+  assert_eq!(json["pd_tag"].as_str(), Some(PD_TAG));
   assert_eq!(json["valkey_digest"].as_str(), Some("valkey@sha256:1"));
   assert_eq!(json["inline_max_byte"].as_u64(), Some(1_024));
   assert_eq!(
@@ -651,7 +651,7 @@ fn baseline_rejects_a_reduced_or_smoke_plan() {
   .expect("plan");
   assert!(
     plan
-      .baseline_parity(&baseline_option(), FIXED_IMAGE_TAG, FIXED_IMAGE_TAG)
+      .baseline_parity(&baseline_option(), PD_TAG, TIKV_TAG)
       .is_ok()
   );
   for (is_smoke, skip_ycsb, flame_anydb) in [
@@ -665,11 +665,7 @@ fn baseline_rejects_a_reduced_or_smoke_plan() {
       flame_anydb,
       ..baseline_option()
     };
-    assert!(
-      plan
-        .baseline_parity(&opt, FIXED_IMAGE_TAG, FIXED_IMAGE_TAG)
-        .is_err()
-    );
+    assert!(plan.baseline_parity(&opt, PD_TAG, TIKV_TAG).is_err());
   }
   let err = require_fixed_image_tag("PD_TAG", "nightly").expect_err("nightly must fail");
   assert!(err.to_string().contains("nightly"), "{err}");

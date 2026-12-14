@@ -6,7 +6,7 @@
 
 ## 环境
 
-- 主机 32 逻辑核，TiKV / PD / TiDB 均使用 `v9.0.0-beta.1` 镜像。
+- 历史结果的主机为 32 逻辑核，TiKV / PD / TiDB 均使用 `v9.0.0-beta.1` 镜像。
 - 容器使用主机网络，端口：PD `12379/12380`，TiKV `12060/12080`，TiDB `14000/10080`。
 - AnyDB `worker_core_cnt = 8`；TiDB `max-procs = 8` 且容器 CPU 配额 `8.0`。
 - TiKV 关闭内存引擎，`storage.api-version = 2` 且 `enable-ttl = true`。
@@ -73,7 +73,7 @@ perf report --stdio --no-children -g folded
 生成条件：
 
 - `anydbd` 必须位于 `target/release/`，报告记录二进制 SHA-256、文件大小、`git rev-parse HEAD` 与 `git status --porcelain`。
-- `PD_TAG` 与 `TIKV_TAG` 固定为 `v9.0.0-beta.1`，镜像实际 digest 写入报告。
+- PD 和 TiKV 的构建定义在 `../docker/image/compose.yaml`，报告记录 `docker/.env` 中的标签。当前镜像摘要仅覆盖 Valkey 和 Kvrocks。核验自建镜像时比对运行容器的镜像 ID 与镜像的 `org.opencontainers.image.revision`。
 - 尺寸与 `ValkeyConfig::full()` 逐字段一致；memtier 连接数必须保留 `1` 与 `16`，go-ycsb 线程数必须保留 `8` 与 `16`，实测集合与计划集合完全相等。
 - 记录布局必须越过内联上限，`valkey.inline_value_max_byte` 由 `docker/anydb-valkey.nt` 单一来源提供。
 - 分块字符串在 1025、65536、65537 字节上执行写读、批量读、范围读与追加并逐字节校验。
@@ -85,7 +85,7 @@ perf report --stdio --no-children -g folded
 
 ```bash
 cd bench
-PD_TAG=v9.0.0-beta.1 TIKV_TAG=v9.0.0-beta.1 \
+PD_TAG=v9.0.0-beta.2.pre-c546b9c TIKV_TAG=v9.0.0-beta.2.pre-423f4d2 \
   cargo run --release -p anydb_bench --bin valkey_bench -- \
   --out baseline/valkey-8core --flamegraph anydbd
 ```

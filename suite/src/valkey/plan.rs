@@ -109,7 +109,9 @@ pub const GO_YCSB_FIELD_OVERHEAD_BYTE: u64 = 16;
 /// anydbd configuration shared by the benchmark and the daemon.
 pub const SERVER_CONFIG_FILE: &str = "docker/anydb-valkey.nt";
 /// Fixed PD and TiKV release required of a published baseline.
-pub const FIXED_IMAGE_TAG: &str = "v9.0.0-beta.1";
+pub const PD_TAG: &str = "v9.0.0-beta.2.pre-c546b9c";
+/// TiKV release and source revision of the benchmark image.
+pub const TIKV_TAG: &str = "v9.0.0-beta.2.pre-423f4d2";
 /// Official Valkey image of the comparison cluster.
 pub const VALKEY_IMAGE: &str = "valkey/valkey:9.2.1";
 /// Kvrocks image of the comparison cluster.
@@ -537,11 +539,16 @@ pub fn record_crosses_inline(field_cnt: u64, field_len: u64, inline_max_byte: u6
 ///
 /// Returns an input error naming the variable and the rejected tag.
 pub fn require_fixed_image_tag(label: &str, tag: &str) -> Result<()> {
-  if tag == FIXED_IMAGE_TAG {
+  let expected = match label {
+    "PD_TAG" => PD_TAG,
+    "TIKV_TAG" => TIKV_TAG,
+    _ => return Err(Error::Input(format!("unknown image tag label {label}"))),
+  };
+  if tag == expected {
     return Ok(());
   }
   Err(Error::Input(format!(
-    "baseline requires {label}={FIXED_IMAGE_TAG}, got {tag}"
+    "baseline requires {label}={expected}, got {tag}"
   )))
 }
 

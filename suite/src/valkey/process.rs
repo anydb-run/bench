@@ -25,8 +25,8 @@ use hio_trait::PathView;
 use super::{
   invocation::{BaselineOption, Plan},
   plan::{
-    BuildRecord, DEFAULT_GO_YCSB_SRC, DEFAULT_MEMTIER_SRC, ImageRecord, SERVER_CONFIG_FILE,
-    binary_profile, read_inline_value_max_byte, require_release, shell_quote,
+    BuildRecord, DEFAULT_GO_YCSB_SRC, DEFAULT_MEMTIER_SRC, ImageRecord, PD_TAG, SERVER_CONFIG_FILE,
+    TIKV_TAG, binary_profile, read_inline_value_max_byte, require_release, shell_quote,
   },
   report::ValkeyReport,
   run::{
@@ -374,10 +374,6 @@ const SERVER_START_ATTEMPT_CNT: u32 = 3;
 const SERVER_START_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Grace period between `SIGTERM` and `SIGKILL` on a child.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Fallback PD image tag of the checked-in Compose environment file.
-const DEFAULT_PD_TAG: &str = "v9.0.0-beta.1";
-/// Fallback TiKV image tag of the checked-in Compose environment file.
-const DEFAULT_TIKV_TAG: &str = "v9.0.0-beta.1";
 
 /// Facts that must be fixed before any measurement starts.
 pub(super) struct Gate {
@@ -402,8 +398,8 @@ pub(super) async fn prepare_gate(
   let is_baseline = is_baseline_path(&base);
   let inline_max_byte = read_inline_value_max_byte(Path::new(SERVER_CONFIG_FILE))
     .map_err(|err| format!("baseline_rejected: {err}"))?;
-  let pd_tag = env::var("PD_TAG").unwrap_or_else(|_| String::from(DEFAULT_PD_TAG));
-  let tikv_tag = env::var("TIKV_TAG").unwrap_or_else(|_| String::from(DEFAULT_TIKV_TAG));
+  let pd_tag = env::var("PD_TAG").unwrap_or_else(|_| String::from(PD_TAG));
+  let tikv_tag = env::var("TIKV_TAG").unwrap_or_else(|_| String::from(TIKV_TAG));
   if is_baseline {
     plan
       .baseline_parity(
