@@ -33,7 +33,7 @@ services:
       - --config=/pd.toml
     volumes:
       - ./pd.toml:/pd.toml:ro
-      - pd_pre2:/pd-data
+      - pd_master:/pd-data
 
   tikv:
     image: anydb/tikv:${TIKV_TAG}
@@ -51,10 +51,10 @@ services:
       - --pd-endpoints=127.0.0.1:${PD_PORT}
     volumes:
       - ./tikv.toml:/tikv.toml:ro
-      - tikv_pre2:/tikv-data
+      - tikv_master:/tikv-data
 
   tidb:
-    image: pingcap/tidb:${TIDB_TAG}
+    image: anydb/tidb:${TIDB_TAG}
     container_name: anydb-bench-tidb
     restart: unless-stopped
     network_mode: host
@@ -77,5 +77,5 @@ services:
       - ./tidb.toml:/tidb.toml:ro
 
 volumes:
-  pd_pre2:
-  tikv_pre2:
+  pd_master:
+  tikv_master:

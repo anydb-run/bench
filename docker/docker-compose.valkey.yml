@@ -28,7 +28,7 @@ services:
       - --config=/pd.toml
     volumes:
       - ./pd.toml:/pd.toml:ro
-      - valkey_pd_pre2:/pd-data
+      - valkey_pd_master:/pd-data
 
   tikv:
     image: anydb/tikv:${TIKV_TAG}
@@ -47,7 +47,7 @@ services:
       - --pd-endpoints=127.0.0.1:${VALKEY_PD_PORT:-22379}
     volumes:
       - ./tikv.toml:/tikv.toml:ro
-      - valkey_tikv_pre2:/tikv-data
+      - valkey_tikv_master:/tikv-data
 
   valkey:
     image: valkey/valkey:9.2.1
@@ -90,5 +90,5 @@ services:
       - '${VALKEY_PASSWORD:-anydb-bench}'
 
 volumes:
-  valkey_pd_pre2:
-  valkey_tikv_pre2:
+  valkey_pd_master:
+  valkey_tikv_master:
