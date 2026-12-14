@@ -109,7 +109,7 @@ pub const GO_YCSB_FIELD_OVERHEAD_BYTE: u64 = 16;
 /// anydbd configuration shared by the benchmark and the daemon.
 pub const SERVER_CONFIG_FILE: &str = "docker/anydb-valkey.nt";
 /// Fixed PD and TiKV release required of a published baseline.
-pub const PD_TAG: &str = "master-9bb55e9acb1e";
+pub const PD_TAG: &str = "master-9bb55e9acb1e-nextgen";
 /// TiKV release and source revision of the benchmark image.
 pub const TIKV_TAG: &str = "master-f259d419080a";
 /// Official Valkey image of the comparison cluster.
