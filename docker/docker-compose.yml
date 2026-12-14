@@ -10,6 +10,8 @@
 #
 # Then start anydbd against the same PD endpoint:
 #   ../anydb/target/release/anydbd -c docker/anydb.nt
+# For the MariaDB wire-protocol comparison, use the MariaDB-only listener:
+#   ../anydb/target/release/anydbd -c docker/anydb-mariadb.nt
 
 name: anydb-bench
 

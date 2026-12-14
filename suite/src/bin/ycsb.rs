@@ -5,12 +5,17 @@
 //! cargo run -p anydb_bench --bin ycsb -- --out target/ycsb --keep
 //! cargo run -p anydb_bench --bin ycsb -- \
 //!   --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' --flamegraph anydbd
+//! cargo run -p anydb_bench --bin ycsb -- \
+//!   --primary anydbd-mariadb \
+//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd -c docker/anydb-mariadb.nt'
 //! ```
 //!
 //! Both servers must already listen on their configured ports, or be supplied
-//! as `--anydbd-cmd` / `--tidb-cmd`. The runner owns the children it starts,
-//! stops them before it exits, and removes its temporary directory unless
-//! `--keep` is set. `--flamegraph` records the selected server with
+//! as `--anydbd-cmd` / `--anydb-mariadb-cmd` / `--tidb-cmd`. `--primary`
+//! selects the AnyDB PostgreSQL or MariaDB listener, so the MariaDB run
+//! compares both sides over the MySQL wire protocol. The runner owns the
+//! children it starts, stops them before it exits, and removes its temporary
+//! directory unless `--keep` is set. `--flamegraph` records the selected server with
 //! `perf record -F 99 -e cpu-clock:u --call-graph dwarf` around every measured run
 //! and writes the ranked top-20 CPU hotspots next to the report.
 
@@ -114,7 +119,7 @@ impl RunCtx<'_> {
     let perf = if self.flame.covers(inv.target) {
       let server_pid = self.server_pid(inv.target).ok_or_else(|| {
         format!(
-          "--flamegraph needs a running {} pid; pass --anydbd-pid/--tidb-pid or the matching --anydbd-cmd/--tidb-cmd",
+          "--flamegraph needs a running {} pid; pass --anydbd-pid/--anydb-mariadb-pid/--tidb-pid or the matching --anydbd-cmd/--anydb-mariadb-cmd/--tidb-cmd",
           inv.target.name()
         )
       })?;

@@ -16,8 +16,9 @@ pub(crate) const DEFAULT_OUT: &str = "target/tpcc-sysbench-report";
 pub(crate) const USAGE: &str = "\
 Usage: tpcc_sysbench [OPTIONS]
 
-Compare live anydbd (PostgreSQL wire, 5432) against tidb-server (MySQL wire, 14000)
-using identical go-tpc v1.0.12 TPC-C and sysbench 1.0.20 OLTP workloads.
+Compare live anydbd (PostgreSQL wire, 5432) or anydbd-mariadb (MySQL wire, 3306)
+against tidb-server (MySQL wire, 14000) using identical go-tpc v1.0.12 TPC-C and
+sysbench 1.0.20 OLTP workloads.
 
 Options:
   -h, --help                 Show this help message and exit

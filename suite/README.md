@@ -59,10 +59,29 @@ cargo run -p anydb_bench --bin ycsb -- \
 - `--work-dir`：指定临时目录；目录必须不存在，默认在系统临时目录下随机生成。
 - `--anydbd-cmd` / `--tidb-cmd`：由运行器启动并在结束时停止的服务命令；未给出时要求端口已有服务。
 - `--anydbd-pid` / `--tidb-pid`：已有服务的进程号，供采样使用。
+- `--primary`：对比中的 AnyDB 端点，`anydbd`（PostgreSQL，5432）或 `anydbd-mariadb`（MariaDB，3306）；后者让两端都走 MySQL 线协议。
+- `--mariadb-port` / `--mariadb-db` / `--mariadb-user` / `--mariadb-password`：MariaDB 端点的连接参数；`--db`、`--user`、`--password` 会同时覆盖两端。
+- `--anydb-mariadb-cmd` / `--anydb-mariadb-pid`：MariaDB 监听器的拉起命令与已有进程号。
 - `--flamegraph`：`off`、`anydbd`、`tidb` 或 `both`；每次测量执行都用 `perf record -F 99 -g -p` 采样服务端，数据写入 `<基名>.perf/`。
 - `--keep`：保留随机临时目录，默认在结束时删除。
 
 两端只在数据库驱动与连接属性上不同，`recordcount`、`operationcount`、字段宽度、表名、预热时间与每个线程档位完全一致；计划生成与结果解析由 `tests/ycsb.rs` 覆盖。
+
+### MariaDB 线协议对照
+
+`--primary anydbd-mariadb` 让同一个 `anydbd` 进程只启用 MariaDB 监听器，与 `tidb-server` 形成纯 MySQL 线协议对照，排除 PostgreSQL 驱动差异。启动配置使用 `docker/anydb-mariadb.nt`，它复用 `docker/docker-compose.yml` 的 TiKV 9 / PD 集群，并保持 `worker_core_cnt = 8` 与 TiDB 的 `cpus: "8.0"` 对称：
+
+```bash
+../anydb/target/release/anydbd -c docker/anydb-mariadb.nt &
+
+cargo run -p anydb_bench --bin ycsb -- \
+  --primary anydbd-mariadb \
+  --anydb-mariadb-pid <anydbd pid> \
+  --flamegraph anydbd \
+  --out target/ycsb-mariadb
+```
+
+`--anydb-mariadb-cmd '../anydb/target/release/anydbd -c docker/anydb-mariadb.nt'` 可由运行器代管进程生命周期；未给出时要求 3306 已有服务。报告文件名使用 `anydbd-mariadb` 前缀，与 PostgreSQL 结果不会相互覆盖。
 
 ## 对标 tidb-server 的 TPC-C 与 sysbench 运行器
 
@@ -98,8 +117,19 @@ sysbench 先清表并灌入 `sbtest`，再对两个负载逐线程档位执行�
 - `--build-go-tpc` / `--build-sysbench`：先构建对应工具。
 - `--out` / `--work-dir` / `--keep`：报告基名、原始输出的临时目录与保留开关。
 - `--anydbd-cmd` / `--tidb-cmd`：由运行器启动并在结束时停止的服务命令；未给出时要求端口已有服务。
+- `--primary`：`anydbd` 或 `anydbd-mariadb`，同时作用于 TPC-C 与 sysbench 两段。
+- `--mariadb-port` / `--mariadb-db` / `--mariadb-user` / `--mariadb-password` / `--anydb-mariadb-cmd`：MariaDB 监听器的连接参数与拉起命令。
 
 两端只在数据库驱动与连接参数上不同，仓库、线程、表规模、预热与测量窗口完全一致。计划一致性与输出解析由 `tests/tpcc_sysbench.rs` 覆盖。
+
+MariaDB 对照同样使用 `docker/anydb-mariadb.nt`。`go-tpc` 与 `sysbench` 都切换到 MySQL 驱动和 3306 端口，TPC-C 一致性检查与 sysbench 断言保持不变：
+
+```bash
+cargo run -p anydb_bench --bin tpcc_sysbench -- \
+  --primary anydbd-mariadb \
+  --anydb-mariadb-pid <anydbd pid> \
+  --out target/tpcc-sysbench-mariadb
+```
 
 ## 对标 tidb-server 的 TPC-H 与 ClickBench 分析型运行器
 

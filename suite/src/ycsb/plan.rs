@@ -445,9 +445,8 @@ impl Plan {
   pub fn invocation_li(&self, out_dir: &Path) -> Vec<Invocation> {
     let pair = self.config.pair();
     let thread_cnt = self.config.thread_li.len();
-    let mut out_li = Vec::with_capacity(
-      self.workload_li.len() * (pair.len() + thread_cnt * pair.len()),
-    );
+    let mut out_li =
+      Vec::with_capacity(self.workload_li.len() * (pair.len() + thread_cnt * pair.len()));
     for &workload in &self.workload_li {
       for target in pair {
         out_li.push(self.load_invocation(target, workload, out_dir));

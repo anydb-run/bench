@@ -11,8 +11,9 @@ use anydb_bench::ycsb::{
 pub(super) const USAGE: &str = "\
 Usage: ycsb [OPTIONS]
 
-Compare live anydbd (PostgreSQL wire, 5432) against tidb-server (MySQL wire, 14000)
-using identical go-ycsb v1.0.3 workloads on a shared TiKV 9 / PD cluster.
+Compare live anydbd (PostgreSQL wire, 5432) or anydbd-mariadb (MySQL wire, 3306)
+against tidb-server (MySQL wire, 14000) using identical go-ycsb v1.0.3 workloads
+on a shared TiKV 9 / PD cluster.
 
 Options:
   -h, --help                 Show this help message and exit

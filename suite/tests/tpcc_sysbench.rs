@@ -511,9 +511,11 @@ fn mariadb_target_is_mysql_and_pairs_with_tidb() -> TestResult {
   assert!(!Target::AnyDbMariaDb.is_pg());
   assert!(Target::AnyDbMariaDb.is_anydb());
   assert_eq!(Target::AnyDbMariaDb.name(), "anydbd-mariadb");
+  assert_eq!(Target::MARIA_LIST, [Target::AnyDbMariaDb, Target::TiDb]);
 
   let mut config = tpcc_config();
   config.primary = Target::AnyDbMariaDb;
+  assert_eq!(config.pair(), Target::MARIA_LIST);
   let plan = TpccPlan::new(config)?;
   plan.verify_pair_parity()?;
   let inv_li = plan.invocation_li();
@@ -523,16 +525,8 @@ fn mariadb_target_is_mysql_and_pairs_with_tidb() -> TestResult {
     assert_eq!(anydb.target, Target::AnyDbMariaDb);
     assert_eq!(tidb.target, Target::TiDb);
     assert_eq!(anydb.workload_fingerprint(), tidb.workload_fingerprint());
-    assert!(
-      anydb
-        .command_line(Path::new("go-tpc"))
-        .contains("-d mysql")
-    );
-    assert!(
-      anydb
-        .command_line(Path::new("go-tpc"))
-        .contains("-P 3306")
-    );
+    assert!(anydb.command_line(Path::new("go-tpc")).contains("-d mysql"));
+    assert!(anydb.command_line(Path::new("go-tpc")).contains("-P 3306"));
   }
 
   let mut sys = sys_config();

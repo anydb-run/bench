@@ -409,8 +409,7 @@ impl SysPlan {
     let config = &self.config;
     let pair = config.pair();
     let per_workload = config.phase_count();
-    let mut out_li =
-      Vec::with_capacity(pair.len() * 2 + self.workload_li.len() * per_workload);
+    let mut out_li = Vec::with_capacity(pair.len() * 2 + self.workload_li.len() * per_workload);
     for phase in [Phase::Cleanup, Phase::Prepare] {
       for target in pair {
         out_li.push(self.invocation(target, self.workload_li[0], phase, config.load_thread_cnt));
