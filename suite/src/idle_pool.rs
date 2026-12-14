@@ -12,9 +12,15 @@
 //! deep sleep, wake and reclamation instead of being derived from a synthetic
 //! struct.
 
-use core::{hint::black_box, mem::size_of, result::Result as CoreResult};
+use core::{
+  hint::black_box,
+  mem::{MaybeUninit, size_of},
+  result::Result as CoreResult,
+};
 #[cfg(target_os = "linux")]
 use std::fs;
+#[cfg(target_os = "macos")]
+use std::process;
 use std::{
   net::Ipv4Addr,
   time::{Duration, Instant},
@@ -25,10 +31,10 @@ use anydb_base::Error as BaseError;
 use anydb_base::now_ms;
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
 use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
+#[cfg(any(target_os = "linux", feature = "idle-mock"))]
+use hio::buf::page_byte;
 use hio::{
-  RuntimeBuilder,
-  buf::page_byte,
-  current_net_core,
+  RuntimeBuilder, current_net_core,
   idle::IdleEvent,
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},
@@ -78,6 +84,56 @@ pub(crate) const REAL_POOL_LIMIT: usize = 20_000;
 /// Kernel resident-set accounting file.
 #[cfg(target_os = "linux")]
 const RSS_STAT_PATH: &str = "/proc/self/statm";
+/// macOS `proc_pid_rusage` flavor returning `RusageInfoV4`.
+#[cfg(target_os = "macos")]
+const RUSAGE_INFO_V4: i32 = 4;
+
+/// Kernel resource usage structure for `proc_pid_rusage(..., RUSAGE_INFO_V4, ...)`.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct RusageInfoV4 {
+  ri_uuid: [u8; 16],
+  ri_user_time: u64,
+  ri_system_time: u64,
+  ri_pkg_idle_wkups: u64,
+  ri_interrupt_wkups: u64,
+  ri_pageins: u64,
+  ri_wired_size: u64,
+  ri_resident_size: u64,
+  ri_phys_footprint: u64,
+  ri_proc_start_abstime: u64,
+  ri_proc_exit_abstime: u64,
+  ri_child_user_time: u64,
+  ri_child_system_time: u64,
+  ri_child_pkg_idle_wkups: u64,
+  ri_child_interrupt_wkups: u64,
+  ri_child_pageins: u64,
+  ri_child_elapsed_abstime: u64,
+  ri_diskio_bytesread: u64,
+  ri_diskio_byteswritten: u64,
+  ri_cpu_time_qos_default: u64,
+  ri_cpu_time_qos_maintenance: u64,
+  ri_cpu_time_qos_background: u64,
+  ri_cpu_time_qos_utility: u64,
+  ri_cpu_time_qos_legacy: u64,
+  ri_cpu_time_qos_user_initiated: u64,
+  ri_cpu_time_qos_user_interactive: u64,
+  ri_billed_system_time: u64,
+  ri_serviced_system_time: u64,
+  ri_logical_writes: u64,
+  ri_lifetime_max_phys_footprint: u64,
+  ri_instructions: u64,
+  ri_cycles: u64,
+  ri_billed_energy: u64,
+  ri_serviced_energy: u64,
+  ri_interval_max_phys_footprint: u64,
+  ri_runnable_time: u64,
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+  fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageInfoV4) -> i32;
+}
 
 /// Compact session state carrying the dehydrated overlay.
 pub(crate) struct BenchSession {
@@ -250,10 +306,12 @@ pub(crate) fn slot_byte() -> usize {
   size_of::<IdleSlot<BenchSession>>()
 }
 
-/// Process resident set size read from the kernel.
+/// Current process physical memory footprint read from the kernel.
 ///
-/// Returns `None` on hosts without `/proc/self/statm`; the idle report then
-/// keeps only the slab-derived metadata figure.
+/// Linux reads `/proc/self/statm` resident pages; macOS reads
+/// `ri_phys_footprint` via `proc_pid_rusage(RUSAGE_INFO_V4)`, which tracks
+/// current active physical memory rather than a monotonic high-water mark.
+/// Returns `None` on unsupported platforms or if sampling fails.
 #[must_use]
 pub(crate) fn rss_byte() -> Option<usize> {
   #[cfg(target_os = "linux")]
@@ -262,7 +320,21 @@ pub(crate) fn rss_byte() -> Option<usize> {
     let resident_page = raw.split_whitespace().nth(1)?.parse::<usize>().ok()?;
     Some(resident_page.saturating_mul(page_byte()))
   }
-  #[cfg(not(target_os = "linux"))]
+  #[cfg(target_os = "macos")]
+  {
+    let pid = i32::try_from(process::id()).ok()?;
+    let mut info = MaybeUninit::<RusageInfoV4>::zeroed();
+    // SAFETY: `info` points to an aligned `RusageInfoV4` buffer matching
+    // `RUSAGE_INFO_V4`; `proc_pid_rusage` initializes it when returning zero.
+    let rc = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V4, info.as_mut_ptr()) };
+    if rc != 0 {
+      return None;
+    }
+    // SAFETY: `proc_pid_rusage` returned zero, so `info` is initialized.
+    let info = unsafe { info.assume_init() };
+    usize::try_from(info.ri_phys_footprint).ok()
+  }
+  #[cfg(not(any(target_os = "linux", target_os = "macos")))]
   {
     None
   }
@@ -279,23 +351,34 @@ pub(crate) fn run_real(conn_cnt: usize) -> Result<PoolOut> {
 /// Real-pool body running on one operating-system core.
 async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
   let core = current_net_core();
-  let listener = TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
-    .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?;
-  let addr = listener
-    .local_addr()
-    .map_err(|err| Error::Idle(format!("idle listener address: {err:?}")))?;
+  let listener_cnt = conn_cnt.div_ceil(8_192).max(1);
+  let mut listener_li = Vec::with_capacity(listener_cnt);
+  let mut addr_li = Vec::with_capacity(listener_cnt);
+  for _ in 0..listener_cnt {
+    let listener = TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
+      .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?;
+    let addr = listener
+      .local_addr()
+      .map_err(|err| Error::Idle(format!("idle listener address: {err:?}")))?;
+    listener_li.push(listener);
+    addr_li.push(addr);
+  }
   let mut pool = IdleConnPool::<BenchSession>::new(Duration::from_millis(50), 64)
     .map_err(|err| Error::Idle(format!("idle pool: {err:?}")))?;
   let abort = AbortSource::new();
   let mut client_li = Vec::with_capacity(conn_cnt);
   let mut key_li = Vec::with_capacity(conn_cnt);
   let mut park_hist = Hist::new()?;
+  let mut wake_hist = Hist::new()?;
   let rss_base_byte = rss_byte();
   for index in 0..conn_cnt {
-    let (client, (server, _peer)) =
-      try_join(TcpStream::connect(core.clone(), addr), listener.accept())
-        .await
-        .map_err(|err| Error::Idle(format!("idle loopback pair: {err:?}")))?;
+    let slot_idx = index % listener_li.len();
+    let (client, (server, _peer)) = try_join(
+      TcpStream::connect(core.clone(), addr_li[slot_idx]),
+      listener_li[slot_idx].accept(),
+    )
+    .await
+    .map_err(|err| Error::Idle(format!("idle loopback pair: {err:?}")))?;
     client_li.push(client);
     let deep_delay_ms = if index < DEEP_SAMPLE_CNT { 1 } else { 0 };
     let begin = Instant::now();
@@ -331,7 +414,6 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
   }
   let rss_deep_byte = rss_byte();
 
-  let mut wake_hist = Hist::new()?;
   let mut restored_byte = 0_usize;
   for key in key_li {
     let begin = Instant::now();
@@ -362,8 +444,8 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
   let begin = Instant::now();
   let reclaimed_page_cnt = pool.reclaim_idle();
   let reclaim = begin.elapsed();
-  let rss_after_byte = rss_byte();
   drop(client_li);
+  let rss_after_byte = rss_byte();
   Ok(PoolOut {
     parked_cnt,
     page_cnt: reclaimed_page_cnt.max(conn_cnt.div_ceil(PAGE_SLOT_CNT)),
@@ -389,6 +471,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
   let mut peer_li = Vec::with_capacity(conn_cnt);
   let mut key_li = Vec::with_capacity(conn_cnt);
   let mut park_hist = Hist::new()?;
+  let mut wake_hist = Hist::new()?;
   let rss_base_byte = rss_byte();
   for index in 0..conn_cnt {
     let (sock, peer) = core.driver().uds_pair()?;
@@ -413,7 +496,6 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
   }
   let rss_deep_byte = rss_byte();
 
-  let mut wake_hist = Hist::new()?;
   let mut restored_byte = 0_usize;
   for key in key_li {
     let begin = Instant::now();

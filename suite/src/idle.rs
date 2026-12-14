@@ -17,6 +17,10 @@
 //! over the same parked set, so one run covers footprint, reclamation and
 //! wake-up SLA.
 
+#[cfg(target_os = "macos")]
+use core::ffi::{c_int, c_long};
+#[cfg(target_os = "macos")]
+use core::mem::MaybeUninit;
 use core::mem::size_of;
 #[cfg(target_os = "linux")]
 use std::fs;
@@ -61,6 +65,25 @@ pub const RECLAIM_TICK: Duration = Duration::from_secs(1);
 /// Metering overhead ceiling from the issue.
 pub const METER_LIMIT: f64 = 0.01;
 
+/// Summary of balanced interleaved metering-on vs metering-off rounds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MeterStat {
+  /// Number of balanced timed rounds (`on->off` and `off->on` interleaved).
+  pub sample_cnt: usize,
+  /// Median per-request duration with metering enabled.
+  pub on_median: Duration,
+  /// Median per-request duration with metering disabled.
+  pub off_median: Duration,
+  /// Mean per-request duration with metering enabled.
+  pub on_mean: Duration,
+  /// Mean per-request duration with metering disabled.
+  pub off_mean: Duration,
+  /// Relative overhead from median per-request durations.
+  pub median_overhead: f64,
+  /// Relative overhead from mean per-request durations.
+  pub mean_overhead: f64,
+}
+
 /// Idle and metering results.
 #[derive(Debug, Clone)]
 pub struct IdleOut {
@@ -82,63 +105,139 @@ pub struct IdleOut {
   pub reclaimed_page_cnt: usize,
   /// Duration of the 1 Hz reclamation pass.
   pub reclaim: Duration,
-  /// Process RSS growth while Tier 1 slots are parked.
-  pub rss_hot_delta_byte: usize,
+  /// Process RSS before parking, when sampled.
+  pub rss_base_byte: Option<usize>,
+  /// Process RSS after Tier 1 parking, when sampled.
+  pub rss_hot_byte: Option<usize>,
+  /// Process RSS after Tier 2A promotion, when sampled.
+  pub rss_deep_byte: Option<usize>,
+  /// Process RSS after wake and reclamation, when sampled.
+  pub rss_after_byte: Option<usize>,
+  /// Process RSS growth while Tier 1 slots are parked, or `None` when unsampled.
+  pub rss_hot_delta_byte: Option<usize>,
   /// Process RSS growth per parked connection while Tier 1 slots are parked.
-  pub rss_hot_byte_per_conn: f64,
-  /// Process RSS growth caused by Tier 2A page arenas.
-  pub rss_deep_delta_byte: usize,
-  /// Process RSS released after wake and reclamation.
-  pub rss_reclaim_delta_byte: usize,
-  /// Metering-on duration.
+  pub rss_hot_byte_per_conn: Option<f64>,
+  /// Process RSS growth caused by Tier 2A page arenas, or `None` when unsampled.
+  pub rss_deep_delta_byte: Option<usize>,
+  /// Process RSS released after wake and reclamation, or `None` when unsampled.
+  pub rss_reclaim_delta_byte: Option<usize>,
+  /// Metering-on duration (median per request).
   pub meter_on: Duration,
-  /// Metering-off duration.
+  /// Metering-off duration (median per request).
   pub meter_off: Duration,
-  /// Relative metering overhead.
+  /// Relative metering overhead (median).
   pub meter_overhead: f64,
+  /// Full median and mean metering statistics across interleaved rounds.
+  pub meter_stat: MeterStat,
 }
 
-/// Best per-request metering overhead over interleaved balanced on/off samples.
+/// Computes median and arithmetic mean per request from `sample_li`.
+fn summarize_meter(sample_li: &mut [Duration], request_cnt: u32) -> (Duration, Duration) {
+  sample_li.sort_unstable();
+  let len = sample_li.len();
+  let mid = len / 2;
+  let median_round = if len.is_multiple_of(2) {
+    (sample_li[mid - 1] + sample_li[mid]) / 2
+  } else {
+    sample_li[mid]
+  };
+  let total_ns: u128 = sample_li.iter().map(Duration::as_nanos).sum();
+  let mean_ns = u64::try_from(total_ns / len as u128).unwrap_or(u64::MAX);
+  (
+    median_round / request_cnt,
+    Duration::from_nanos(mean_ns) / request_cnt,
+  )
+}
+
+/// Computes relative metering overhead clamped at zero.
+fn relative_overhead(on: Duration, off: Duration) -> f64 {
+  if off.is_zero() {
+    0.0
+  } else {
+    ((on.as_nanos() as f64 - off.as_nanos() as f64) / off.as_nanos() as f64).max(0.0)
+  }
+}
+
+/// Per-request metering overhead over warmed, balanced interleaved on/off rounds.
 ///
-/// One un-timed warmup pair primes caches and CPU frequency. The timed samples
-/// then alternate their order (half `on`-first, half `off`-first), so monotonic
-/// frequency or thermal drift cancels, and the fastest sample of each side
-/// estimates the contention-free cost. A busy host or a shared SMT sibling can
-/// only make a sample slower, never faster.
-fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> (Duration, Duration) {
-  on();
-  off();
-  let mut on_min = Duration::MAX;
-  let mut off_min = Duration::MAX;
-  for idx in 0..METER_SAMPLE_CNT {
-    let (on_dur, off_dur) = if idx.is_multiple_of(2) {
-      let on_dur = measure(&mut on);
-      let off_dur = measure(&mut off);
-      (on_dur, off_dur)
+/// Warmup pairs prime caches, allocator bins and CPU frequency in both
+/// execution orders. The timed rounds then alternate (`on->off` on even rounds,
+/// `off->on` on odd rounds) so ordering and thermal drift cancel across both
+/// median and mean statistics.
+fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> MeterStat {
+  for _ in 0..METER_WARMUP_CNT {
+    on();
+    off();
+    off();
+    on();
+  }
+  let mut on_li = [Duration::ZERO; METER_SAMPLE_CNT];
+  let mut off_li = [Duration::ZERO; METER_SAMPLE_CNT];
+  for (idx, (on_slot, off_slot)) in on_li.iter_mut().zip(off_li.iter_mut()).enumerate() {
+    if idx.is_multiple_of(2) {
+      *on_slot = measure(&mut on);
+      *off_slot = measure(&mut off);
     } else {
-      let off_dur = measure(&mut off);
-      let on_dur = measure(&mut on);
-      (on_dur, off_dur)
-    };
-    on_min = on_min.min(on_dur);
-    off_min = off_min.min(off_dur);
+      *off_slot = measure(&mut off);
+      *on_slot = measure(&mut on);
+    }
   }
   let request_cnt = METER_REQUEST_CNT as u32;
-  (on_min / request_cnt, off_min / request_cnt)
+  let (on_median, on_mean) = summarize_meter(&mut on_li, request_cnt);
+  let (off_median, off_mean) = summarize_meter(&mut off_li, request_cnt);
+  MeterStat {
+    sample_cnt: METER_SAMPLE_CNT,
+    on_median,
+    off_median,
+    on_mean,
+    off_mean,
+    median_overhead: relative_overhead(on_median, off_median),
+    mean_overhead: relative_overhead(on_mean, off_mean),
+  }
 }
 
 /// Scheduler file exposing the calling thread's consumed CPU time.
 #[cfg(target_os = "linux")]
 const CPU_STAT_PATH: &str = "/proc/thread-self/schedstat";
+/// macOS `clock_gettime` selector for calling-thread CPU time.
+#[cfg(target_os = "macos")]
+const CLOCK_THREAD_CPUTIME_ID: c_int = 16;
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct Timespec {
+  tv_sec: c_long,
+  tv_nsec: c_long,
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+  fn clock_gettime(clock_id: c_int, tp: *mut Timespec) -> c_int;
+}
 
 /// Reads the calling thread's consumed CPU time in nanoseconds.
 ///
-/// Returns `None` where the scheduler statistics file is missing or disabled,
-/// so the caller falls back to the monotonic wall clock.
+/// Returns `None` where thread CPU time is unavailable, so the caller falls
+/// back to the monotonic wall clock.
 #[cfg(target_os = "linux")]
 fn cpu_ns() -> Option<u64> {
   let raw = fs::read_to_string(CPU_STAT_PATH).ok()?;
   raw.split_whitespace().next()?.parse().ok()
+}
+
+/// Reads the calling thread's consumed CPU time in nanoseconds via `clock_gettime`.
+#[cfg(target_os = "macos")]
+fn cpu_ns() -> Option<u64> {
+  let mut tp = MaybeUninit::<Timespec>::zeroed();
+  // SAFETY: `tp` is a valid aligned `Timespec` buffer initialized by `clock_gettime` on 0.
+  if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, tp.as_mut_ptr()) } != 0 {
+    return None;
+  }
+  // SAFETY: `clock_gettime` returned zero, so `tp` is initialized.
+  let tp = unsafe { tp.assume_init() };
+  let sec = u64::try_from(tp.tv_sec).ok()?;
+  let nsec = u64::try_from(tp.tv_nsec).ok()?;
+  sec.checked_mul(1_000_000_000)?.checked_add(nsec)
 }
 
 /// Times one round on the thread CPU clock where the platform exposes it.
@@ -147,7 +246,7 @@ fn cpu_ns() -> Option<u64> {
 /// busy host only stretches the wall clock. Measuring CPU time keeps a
 /// sub-percent difference from being swamped by scheduling noise.
 fn measure(body: &mut impl FnMut()) -> Duration {
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   if let Some(begin) = cpu_ns().filter(|&ns| ns != 0) {
     body();
     return Duration::from_nanos(cpu_ns().unwrap_or(begin).saturating_sub(begin));
@@ -161,6 +260,8 @@ fn measure(body: &mut impl FnMut()) -> Duration {
 const ROW_PER_REQUEST: usize = 4_096;
 /// Requests per timed metering sample; four requests exercise one commit.
 const METER_REQUEST_CNT: usize = 4;
+/// Un-timed warmup rounds executed in both orders before sampling.
+const METER_WARMUP_CNT: usize = 2;
 /// Interleaved on/off samples per metering measurement.
 const METER_SAMPLE_CNT: usize = 32;
 /// Requests between two usage-bucket commits.
@@ -222,11 +323,22 @@ fn meta_byte_per_conn(page_cnt: usize, parked_cnt: usize) -> f64 {
   (slot_cnt.saturating_mul(IDLE_SLOT_META_BYTE)) as f64 / parked_cnt as f64
 }
 
-/// RSS growth between two snapshots, or zero when sampling is unavailable.
-fn rss_delta(start: Option<usize>, end: Option<usize>) -> usize {
-  start
-    .zip(end)
-    .map_or(0, |(start, end)| end.saturating_sub(start))
+/// RSS growth between two snapshots, or `None` when sampling is unavailable.
+#[must_use]
+pub fn rss_delta(start: Option<usize>, end: Option<usize>) -> Option<usize> {
+  start.zip(end).map(|(start, end)| end.saturating_sub(start))
+}
+
+/// RSS released between a peak sample and a later sample, or `None` when
+/// either snapshot is missing.
+///
+/// Saturates at zero so a process that retained or grew memory reports `Some(0)`
+/// instead of wrapping, while keeping missing samples as `None`.
+#[must_use]
+pub fn rss_reclaim_delta(peak_byte: Option<usize>, after_byte: Option<usize>) -> Option<usize> {
+  peak_byte
+    .zip(after_byte)
+    .map(|(deep, after)| rss_reclaim_byte(deep, after))
 }
 
 /// RSS released between a peak sample and a later sample.
@@ -276,26 +388,23 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   let real_idle_conn_byte = size_of::<PgIdleSession>();
   let meta_byte_per_conn = meta_byte_per_conn(page_cnt, parked_cnt);
   let rss_hot_delta_byte = rss_delta(rss_base_byte, rss_hot_byte);
-  let rss_hot_byte_per_conn = if parked_cnt == 0 {
-    0.0
-  } else {
-    rss_hot_delta_byte as f64 / parked_cnt as f64
-  };
+  let rss_hot_byte_per_conn = rss_hot_delta_byte.map(|delta| {
+    if parked_cnt == 0 {
+      0.0
+    } else {
+      delta as f64 / parked_cnt as f64
+    }
+  });
   let rss_deep_delta_byte = rss_delta(rss_hot_byte, rss_deep_byte);
-  let rss_reclaim_delta_byte = rss_deep_byte
-    .zip(rss_after_byte)
-    .map_or(0, |(deep, after)| rss_reclaim_byte(deep, after));
+  let rss_reclaim_delta_byte = rss_reclaim_delta(rss_deep_byte, rss_after_byte);
 
-  let (meter_on, meter_off) = timed_pair(
+  let meter_stat = timed_pair(
     || metering_loop(true, METER_REQUEST_CNT),
     || metering_loop(false, METER_REQUEST_CNT),
   );
-  let meter_overhead = if meter_off.as_nanos() == 0 {
-    0.0
-  } else {
-    ((meter_on.as_nanos() as f64 - meter_off.as_nanos() as f64) / meter_off.as_nanos() as f64)
-      .max(0.0)
-  };
+  let meter_on = meter_stat.on_median;
+  let meter_off = meter_stat.off_median;
+  let meter_overhead = meter_stat.median_overhead;
 
   let deep_page_byte = page_byte();
   let reclaim_page_per_s = if reclaim.is_zero() {
@@ -366,51 +475,88 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   report.push(
     DIM,
     "rss_hot_delta_byte",
-    rss_hot_delta_byte as f64,
+    rss_hot_delta_byte.map_or(f64::NAN, |byte| byte as f64),
     "B",
-    "sampled process RSS growth while Tier 1 slots are parked",
+    if rss_hot_delta_byte.is_some() {
+      "sampled process RSS growth while Tier 1 slots are parked"
+    } else {
+      "process RSS sampling unavailable on this platform"
+    },
   );
   report.push(
     DIM,
     "rss_hot_byte_per_conn",
-    rss_hot_byte_per_conn,
+    rss_hot_byte_per_conn.unwrap_or(f64::NAN),
     "B/conn",
-    "sampled RSS growth per parked connection",
+    if rss_hot_byte_per_conn.is_some() {
+      "sampled RSS growth per parked connection"
+    } else {
+      "process RSS sampling unavailable on this platform"
+    },
   );
   report.push(
     DIM,
     "rss_deep_delta_byte",
-    rss_deep_delta_byte as f64,
+    rss_deep_delta_byte.map_or(f64::NAN, |byte| byte as f64),
     "B",
-    "sampled RSS growth from Tier 2A page arenas",
+    if rss_deep_delta_byte.is_some() {
+      "sampled RSS growth from Tier 2A page arenas"
+    } else {
+      "process RSS sampling unavailable on this platform"
+    },
   );
   report.push(
     DIM,
     "rss_reclaim_delta_byte",
-    rss_reclaim_delta_byte as f64,
+    rss_reclaim_delta_byte.map_or(f64::NAN, |byte| byte as f64),
     "B",
-    "sampled RSS released after wake and reclamation",
+    if rss_reclaim_delta_byte.is_some() {
+      "sampled RSS released after wake and reclamation"
+    } else {
+      "process RSS sampling unavailable on this platform"
+    },
   );
   report.push(
     DIM,
     "meter_on_ns",
     meter_on.as_nanos() as f64,
     "ns",
-    "UsageAccumulator enabled over a 4096-row tuple batch",
+    "median UsageAccumulator enabled over a 4096-row tuple batch",
   );
   report.push(
     DIM,
     "meter_off_ns",
     meter_off.as_nanos() as f64,
     "ns",
-    "metering disabled over the same tuple batch",
+    "median metering disabled over the same tuple batch",
   );
   report.push(
     DIM,
     "meter_overhead",
     meter_overhead,
     "ratio",
-    "target < 1%",
+    "median overhead across interleaved rounds (target < 1%)",
+  );
+  report.push(
+    DIM,
+    "meter_on_mean_ns",
+    meter_stat.on_mean.as_nanos() as f64,
+    "ns",
+    "mean UsageAccumulator enabled over interleaved rounds",
+  );
+  report.push(
+    DIM,
+    "meter_off_mean_ns",
+    meter_stat.off_mean.as_nanos() as f64,
+    "ns",
+    "mean metering disabled over interleaved rounds",
+  );
+  report.push(
+    DIM,
+    "meter_overhead_mean",
+    meter_stat.mean_overhead,
+    "ratio",
+    "mean overhead across interleaved rounds",
   );
   report.push(
     DIM,
@@ -483,29 +629,37 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
       RECLAIM_TICK.as_micros()
     ),
   );
+  let rss_expected = cfg!(any(target_os = "linux", target_os = "macos"));
+  let rss_all_sampled = rss_base_byte.is_some()
+    && rss_hot_byte.is_some()
+    && rss_deep_byte.is_some()
+    && rss_after_byte.is_some();
   report.check(
     "idle_rss_sampled",
-    !cfg!(target_os = "linux") || rss_base_byte.is_some(),
+    !rss_expected || rss_all_sampled,
     format!(
       "RSS samples: base {rss_base_byte:?}, hot {rss_hot_byte:?}, deep {rss_deep_byte:?}, after {rss_after_byte:?}"
     ),
   );
   report.check(
     "idle_rss_reclaim",
-    rss_deep_byte
-      .zip(rss_after_byte)
-      .is_none_or(|(deep, after)| rss_reclaim_byte(deep, after) > 0),
+    match rss_reclaim_delta_byte {
+      Some(released) => released > 0,
+      None => !rss_expected,
+    },
     format!(
-      "released {rss_reclaim_delta_byte} B: deep {rss_deep_byte:?} -> after {rss_after_byte:?}"
+      "released {rss_reclaim_delta_byte:?} B: deep {rss_deep_byte:?} -> after {rss_after_byte:?}"
     ),
   );
   report.check(
     "metering_overhead",
     meter_overhead < METER_LIMIT,
     format!(
-      "{:.4}% < {:.0}%",
+      "median {:.4}%, mean {:.4}% < {:.0}% ({} interleaved rounds)",
       meter_overhead * 100.0,
-      METER_LIMIT * 100.0
+      meter_stat.mean_overhead * 100.0,
+      METER_LIMIT * 100.0,
+      meter_stat.sample_cnt
     ),
   );
 
@@ -519,6 +673,10 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     meta_byte_per_conn,
     reclaimed_page_cnt,
     reclaim,
+    rss_base_byte,
+    rss_hot_byte,
+    rss_deep_byte,
+    rss_after_byte,
     rss_hot_delta_byte,
     rss_hot_byte_per_conn,
     rss_deep_delta_byte,
@@ -526,5 +684,6 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     meter_on,
     meter_off,
     meter_overhead,
+    meter_stat,
   })
 }

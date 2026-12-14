@@ -4,7 +4,7 @@
 //! sequence; concurrent libtest threads inside this binary would perturb each
 //! other's snapshots.
 
-use std::time::Duration;
+use std::{env::consts::OS, time::Duration};
 
 use anydb_bench::{BenchReport, Scale, idle};
 use hio::MockRuntime;
@@ -25,6 +25,22 @@ fn rss_reclaim_metric_reports_shrink() {
   // A process that retained memory reports no reclaim instead of a wrapped
   // positive delta.
   assert_eq!(idle::rss_reclaim_byte(RSS_AFTER_BYTE, RSS_DEEP_BYTE), 0);
+  // Missing samples must stay `None` rather than folding to `Some(0)`.
+  assert_eq!(idle::rss_reclaim_delta(None, Some(RSS_AFTER_BYTE)), None);
+  assert_eq!(idle::rss_reclaim_delta(Some(RSS_DEEP_BYTE), None), None);
+  assert_eq!(
+    idle::rss_reclaim_delta(Some(RSS_AFTER_BYTE), Some(RSS_DEEP_BYTE)),
+    Some(0)
+  );
+  assert_eq!(
+    idle::rss_reclaim_delta(Some(RSS_DEEP_BYTE), Some(RSS_AFTER_BYTE)),
+    Some(RSS_DEEP_BYTE - RSS_AFTER_BYTE)
+  );
+  assert_eq!(idle::rss_delta(None, Some(RSS_DEEP_BYTE)), None);
+  assert_eq!(
+    idle::rss_delta(Some(RSS_AFTER_BYTE), Some(RSS_DEEP_BYTE)),
+    Some(RSS_DEEP_BYTE - RSS_AFTER_BYTE)
+  );
 }
 
 #[test]
@@ -43,14 +59,31 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   let out = rt
     .block_on(async { idle::run(&mut report, scale) })
     .expect("idle smoke run");
+  println!(
+    "[idle_dehydration:smoke] os={} parked={} page_cnt={} reclaimed_page_cnt={} rss_base={:?} rss_hot={:?} rss_deep={:?} rss_after={:?} reclaim_delta={:?} meter_on={:?} meter_off={:?} meter_overhead={:.6}",
+    OS,
+    out.parked_cnt,
+    out.page_cnt,
+    out.reclaimed_page_cnt,
+    out.rss_base_byte,
+    out.rss_hot_byte,
+    out.rss_deep_byte,
+    out.rss_after_byte,
+    out.rss_reclaim_delta_byte,
+    out.meter_on,
+    out.meter_off,
+    out.meter_overhead,
+  );
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert_eq!(out.wake.count, scale.idle_conn_cnt as u64);
   assert!(out.page_cnt > 0);
   assert!(out.reclaimed_page_cnt > 0);
   assert!(
-    out.rss_reclaim_delta_byte > 0,
-    "sampled reclamation must release deep RSS, released {} B",
-    out.rss_reclaim_delta_byte
+    out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
+    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    out.rss_reclaim_delta_byte,
+    out.rss_deep_byte,
+    out.rss_after_byte
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }
@@ -74,12 +107,29 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
     out.wake.p99_us,
     idle::WAKE_P99_LIMIT_US
   );
+  println!(
+    "[idle_dehydration:20k] os={} parked={} page_cnt={} reclaimed_page_cnt={} rss_base={:?} rss_hot={:?} rss_deep={:?} rss_after={:?} reclaim_delta={:?} meter_on={:?} meter_off={:?} meter_overhead={:.6}",
+    OS,
+    out.parked_cnt,
+    out.page_cnt,
+    out.reclaimed_page_cnt,
+    out.rss_base_byte,
+    out.rss_hot_byte,
+    out.rss_deep_byte,
+    out.rss_after_byte,
+    out.rss_reclaim_delta_byte,
+    out.meter_on,
+    out.meter_off,
+    out.meter_overhead,
+  );
   assert!(out.reclaimed_page_cnt > 0);
   assert!(out.reclaim > Duration::ZERO);
   assert!(
-    out.rss_reclaim_delta_byte > 0,
-    "sampled reclamation must release deep RSS, released {} B",
-    out.rss_reclaim_delta_byte
+    out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
+    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    out.rss_reclaim_delta_byte,
+    out.rss_deep_byte,
+    out.rss_after_byte
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }
@@ -106,13 +156,16 @@ fn idle_1m_scale_runs_dehydration_pipeline() {
   assert!(out.reclaimed_page_cnt > 0);
   assert!(out.reclaim > Duration::ZERO);
   assert!(
-    out.rss_hot_delta_byte > 0,
-    "sampled Tier 1 RSS growth must be observable at one million connections"
+    out.rss_hot_delta_byte.is_some_and(|byte| byte > 0),
+    "sampled Tier 1 RSS growth must be observable at one million connections, delta {:?}",
+    out.rss_hot_delta_byte
   );
   assert!(
-    out.rss_reclaim_delta_byte > 0,
-    "sampled reclamation must release deep RSS, released {} B",
-    out.rss_reclaim_delta_byte
+    out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
+    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    out.rss_reclaim_delta_byte,
+    out.rss_deep_byte,
+    out.rss_after_byte
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }
