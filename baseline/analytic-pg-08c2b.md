@@ -3,7 +3,7 @@
 ## 环境
 
 - 日期：2026-12-14
-- anydb：`main@9ebcb64d`，release `target/release/anydbd`，8 个 worker core
+- anydb：`main@1009579c`，release `target/release/anydbd`，8 个 worker core
 - anydb 启动参数：`--pd-endpoint-li 127.0.0.1:13379 --keyspace-prefix bench08c2c --worker-core-cnt 8 --grpc-max-decode-byte 536870912`
 - TiDB：`/tidb-server --store=tikv --path=127.0.0.1:13379 -P 15000`，容器 CPU 配额 8 核
 - PD：`pingcap/pd:v9.0.0-beta.1`，镜像 ID `sha256:5cec1256125ff27d6efc9810878eecee38d844e06939b9b838519790779c9cba`
