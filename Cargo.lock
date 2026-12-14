@@ -906,7 +906,6 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac 0.13.0",
  "ihash",
- "md-5 0.11.0",
  "pbkdf2",
  "pwhash",
  "sha2 0.11.3",
