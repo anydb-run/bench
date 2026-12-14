@@ -5,7 +5,7 @@
 # hostname resolution or NAT.
 #
 # Start the cluster and wait for readiness:
-#   (cd ../docker && docker compose -f image/compose.yaml build)
+#   docker compose --env-file docker/.env -f docker/docker-compose.yml pull --policy missing
 #   docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
 #   ./docker/wait_ready.sh
 #

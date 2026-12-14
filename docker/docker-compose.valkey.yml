@@ -4,7 +4,7 @@
 # cluster in docker-compose.yml, so both stacks can run at the same time. Each
 # server gets cpus: '8.0' to match anydbd's worker_core_cnt: 8.
 #
-#   (cd ../docker && docker compose -f image/compose.yaml build)
+#   docker compose --env-file docker/.env -f docker/docker-compose.valkey.yml pull --policy missing
 #   docker compose --env-file docker/.env -f docker/docker-compose.valkey.yml up -d
 #   ./docker/wait_valkey_ready.sh
 #   ../anydb/target/release/anydbd -c docker/anydb-valkey.nt
