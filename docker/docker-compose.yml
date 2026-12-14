@@ -5,8 +5,7 @@
 # hostname resolution or NAT.
 #
 # Start the cluster and wait for readiness:
-#   docker compose -f ../docker/image/compose.yaml build tidb
-#   docker compose --env-file docker/.env -f docker/docker-compose.yml pull --policy missing pd tikv
+#   docker compose --env-file docker/.env -f docker/docker-compose.yml pull --policy missing pd tikv tidb
 #   docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
 #   ./docker/wait_ready.sh
 #
