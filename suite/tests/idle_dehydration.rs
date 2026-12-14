@@ -4,7 +4,7 @@
 //! sequence; concurrent libtest threads inside this binary would perturb each
 //! other's snapshots.
 
-use std::{env::consts::OS, time::Duration};
+use std::time::Duration;
 
 use anydb_bench::{BenchReport, Scale, idle};
 use hio::MockRuntime;
@@ -59,21 +59,6 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   let out = rt
     .block_on(async { idle::run(&mut report, scale) })
     .expect("idle smoke run");
-  println!(
-    "[idle_dehydration:smoke] os={} parked={} page_cnt={} reclaimed_page_cnt={} rss_base={:?} rss_hot={:?} rss_deep={:?} rss_after={:?} reclaim_delta={:?} meter_on={:?} meter_off={:?} meter_overhead={:.6}",
-    OS,
-    out.parked_cnt,
-    out.page_cnt,
-    out.reclaimed_page_cnt,
-    out.rss_base_byte,
-    out.rss_hot_byte,
-    out.rss_deep_byte,
-    out.rss_after_byte,
-    out.rss_reclaim_delta_byte,
-    out.meter_on,
-    out.meter_off,
-    out.meter_overhead,
-  );
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert_eq!(out.wake.count, scale.idle_conn_cnt as u64);
   assert!(out.page_cnt > 0);
@@ -106,21 +91,6 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
     "wake p99 {} us exceeds {} us",
     out.wake.p99_us,
     idle::WAKE_P99_LIMIT_US
-  );
-  println!(
-    "[idle_dehydration:20k] os={} parked={} page_cnt={} reclaimed_page_cnt={} rss_base={:?} rss_hot={:?} rss_deep={:?} rss_after={:?} reclaim_delta={:?} meter_on={:?} meter_off={:?} meter_overhead={:.6}",
-    OS,
-    out.parked_cnt,
-    out.page_cnt,
-    out.reclaimed_page_cnt,
-    out.rss_base_byte,
-    out.rss_hot_byte,
-    out.rss_deep_byte,
-    out.rss_after_byte,
-    out.rss_reclaim_delta_byte,
-    out.meter_on,
-    out.meter_off,
-    out.meter_overhead,
   );
   assert!(out.reclaimed_page_cnt > 0);
   assert!(out.reclaim > Duration::ZERO);

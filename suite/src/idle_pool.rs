@@ -12,11 +12,9 @@
 //! deep sleep, wake and reclamation instead of being derived from a synthetic
 //! struct.
 
-use core::{
-  hint::black_box,
-  mem::{MaybeUninit, size_of},
-  result::Result as CoreResult,
-};
+#[cfg(target_os = "macos")]
+use core::mem::MaybeUninit;
+use core::{hint::black_box, mem::size_of, result::Result as CoreResult};
 #[cfg(target_os = "linux")]
 use std::fs;
 #[cfg(target_os = "macos")]

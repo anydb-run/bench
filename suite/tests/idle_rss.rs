@@ -5,7 +5,7 @@
 //! this test alone in its own target gives libtest and nextest one measurement
 //! process per run.
 
-use std::{env::consts::OS, time::Duration};
+use std::time::Duration;
 
 use anydb_bench::{BenchReport, Scale, idle};
 
@@ -14,26 +14,6 @@ fn idle_slot_and_metering_stay_within_budget() {
   let mut report = BenchReport::new("idle rss test", "smoke", false);
   let scale = Scale::smoke();
   let out = idle::run(&mut report, scale).expect("idle run");
-  println!(
-    "[idle_rss] os={OS} parked={} page_cnt={} reclaimed_page_cnt={} rss_base={:?} rss_hot={:?} rss_deep={:?} rss_after={:?} hot_delta={:?} deep_delta={:?} reclaim_delta={:?} rounds={} on_median={:?} off_median={:?} median_overhead={:.6} on_mean={:?} off_mean={:?} mean_overhead={:.6}",
-    out.parked_cnt,
-    out.page_cnt,
-    out.reclaimed_page_cnt,
-    out.rss_base_byte,
-    out.rss_hot_byte,
-    out.rss_deep_byte,
-    out.rss_after_byte,
-    out.rss_hot_delta_byte,
-    out.rss_deep_delta_byte,
-    out.rss_reclaim_delta_byte,
-    out.meter_stat.sample_cnt,
-    out.meter_stat.on_median,
-    out.meter_stat.off_median,
-    out.meter_stat.median_overhead,
-    out.meter_stat.on_mean,
-    out.meter_stat.off_mean,
-    out.meter_stat.mean_overhead,
-  );
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert!(out.page_cnt > 0);
   assert!(out.slot_meta_byte <= idle::SLOT_META_LIMIT_BYTE);
