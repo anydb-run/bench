@@ -14,7 +14,7 @@ use std::{
 use anydb_pg_proto::{ClientExchange, SCRAM_SHA_256, md5_password};
 
 use crate::{
-  clickbench::client::{ClientCfg, QueryOut, proto},
+  clickbench::client::{ClientCfg, ColumnDesc, QueryOut, pg_type_name, proto},
   error::{Error, Result},
 };
 
@@ -85,12 +85,23 @@ impl PgClient {
     self.write_frame(b'Q', &body)?;
     self.stream.flush()?;
 
+    let mut column_li = Vec::new();
     let mut row_li = Vec::new();
     let mut tag = String::from("OK");
     let mut server_error = None;
     loop {
       let (message_tag, message) = self.read_frame()?;
       match message_tag {
+        b'T' => {
+          column_li = proto::pg_row_description(&message)?
+            .into_iter()
+            .map(|column| ColumnDesc {
+              name: column.name,
+              type_code: column.type_oid,
+              type_name: pg_type_name(column.type_oid),
+            })
+            .collect();
+        }
         b'D' => row_li.push(proto::pg_data_row(&message)?),
         b'C' => tag = cstr(&message),
         b'E' => {
@@ -105,7 +116,11 @@ impl PgClient {
     if let Some((sqlstate, message)) = server_error {
       return Err(Error::Wire(format!("{sqlstate}: {message}")));
     }
-    Ok(QueryOut { row_li, tag })
+    Ok(QueryOut {
+      column_li,
+      row_li,
+      tag,
+    })
   }
 
   /// Runs one statement and discards its rows.

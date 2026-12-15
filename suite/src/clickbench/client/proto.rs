@@ -47,6 +47,30 @@ pub struct MyHandshake {
   pub salt: Vec<u8>,
 }
 
+/// One column announced by a PostgreSQL `RowDescription` frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PgColumnDesc {
+  /// Result column name.
+  pub name: String,
+  /// PostgreSQL type OID.
+  pub type_oid: u32,
+}
+
+/// One column announced by a MySQL `ColumnDefinition41` packet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyColumnDesc {
+  /// Result column name.
+  pub name: String,
+  /// MySQL protocol column type byte.
+  pub column_type: u8,
+  /// Character set id.
+  pub charset: u16,
+  /// Column flags.
+  pub flags: u16,
+  /// Number of decimals.
+  pub decimals: u8,
+}
+
 /// Reads one PostgreSQL `DataRow` body.
 ///
 /// # Errors
@@ -87,6 +111,97 @@ pub fn pg_data_row(body: &[u8]) -> Result<Vec<Option<Vec<u8>>>> {
     )));
   }
   Ok(row)
+}
+
+/// Reads one PostgreSQL `RowDescription` body.
+///
+/// # Errors
+///
+/// Returns a wire error when the field count or any column descriptor is
+/// truncated or when trailing bytes remain.
+pub fn pg_row_description(body: &[u8]) -> Result<Vec<PgColumnDesc>> {
+  let mut pos = 0;
+  let count = read_i16(body, &mut pos)?;
+  if count < 0 {
+    return Err(Error::Wire(String::from("negative PostgreSQL field count")));
+  }
+  let mut column_li = Vec::with_capacity(count as usize);
+  for _ in 0..count {
+    let start = pos;
+    while pos < body.len() && body[pos] != 0 {
+      pos += 1;
+    }
+    if pos >= body.len() {
+      return Err(Error::Wire(String::from(
+        "unterminated PostgreSQL column name",
+      )));
+    }
+    let name = String::from_utf8_lossy(&body[start..pos]).into_owned();
+    pos += 1;
+    // table oid, column attribute number
+    take(body, &mut pos, 4 + 2)?;
+    let raw = take(body, &mut pos, 4)?;
+    let type_oid = u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    // type size, type modifier, format code
+    take(body, &mut pos, 2 + 4 + 2)?;
+    column_li.push(PgColumnDesc { name, type_oid });
+  }
+  if pos != body.len() {
+    return Err(Error::Wire(String::from(
+      "PostgreSQL RowDescription has trailing bytes",
+    )));
+  }
+  Ok(column_li)
+}
+
+/// Reads one MySQL `ColumnDefinition41` packet.
+///
+/// # Errors
+///
+/// Returns a wire error when the packet is truncated or when the fixed-length
+/// trailer is shorter than the mandatory `ColumnDefinition41` fields.
+pub fn my_column_desc(payload: &[u8]) -> Result<MyColumnDesc> {
+  let mut pos = 0;
+  // catalog, schema, table, org_table
+  for _ in 0..4 {
+    my_lenenc_bytes(payload, &mut pos).map(|_| ())?;
+  }
+  let name = match my_lenenc_bytes(payload, &mut pos)? {
+    Some(raw) => String::from_utf8_lossy(raw).into_owned(),
+    None => String::new(),
+  };
+  // org_name
+  my_lenenc_bytes(payload, &mut pos).map(|_| ())?;
+  let fixed_len = my_lenenc_int(payload, &mut pos)?
+    .ok_or_else(|| Error::Wire(String::from("MySQL column definition has no fixed length")))?;
+  let fixed_len = usize::try_from(fixed_len)
+    .map_err(|err| Error::Wire(format!("MySQL column fixed length: {err}")))?;
+  const MANDATORY_LEN: usize = 2 + 4 + 1 + 2 + 1;
+  if fixed_len < MANDATORY_LEN {
+    return Err(Error::Wire(String::from(
+      "MySQL column definition fixed fields are truncated",
+    )));
+  }
+  let charset_raw = take(payload, &mut pos, 2)?;
+  let charset = u16::from_le_bytes([charset_raw[0], charset_raw[1]]);
+  take(payload, &mut pos, 4)?;
+  let column_type = take(payload, &mut pos, 1)?[0];
+  let flags_raw = take(payload, &mut pos, 2)?;
+  let flags = u16::from_le_bytes([flags_raw[0], flags_raw[1]]);
+  let decimals = take(payload, &mut pos, 1)?[0];
+  take(payload, &mut pos, fixed_len - MANDATORY_LEN)?;
+  if pos != payload.len() {
+    return Err(Error::Wire(String::from(
+      "MySQL column definition has trailing bytes",
+    )));
+  }
+  Ok(MyColumnDesc {
+    name,
+    column_type,
+    charset,
+    flags,
+    decimals,
+  })
 }
 
 /// Decodes a PostgreSQL `ErrorResponse` into `(sqlstate, message)`.
@@ -224,9 +339,14 @@ pub fn my_lenenc_int(input: &[u8], pos: &mut usize) -> Result<Option<u64>> {
     }
     0xfe => {
       let raw = take(input, pos, 8)?;
-      Ok(Some(u64::from_le_bytes(
-        raw.try_into().unwrap_or([0_u8; 8]),
-      )))
+      let [first, second, third, fourth, fifth, sixth, seventh, eighth] = raw else {
+        return Err(Error::Wire(String::from(
+          "truncated length-encoded integer",
+        )));
+      };
+      Ok(Some(u64::from_le_bytes([
+        *first, *second, *third, *fourth, *fifth, *sixth, *seventh, *eighth,
+      ])))
     }
     0xff => Err(Error::Wire(String::from(
       "invalid length-encoded integer prefix",

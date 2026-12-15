@@ -2,6 +2,9 @@
 
 use std::{
   fmt::Write,
+  fs::{create_dir_all, write},
+  io,
+  path::Path,
   time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,6 +14,7 @@ use zmij::Buffer as FloatBuffer;
 use crate::{
   clickbench::{
     config::ClickBenchConfig,
+    diagnose::{QueryDiag, TargetDiag},
     measure::ClickBenchSample,
     query::{HIGHLIGHT_LI, QUERY_CNT},
   },
@@ -73,6 +77,8 @@ pub struct ClickBenchReport {
   pub param: ClickBenchParam,
   /// Paired comparison rows.
   pub row_li: Vec<ClickBenchPairRow>,
+  /// Raw-cell and column-type diagnostics of failed queries.
+  pub diag_li: Vec<QueryDiag>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
 }
@@ -94,6 +100,7 @@ impl ClickBenchReport {
         warm_cnt: config.warm_cnt,
       },
       row_li: Vec::with_capacity(QUERY_CNT),
+      diag_li: Vec::new(),
       check_li: Vec::new(),
     }
   }
@@ -154,6 +161,18 @@ impl ClickBenchReport {
         anydb.warm.count, tidb.warm.count
       ),
     );
+    if !passed {
+      self.diag_li.push(QueryDiag {
+        query_index,
+        anydb: TargetDiag::new(
+          anydb.target,
+          anydb.row_cnt,
+          anydb.checksum.hex(),
+          &anydb.result,
+        ),
+        tidb: TargetDiag::new(tidb.target, tidb.row_cnt, tidb.checksum.hex(), &tidb.result),
+      });
+    }
     let cold_ratio = ratio(anydb.cold_us, tidb.cold_us);
     let warm_p50_ratio = ratio(anydb.warm.p50_us, tidb.warm.p50_us);
     let warm_p99_ratio = ratio(anydb.warm.p99_us, tidb.warm.p99_us);
@@ -275,6 +294,13 @@ impl ClickBenchReport {
     }
     let _ = writeln!(out);
 
+    if !self.diag_li.is_empty() {
+      out.push_str("## Mismatch diagnostics\n\n");
+      for diag in &self.diag_li {
+        out.push_str(&diag.to_markdown());
+      }
+    }
+
     write_check_li(&mut out, &self.check_li);
     out
   }
@@ -286,6 +312,30 @@ impl ClickBenchReport {
   /// Returns a serialization failure.
   pub fn to_json(&self) -> Result<String> {
     Ok(to_string_pretty(&self.to_value())?)
+  }
+
+  /// Renders the failed-query diagnostics as pretty JSON.
+  ///
+  /// # Errors
+  ///
+  /// Returns a serialization failure.
+  pub fn to_diag_json(&self) -> Result<String> {
+    Ok(to_string_pretty(&diag_value_li(&self.diag_li))?)
+  }
+
+  /// Writes the failed-query diagnostics to `path` as pretty JSON.
+  ///
+  /// # Errors
+  ///
+  /// Returns a serialization or filesystem failure.
+  pub fn write_diag_file(&self, path: &Path) -> io::Result<()> {
+    let json = self.to_diag_json().map_err(io::Error::other)?;
+    if let Some(parent) = path.parent()
+      && !parent.as_os_str().is_empty()
+    {
+      create_dir_all(parent)?;
+    }
+    write(path, json)
   }
 
   /// Builds the JSON document.
@@ -301,6 +351,7 @@ impl ClickBenchReport {
       row_li.push(row.to_value());
     }
     obj.insert("row_li", row_li);
+    obj.insert("diag_li", diag_value_li(&self.diag_li));
     obj.insert("check_li", check_value_li(&self.check_li));
     obj.into_value()
   }
@@ -325,7 +376,7 @@ impl ClickBenchPairRow {
 
 impl ClickBenchSample {
   /// Builds the JSON object of one target sample.
-  fn to_value(self) -> Value {
+  fn to_value(&self) -> Value {
     let mut obj = Object::new();
     obj.insert("target", self.target.name());
     obj.insert("query_index", u64::from(self.query_index));
@@ -339,6 +390,15 @@ impl ClickBenchSample {
     obj.insert("checksum", checksum.as_str());
     obj.into_value()
   }
+}
+
+/// Builds the JSON array of failed-query diagnostics.
+fn diag_value_li(diag_li: &[QueryDiag]) -> Value {
+  let mut out = Array::new();
+  for diag in diag_li {
+    out.push(diag.to_value());
+  }
+  out.into_value()
 }
 
 /// Safe latency ratio.
