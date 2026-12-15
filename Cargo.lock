@@ -113,11 +113,11 @@ dependencies = [
  "anydb_org",
  "anydb_pg_proto",
  "anydb_pg_server",
+ "anydb_pg_sysview",
  "anydb_plan",
  "anydb_plugin_spi",
  "anydb_runtime_mock",
  "anydb_store",
- "anydb_sysview",
  "anydb_tuple",
  "anydb_valkey_proto",
  "anydb_valkey_queue",
@@ -449,21 +449,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anydb_parser"
-version = "0.1.2"
-dependencies = [
- "anydb_base",
- "anydb_pg_err",
- "anydb_sql_ir",
- "hipstr",
- "memchr",
- "phf",
- "smallvec",
- "strum",
- "thiserror",
-]
-
-[[package]]
 name = "anydb_partition"
 version = "0.1.2"
 dependencies = [
@@ -501,13 +486,13 @@ dependencies = [
  "anydb_catalog",
  "anydb_expr",
  "anydb_index",
- "anydb_parser",
  "anydb_pg_err",
+ "anydb_pg_parser",
+ "anydb_pg_sysview",
  "anydb_plan",
  "anydb_plugin_spi",
  "anydb_sql_dialect",
  "anydb_sql_ir",
- "anydb_sysview",
  "hipstr",
  "ihash",
  "phf",
@@ -533,16 +518,17 @@ dependencies = [
  "anydb_kv_proto",
  "anydb_net",
  "anydb_org",
- "anydb_parser",
  "anydb_partition",
  "anydb_pg_abi",
  "anydb_pg_binder",
  "anydb_pg_err",
+ "anydb_pg_parser",
+ "anydb_pg_plpgsql",
  "anydb_pg_proto",
  "anydb_pg_repl",
  "anydb_pg_server",
+ "anydb_pg_sysview",
  "anydb_plan",
- "anydb_plpgsql",
  "anydb_plugin",
  "anydb_plugin_spi",
  "anydb_runtime",
@@ -550,7 +536,6 @@ dependencies = [
  "anydb_sql_ir",
  "anydb_sql_vm",
  "anydb_store",
- "anydb_sysview",
  "anydb_trigger",
  "anydb_tuple",
  "anydb_usage",
@@ -572,21 +557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anydb_pg_gen"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_catalog",
- "anydb_gen",
- "anydb_index",
- "anydb_parser",
- "anydb_pg_err",
- "anydb_sql_dialect",
- "anydb_sql_ir",
- "thiserror",
-]
-
-[[package]]
 name = "anydb_pg_net"
 version = "0.1.3"
 dependencies = [
@@ -595,8 +565,36 @@ dependencies = [
  "anydb_net",
  "anydb_pg_proto",
  "hio",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_pg_parser"
+version = "0.1.2"
+dependencies = [
+ "anydb_base",
+ "anydb_pg_err",
+ "anydb_sql_ir",
  "hipstr",
- "log",
+ "memchr",
+ "phf",
+ "smallvec",
+ "strum",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_pg_plpgsql"
+version = "0.1.2"
+dependencies = [
+ "anydb_base",
+ "anydb_pg_err",
+ "anydb_pg_parser",
+ "anydb_sql_dialect",
+ "anydb_sql_vm",
+ "hio_slab",
+ "hipstr",
+ "ihash",
  "thiserror",
 ]
 
@@ -612,12 +610,10 @@ dependencies = [
  "getrandom 0.4.4",
  "hio_sync",
  "hipstr",
- "hmac 0.13.0",
  "ihash",
  "ipnet",
  "itoa",
  "jiff",
- "md-5 0.11.0",
  "memchr",
  "pbkdf2",
  "phf",
@@ -639,6 +635,7 @@ dependencies = [
  "anydb_cdc",
  "anydb_engine_spi",
  "anydb_kv",
+ "anydb_net",
  "anydb_pg_err",
  "anydb_pg_net",
  "anydb_pg_proto",
@@ -646,6 +643,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
+ "hipstr",
  "ihash",
  "smallvec",
  "thiserror",
@@ -660,9 +658,9 @@ dependencies = [
  "anydb_cdc",
  "anydb_engine_spi",
  "anydb_net",
- "anydb_parser",
  "anydb_pg_err",
  "anydb_pg_net",
+ "anydb_pg_parser",
  "anydb_pg_proto",
  "anydb_sql_dialect",
  "anydb_store",
@@ -673,6 +671,29 @@ dependencies = [
  "hipstr",
  "ihash",
  "log",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_pg_sysview"
+version = "0.1.1"
+dependencies = [
+ "anydb_base",
+ "anydb_catalog",
+ "anydb_exec",
+ "anydb_gen",
+ "anydb_index",
+ "anydb_org",
+ "anydb_pg_err",
+ "anydb_pg_parser",
+ "anydb_plan",
+ "anydb_sql_dialect",
+ "anydb_sql_ir",
+ "bigdecimal",
+ "hio",
+ "ihash",
+ "jiff",
+ "phf",
  "thiserror",
 ]
 
@@ -693,21 +714,6 @@ dependencies = [
  "smallvec",
  "thiserror",
  "xor_filter",
-]
-
-[[package]]
-name = "anydb_plpgsql"
-version = "0.1.2"
-dependencies = [
- "anydb_base",
- "anydb_parser",
- "anydb_pg_err",
- "anydb_sql_dialect",
- "anydb_sql_vm",
- "hio_slab",
- "hipstr",
- "ihash",
- "thiserror",
 ]
 
 [[package]]
@@ -815,28 +821,6 @@ dependencies = [
  "smallvec",
  "thiserror",
  "uuid",
-]
-
-[[package]]
-name = "anydb_sysview"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_catalog",
- "anydb_exec",
- "anydb_gen",
- "anydb_org",
- "anydb_pg_err",
- "anydb_pg_gen",
- "anydb_plan",
- "anydb_sql_dialect",
- "anydb_sql_ir",
- "bigdecimal",
- "hio",
- "ihash",
- "jiff",
- "phf",
- "thiserror",
 ]
 
 [[package]]
@@ -2244,16 +2228,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "md-5"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
-dependencies = [
- "cfg-if",
- "digest 0.11.3",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2527,7 +2501,7 @@ dependencies = [
  "blowfish",
  "byteorder",
  "hmac 0.10.1",
- "md-5 0.9.1",
+ "md-5",
  "rand",
  "sha-1",
  "sha2 0.9.9",

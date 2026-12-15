@@ -227,7 +227,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 - 模拟后端不分页，`paging_size` 只反映请求值与自适应窗口 clamp；`RegionBuckets` 只覆盖 Region 计数与 `StoreBatchTask` 合流，不含 IME、`IndexLookUp` 与 `BatchCmdMux` 的独立消融。
 - gzip 是 RFC 1952 代理实现（固定 Huffman），只保证阈值、封装开销与 CPU 量级可信；压缩比不能与生产 zlib 直接比较。
 - CDC 是逐次写入后轮询的串行管线，不是 10k TPS 持续写入，也没有 PG 19 从库 Apply 时延。
-- 计费维度使用与 sysview 同构的本地 `RoleScope` 钳制模型与只读 OID 守卫；`anydb_sysview` 不是本 crate 的直接依赖，因此未跑真实 `42501` E2E。隔离维度则通过真实 `anydb_catalog` 覆盖了 Database/Role 子层超过 Org ceiling 的 `42501` 拒绝。
+- 计费维度使用与 sysview 同构的本地 `RoleScope` 钳制模型与只读 OID 守卫；`anydb_pg_sysview` 不是本 crate 的直接依赖，因此未跑真实 `42501` E2E。隔离维度则通过真实 `anydb_catalog` 覆盖了 Database/Role 子层超过 Org ceiling 的 `42501` 拒绝。
 - 超时维度断言的是 `TimeoutKind` 到 `57014`/`55P03`/`25P04`/`25P03`/`57P05` 的 SQLSTATE、致命性与消息映射，以及在 `TimeoutBudget` 上实际触发的 statement/transaction deadline；它不在 mock 上休眠等待五条真实连接超时。
 - 双 Keyspace GC 使用真实 `GcCoordinator::advance` 与 mock `GcPd`：两个 keyspace 的 service/GC safe point 分别推进且互不覆盖。
 - 开环提供速率高于模拟后端容量时，排队会超过 10 ms 上限并按当前时刻重置；此时以各形状的实际 TPS 为准。

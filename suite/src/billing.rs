@@ -1,6 +1,6 @@
 //! SaaS billing view projection and org role routing.
 //!
-//! `anydb_sysview` is intentionally not a benchmark dependency: the harness
+//! `anydb_pg_sysview` is intentionally not a benchmark dependency: the harness
 //! measures the planner-facing virtual relation descriptors that the sysview
 //! scanner consumes, plus the pure `RoleScope` clamp that decides row
 //! visibility before any scan starts.
@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use anydb_base::{DatabaseId, OrgId, RoleId, RoleScope};
-use anydb_sysview::{
+use anydb_pg_sysview::{
   BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_ORG_USAGE_OID, BILLING_USAGE_DAILY_OID,
   BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
 };
@@ -23,7 +23,7 @@ use crate::{
 /// Report dimension name.
 pub const DIM: &str = "billing";
 
-/// Physical row clamp imported directly from [`anydb_sysview::PhysicalClamp`].
+/// Physical row clamp imported directly from [`anydb_pg_sysview::PhysicalClamp`].
 pub type RoleClamp = PhysicalClamp;
 
 /// Billing and role results.
