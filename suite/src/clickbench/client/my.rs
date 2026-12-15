@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
   clickbench::client::{
-    ClientCfg, QueryOut,
+    ClientCfg, ColumnDesc, QueryOut, my_type_name,
     proto::{
       self, MY_CLIENT_CAPABILITY, MY_CLIENT_CONNECT_WITH_DB, MY_CLIENT_PLUGIN_AUTH,
       MY_CLIENT_PROTOCOL_41, MY_CLIENT_SECURE_CONNECTION,
@@ -85,6 +85,7 @@ impl MyClient {
     let (_, first) = self.read_packet()?;
     match first.first() {
       Some(0x00) => Ok(QueryOut {
+        column_li: Vec::new(),
         row_li: Vec::new(),
         tag: String::from("OK"),
       }),
@@ -118,6 +119,7 @@ impl MyClient {
       .ok_or_else(|| Error::Wire(String::from("MySQL result set has no column count")))?;
     let column_cnt = usize::try_from(column_cnt)
       .map_err(|err| Error::Wire(format!("MySQL column count: {err}")))?;
+    let mut column_li = Vec::with_capacity(column_cnt);
     loop {
       let (_, payload) = self.read_packet()?;
       if proto::my_eof(&payload) {
@@ -127,6 +129,12 @@ impl MyClient {
         let (code, sqlstate, message) = proto::my_error(&payload);
         return Err(Error::Wire(format!("{code} {sqlstate}: {message}")));
       }
+      let column = proto::my_column_desc(&payload)?;
+      column_li.push(ColumnDesc {
+        name: column.name,
+        type_code: u32::from(column.column_type),
+        type_name: my_type_name(column.column_type),
+      });
     }
     let mut row_li = Vec::new();
     loop {
@@ -141,6 +149,7 @@ impl MyClient {
       row_li.push(proto::my_row(&payload, column_cnt)?);
     }
     Ok(QueryOut {
+      column_li,
       row_li,
       tag: String::from("OK"),
     })

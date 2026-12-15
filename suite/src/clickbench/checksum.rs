@@ -13,6 +13,25 @@ use itoa::Buffer;
 /// Number of 64-bit lanes of one multiset checksum.
 const LANE_CNT: usize = 4;
 
+/// Semantic kind of one canonicalized cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellKind {
+  /// SQL NULL.
+  Null,
+  /// Empty or whitespace-only text.
+  Empty,
+  /// Integer or integral float.
+  Int,
+  /// Non-integral finite float.
+  Float,
+  /// Date or timestamp.
+  Temporal,
+  /// Ordinary UTF-8 text.
+  Text,
+  /// Non-UTF-8 raw bytes, kept verbatim by the checksum.
+  Raw,
+}
+
 /// Canonicalized result-set digest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Checksum {
@@ -78,21 +97,63 @@ pub fn row_digest(row: &[Option<Vec<u8>>]) -> [u8; 32] {
 /// Canonical byte form of one cell.
 #[must_use]
 pub fn canonical_cell(cell: Option<&[u8]>) -> Vec<u8> {
+  canonical_parts(cell).1
+}
+
+/// Human-readable rendering of the canonical checksum encoding of one cell.
+///
+/// The leading kind label matches [`canonical_cell`] so diagnostic evidence
+/// shows the exact bytes that participate in the row digest.
+#[must_use]
+pub fn canonical_cell_display(cell: Option<&[u8]>) -> String {
+  let (kind, bytes) = canonical_parts(cell);
+  match kind {
+    CellKind::Null => String::from("null"),
+    CellKind::Empty => String::from("empty"),
+    CellKind::Raw => format!("raw_hex:{}", hex_lower(&bytes)),
+    CellKind::Int => tagged_cell("int", &bytes[1..]),
+    CellKind::Float => tagged_cell("float", &bytes[1..]),
+    CellKind::Temporal => tagged_cell("temporal", &bytes[1..]),
+    CellKind::Text => tagged_cell("text", &bytes[1..]),
+  }
+}
+
+/// Renders a tagged canonical payload, falling back to hex for invalid UTF-8.
+fn tagged_cell(label: &str, payload: &[u8]) -> String {
+  match from_utf8(payload) {
+    Ok(text) => format!("{label}:{text}"),
+    Err(_) => format!("raw_hex:{}", hex_lower(payload)),
+  }
+}
+
+/// Encodes `bytes` as lowercase hexadecimal.
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+  const DIGIT_LI: &[u8; 16] = b"0123456789abcdef";
+  let mut out = String::with_capacity(bytes.len() * 2);
+  for byte in bytes {
+    out.push(char::from(DIGIT_LI[usize::from(byte >> 4)]));
+    out.push(char::from(DIGIT_LI[usize::from(byte & 0x0f)]));
+  }
+  out
+}
+
+/// Returns the canonical cell kind and its canonical byte form.
+fn canonical_parts(cell: Option<&[u8]>) -> (CellKind, Vec<u8>) {
   let Some(raw) = cell else {
-    return vec![0];
+    return (CellKind::Null, vec![0]);
   };
   let raw = raw.trim_ascii();
   if raw.is_empty() {
-    return vec![1];
+    return (CellKind::Empty, vec![1]);
   }
   let Ok(text) = from_utf8(raw) else {
-    return raw.to_vec();
+    return (CellKind::Raw, raw.to_vec());
   };
   if let Ok(value) = text.parse::<i64>() {
     let mut out = Vec::with_capacity(20);
     out.push(2);
     out.extend_from_slice(Buffer::new().format(value).as_bytes());
-    return out;
+    return (CellKind::Int, out);
   }
   if let Ok(value) = text.parse::<f64>()
     && value.is_finite()
@@ -104,7 +165,7 @@ pub fn canonical_cell(cell: Option<&[u8]>) -> Vec<u8> {
       let mut out = Vec::with_capacity(20);
       out.push(2);
       out.extend_from_slice(Buffer::new().format(value).as_bytes());
-      return out;
+      return (CellKind::Int, out);
     }
     let value = if value == 0.0 { 0.0 } else { value };
     // Nine significant digits absorb the last-bit differences between a
@@ -112,18 +173,18 @@ pub fn canonical_cell(cell: Option<&[u8]>) -> Vec<u8> {
     let mut out = Vec::with_capacity(16);
     out.push(3);
     out.extend_from_slice(format!("{value:.9e}").as_bytes());
-    return out;
+    return (CellKind::Float, out);
   }
   if let Some(normalized) = normalize_temporal(text) {
     let mut out = Vec::with_capacity(normalized.len() + 1);
     out.push(4);
     out.extend_from_slice(normalized.as_bytes());
-    return out;
+    return (CellKind::Temporal, out);
   }
   let mut out = Vec::with_capacity(raw.len() + 1);
   out.push(5);
   out.extend_from_slice(raw);
-  out
+  (CellKind::Text, out)
 }
 
 /// Normalizes a date or timestamp to its 19-character `YYYY-MM-DD HH:MM:SS`

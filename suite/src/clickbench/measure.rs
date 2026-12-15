@@ -3,14 +3,14 @@
 use std::time::Instant;
 
 use crate::{
-  clickbench::{checksum::Checksum, client::Client, query::ClickBenchQuery},
+  clickbench::{checksum::Checksum, client::Client, diagnose::ResultDiag, query::ClickBenchQuery},
   error::Result,
   hist::{Hist, LatSummary},
   target::Target,
 };
 
 /// One measured query on one target.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ClickBenchSample {
   /// Measured endpoint.
   pub target: Target,
@@ -26,6 +26,8 @@ pub struct ClickBenchSample {
   pub row_cnt: u64,
   /// Order-independent checksum of the first execution.
   pub checksum: Checksum,
+  /// Bounded raw-cell and column-type snapshot of the first execution.
+  pub result: ResultDiag,
 }
 
 /// Runs one query once cold and `warm_cnt` times warm.
@@ -47,6 +49,7 @@ pub fn measure_query(
     checksum.push_row(row);
   }
   let row_cnt = out.row_li.len() as u64;
+  let result = ResultDiag::from_query(&out);
 
   let mut hist = Hist::new()?;
   for _ in 0..warm_cnt {
@@ -63,5 +66,6 @@ pub fn measure_query(
     warm: hist.summary(),
     row_cnt,
     checksum,
+    result,
   })
 }

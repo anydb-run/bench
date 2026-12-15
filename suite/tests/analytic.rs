@@ -1,12 +1,18 @@
 //! Plan, catalog, checksum, wire-parser and report coverage for the
 //! TPC-H and ClickBench comparator.
 
+use std::{
+  env::temp_dir,
+  fs::{read_to_string, remove_dir_all},
+  process::id,
+};
+
 use anydb_bench::{
   Error,
   clickbench::{
-    self, ClickBenchConfig, ClickBenchSample,
-    checksum::{Checksum, canonical_cell},
-    client::proto,
+    self, ClickBenchConfig, ClickBenchSample, ColumnDesc, DIAG_ROW_CNT, QueryOut, ResultDiag,
+    checksum::{Checksum, canonical_cell, canonical_cell_display},
+    client::{my_type_name, pg_type_name, proto},
     query::{HIGHLIGHT_LI, QUERY_CNT, catalog},
     report::ClickBenchReport,
     schema::{self, COLUMN_CNT, COLUMN_KIND_LI, ColumnKind},
@@ -46,6 +52,7 @@ fn clickbench_sample(
     },
     row_cnt,
     checksum,
+    result: ResultDiag::default(),
   }
 }
 
@@ -53,6 +60,15 @@ fn clickbench_sample(
 fn checksum_of(value: &[u8]) -> Checksum {
   let mut checksum = Checksum::default();
   checksum.push_row(&[Some(value.to_vec())]);
+  checksum
+}
+
+/// Checksum of a result body.
+fn checksum_of_out(out: &QueryOut) -> Checksum {
+  let mut checksum = Checksum::default();
+  for row in &out.row_li {
+    checksum.push_row(row);
+  }
   checksum
 }
 
@@ -200,6 +216,36 @@ fn clickbench_pg_data_row_parses_nulls() -> TestResult {
 }
 
 #[test]
+fn clickbench_pg_row_description_parses_types() -> TestResult {
+  let mut body = Vec::new();
+  body.extend_from_slice(&2_i16.to_be_bytes());
+  for (name, type_oid) in [("total", 20_u32), ("avg_res", 1700_u32)] {
+    body.extend_from_slice(name.as_bytes());
+    body.push(0);
+    body.extend_from_slice(&0_i32.to_be_bytes());
+    body.extend_from_slice(&0_i16.to_be_bytes());
+    body.extend_from_slice(&type_oid.to_be_bytes());
+    body.extend_from_slice(&(-1_i16).to_be_bytes());
+    body.extend_from_slice(&(-1_i32).to_be_bytes());
+    body.extend_from_slice(&0_i16.to_be_bytes());
+  }
+  let column_li = proto::pg_row_description(&body)?;
+  assert_eq!(column_li.len(), 2);
+  assert_eq!(column_li[0].name, "total");
+  assert_eq!(column_li[0].type_oid, 20);
+  assert_eq!(column_li[1].name, "avg_res");
+  assert_eq!(column_li[1].type_oid, 1700);
+  assert_eq!(pg_type_name(20), "int8");
+  assert_eq!(pg_type_name(1700), "numeric");
+  assert_eq!(pg_type_name(9999), "oid_9999");
+  assert!(matches!(
+    proto::pg_row_description(&[0, 1]),
+    Err(Error::Wire(_))
+  ));
+  Ok(())
+}
+
+#[test]
 fn clickbench_mysql_lenenc_and_row_parse() -> TestResult {
   let mut buffer = Vec::new();
   buffer.push(5);
@@ -231,6 +277,33 @@ fn clickbench_mysql_lenenc_and_row_parse() -> TestResult {
   assert_eq!(code, 0x0448);
   assert_eq!(sqlstate, "42S02");
   assert_eq!(message, "no such table");
+  Ok(())
+}
+
+#[test]
+fn clickbench_mysql_column_definition_parses_type() -> TestResult {
+  let mut packet = Vec::new();
+  for text in ["def", "test", "hits", "hits", "total", "total"] {
+    packet.push(text.len() as u8);
+    packet.extend_from_slice(text.as_bytes());
+  }
+  packet.push(12);
+  packet.extend_from_slice(&63_u16.to_le_bytes());
+  packet.extend_from_slice(&8_u32.to_le_bytes());
+  packet.push(0x08);
+  packet.extend_from_slice(&0_u16.to_le_bytes());
+  packet.push(0);
+  packet.extend_from_slice(&[0, 0]);
+  let column = proto::my_column_desc(&packet)?;
+  assert_eq!(column.name, "total");
+  assert_eq!(column.column_type, 0x08);
+  assert_eq!(column.charset, 63);
+  assert_eq!(my_type_name(0x08), "bigint");
+  assert_eq!(my_type_name(0xff), "geometry");
+  assert!(matches!(
+    proto::my_column_desc(&[1, b'd']),
+    Err(Error::Wire(_))
+  ));
   Ok(())
 }
 
@@ -277,6 +350,106 @@ fn clickbench_report_pairs_all_queries() -> TestResult {
   assert!(report.to_markdown().contains("Result checksums"));
   assert!(report.to_json()?.contains("\"checksum_match\": true"));
   Ok(())
+}
+
+#[test]
+fn clickbench_report_records_failed_query_diagnostics() -> TestResult {
+  let config = ClickBenchConfig::smoke();
+  let mut report = ClickBenchReport::new(&config);
+  let anydb_out = QueryOut {
+    column_li: vec![
+      ColumnDesc {
+        name: String::from("total"),
+        type_code: 20,
+        type_name: String::from("int8"),
+      },
+      ColumnDesc {
+        name: String::from("avg_res"),
+        type_code: 1700,
+        type_name: String::from("numeric"),
+      },
+    ],
+    row_li: vec![
+      vec![Some(b"1".to_vec()), Some(b"2.5".to_vec())],
+      vec![Some(b"9".to_vec()), None],
+    ],
+    tag: String::from("SELECT 2"),
+  };
+  let tidb_out = QueryOut {
+    column_li: vec![
+      ColumnDesc {
+        name: String::from("total"),
+        type_code: 8,
+        type_name: String::from("bigint"),
+      },
+      ColumnDesc {
+        name: String::from("avg_res"),
+        type_code: 5,
+        type_name: String::from("double"),
+      },
+    ],
+    row_li: vec![vec![Some(b"2".to_vec()), None]],
+    tag: String::from("SELECT 1"),
+  };
+  let mut anydb = clickbench_sample(Target::AnyDb, 3, 10.0, 8.0, checksum_of_out(&anydb_out), 2);
+  anydb.result = ResultDiag::from_query(&anydb_out);
+  let mut tidb = clickbench_sample(Target::TiDb, 3, 20.0, 16.0, checksum_of_out(&tidb_out), 1);
+  tidb.result = ResultDiag::from_query(&tidb_out);
+  report.push_pair(anydb, tidb)?;
+
+  assert_eq!(report.diag_li.len(), 1);
+  let diag = report.diag_li.first().expect("diag");
+  assert_eq!(diag.query_index, 3);
+  assert_eq!(diag.anydb.column_li.len(), 2);
+  assert_eq!(diag.anydb.column_li[1].type_name, "numeric");
+  assert_eq!(diag.anydb.row_li.len(), 2);
+  let cell = &diag.anydb.row_li[0][1];
+  assert_eq!(cell.raw.as_deref(), Some("2.5"));
+  assert_eq!(cell.raw_hex, "322e35");
+  assert_eq!(cell.canonical, "float:2.500000000e0");
+  assert_eq!(diag.tidb.column_li[0].type_name, "bigint");
+  assert_eq!(diag.tidb.row_li[0][1].raw, None);
+  assert_eq!(diag.tidb.row_li[0][1].canonical, "null");
+  assert_eq!(canonical_cell_display(Some(b" 1.0 ")), "int:1");
+  assert_eq!(
+    canonical_cell_display(Some(b"2013-07-14T00:00:00Z")),
+    "temporal:2013-07-14 00:00:00"
+  );
+  assert_eq!(canonical_cell_display(None), "null");
+  assert_eq!(canonical_cell_display(Some(b"")), "empty");
+
+  let json = report.to_json()?;
+  assert!(json.contains("\"diag_li\""));
+  assert!(json.contains("\"type_name\": \"int8\""));
+  assert!(json.contains("\"raw\": \"2.5\""));
+  assert!(json.contains("\"canonical\": \"float:2.500000000e0\""));
+  let markdown = report.to_markdown();
+  assert!(markdown.contains("## Mismatch diagnostics"));
+  assert!(markdown.contains("`2.5`"));
+  assert!(markdown.contains("int:1"));
+
+  let dir = temp_dir().join(format!("anydb-bench-clickbench-diag-{}", id()));
+  let path = dir.join("diag.json");
+  report.write_diag_file(&path)?;
+  let written = read_to_string(&path)?;
+  assert!(written.contains("\"query_index\": 3"));
+  assert!(written.contains("\"canonical\": \"int:2\""));
+  remove_dir_all(&dir)?;
+  Ok(())
+}
+
+#[test]
+fn clickbench_diagnostic_truncates_to_ten_rows() {
+  let out = QueryOut {
+    column_li: Vec::new(),
+    row_li: (0..12)
+      .map(|index| vec![Some(index.to_string().into_bytes())])
+      .collect(),
+    tag: String::new(),
+  };
+  let diag = ResultDiag::from_query(&out);
+  assert_eq!(diag.row_li.len(), DIAG_ROW_CNT);
+  assert_eq!(diag.row_li[9][0].raw.as_deref(), Some("9"));
 }
 
 #[test]

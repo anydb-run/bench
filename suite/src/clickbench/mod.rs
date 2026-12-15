@@ -9,11 +9,13 @@
 //! deterministic `ORDER BY`, Q19 groups tied bucket counts by minute, Q26
 //! orders by a phrase value shared by several rows, and Q41/Q42 select sparse
 //! hash matches with an `OFFSET`, so those five are compared by row count
-//! instead of by strict checksum.
+//! instead of by strict checksum. Failed queries retain the first ten raw rows
+//! and their column types for per-column mismatch evidence.
 
 pub mod checksum;
 pub mod client;
 pub mod config;
+pub mod diagnose;
 pub mod measure;
 pub mod query;
 pub mod report;
@@ -21,8 +23,9 @@ pub mod run;
 pub mod schema;
 
 pub use checksum::Checksum;
-pub use client::{Client, ClientCfg, QueryOut};
+pub use client::{Client, ClientCfg, ColumnDesc, QueryOut};
 pub use config::ClickBenchConfig;
+pub use diagnose::{CellDiag, ColumnDiag, DIAG_ROW_CNT, QueryDiag, ResultDiag, TargetDiag};
 pub use measure::ClickBenchSample;
 pub use query::{ClickBenchQuery, HIGHLIGHT_LI, QUERY_CNT, catalog, query};
 pub use report::{ClickBenchPairRow, ClickBenchParam, ClickBenchReport};
