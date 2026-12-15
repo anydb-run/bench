@@ -1,6 +1,6 @@
 # anydb 基准套件
 
-`anydb_bench` 在同进程内驱动真实的 `hio` 运行时、SQL 会话、TiKV 9 客户端与确定性模拟集群，覆盖 OLTP、批量写入、HTAP 下推、超大规模多租户、CDC、超时与双 Keyspace、空闲连接、SaaS 计费与 gRPC 压缩九个维度。
+`anydb_bench` 在同进程内驱动真实的 `hio` 运行时、SQL 会话、TiKV 9 客户端与确定性模拟集群，覆盖 OLTP、批量写入、HTAP 下推、超大规模多组织、CDC、超时与双 Keyspace、空闲连接、SaaS 计费与 gRPC 压缩九个维度。
 
 所有延迟使用 HDR Histogram 以纳秒记录，输出 Markdown 与 JSON；每个维度同时给出基线与消融对照，断言失败时进程以非零状态退出。
 
@@ -177,7 +177,7 @@ cargo run -p anydb_bench --bin analytic -- --out target/analytic
 | OLTP | 开环限速点查、1PC、pipelined 2PC、单键 `WakeUpModeForceLock`，以及逐键 `GetReq` 与一次携带 32 键的请求（`BatchCommands` 合流单元）的 key/s 消融 |
 | 批量写入 | `kv_flush` 流水线导入与单事务缓冲导入的吞吐和堆峰值；两种形状每 chunk 都做一次 `buffer_batch_get` / `batch_get` RYOW 回读 |
 | HTAP | 聚合与分区 TopN 下推对比客户端回退、1536 维向量 TopN、CopCache、分页、Region 桶、副本读 |
-| 多租户 | 10 万租户与 40 万库名目录的查询延迟、堆斜率与固定容量目录缓存 |
+| 多组织 | 10 万组织与 40 万库名目录的查询延迟、堆斜率与固定容量目录缓存 |
 | CDC | 持续写入下的轮询、行编码延迟与事件吞吐 |
 | 超时与隔离 | 五种超时 SQLSTATE、四级 `min_nonzero` 解析、`42501` 子层限额拒绝、`UnsafeDestroyRange` 跨 Keyspace 守卫、双 Keyspace GC safe point 隔离、取消检查与双 Keyspace 扫描 |
 | 空闲连接 | 真实停放/深睡/唤醒/回收管线、槽位内存、进程常驻内存增量、页回收，以及 `UsageAccumulator` 在真实 Row V2 tuple 编码热路径上的开关开销 |
@@ -197,8 +197,8 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | 流水线批量导入 | 115 万行/s |
 | 客户端事务缓冲峰值 | 26.7 MB |
 | 线程堆峰值（含 mock 存储） | 160 MiB |
-| 10 万租户 + 40 万库名查询 p99 | 0.36 us |
-| 每租户目录内存 | 516 B |
+| 10 万组织 + 40 万库名查询 p99 | 0.36 us |
+| 每组织目录内存 | 516 B |
 | 目录缓存 p99 | 0.03 us |
 | CDC 事件吞吐 / 轮询 p99 | 20.7 万事件/s / 8.1 us |
 | 双 Keyspace 扫描 p50 | 124 us |
@@ -211,7 +211,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 ## 设计要点
 
 - 开环时刻表以 `min(意图开始, 实际开始)` 为计时起点，慢请求造成的排队时间计入后续请求，避免 Coordinated Omission。
-- 批量写与租户维度的内存数字来自进程内计数分配器，只统计当前线程的真实堆增长；批量写断言峰值低于 256 MiB。
+- 批量写与组织维度的内存数字来自进程内计数分配器，只统计当前线程的真实堆增长；批量写断言峰值低于 256 MiB。
 - 流水线批量导入每写满一个 chunk 只采样一次事务缓冲峰值，复杂度是 $O(N)$ 而不是 $O(N \cdot chunk)$；两种导入形状每个 chunk 都回读一行以验证 RYOW，因此吞吐对比包含同样的读己之写工作。
 - 空闲连接不复制服务端结构：两万连接以内直接停放真实 `TcpStream` 到 `anydb_net::IdleConnPool`，由 `IdleSlot` 保存会话、TLS 与热/冷 overlay；百万连接直接驱动 `hio_idle::IdleTcpSet`。两条路径都执行协议编码器的 `shrink_to_fit`、Tier 2A 页表深睡、唤醒重水化、overlay 释放与空页回收。
 - 槽位元数据取自真实的 `anydb_net::IDLE_SLOT_META_BYTE` 与 `size_of::<anydb_net::IdleSlot<会话类型>>()`，每连接字节数按真实分页槽表的 64 槽页向上取整；进程常驻内存增量在 Linux 上读取 `/proc/self/statm` 采样，不使用合成结构体估算。内核 socket 与页表地板不混入槽位元数据。
@@ -227,7 +227,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 - 模拟后端不分页，`paging_size` 只反映请求值与自适应窗口 clamp；`RegionBuckets` 只覆盖 Region 计数与 `StoreBatchTask` 合流，不含 IME、`IndexLookUp` 与 `BatchCmdMux` 的独立消融。
 - gzip 是 RFC 1952 代理实现（固定 Huffman），只保证阈值、封装开销与 CPU 量级可信；压缩比不能与生产 zlib 直接比较。
 - CDC 是逐次写入后轮询的串行管线，不是 10k TPS 持续写入，也没有 PG 19 从库 Apply 时延。
-- 计费维度使用与 sysview 同构的本地 `RoleScope` 钳制模型与只读 OID 守卫；`anydb_sysview` 不是本 crate 的直接依赖，因此未跑真实 `42501` E2E。隔离维度则通过真实 `anydb_catalog` 覆盖了 Database/Role 子层超过 Tenant ceiling 的 `42501` 拒绝。
+- 计费维度使用与 sysview 同构的本地 `RoleScope` 钳制模型与只读 OID 守卫；`anydb_sysview` 不是本 crate 的直接依赖，因此未跑真实 `42501` E2E。隔离维度则通过真实 `anydb_catalog` 覆盖了 Database/Role 子层超过 Org ceiling 的 `42501` 拒绝。
 - 超时维度断言的是 `TimeoutKind` 到 `57014`/`55P03`/`25P04`/`25P03`/`57P05` 的 SQLSTATE、致命性与消息映射，以及在 `TimeoutBudget` 上实际触发的 statement/transaction deadline；它不在 mock 上休眠等待五条真实连接超时。
 - 双 Keyspace GC 使用真实 `GcCoordinator::advance` 与 mock `GcPd`：两个 keyspace 的 service/GC safe point 分别推进且互不覆盖。
 - 开环提供速率高于模拟后端容量时，排队会超过 10 ms 上限并按当前时刻重置；此时以各形状的实际 TPS 为准。
@@ -241,7 +241,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/oltp.rs` | 四种 OLTP 形状 |
 | `src/batch.rs` | 流水线与缓冲批量导入 |
 | `src/htap.rs` | 下推消融、向量 TopN、缓存/分页/Region 桶/副本读 |
-| `src/tenant.rs` | 名称目录与有界目录缓存 |
+| `src/org.rs` | 名称目录与有界目录缓存 |
 | `src/cdc.rs` | CDC 轮询与行编码 |
 | `src/isolation.rs` | 四级超时与双 Keyspace |
 | `src/idle.rs` | 空闲维度报告、RSS 采样投影与计量开销 |

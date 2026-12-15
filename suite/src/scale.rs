@@ -1,8 +1,8 @@
 //! Workload sizes for the smoke and full runs.
 //!
 //! The mock backend keeps every row in a `BTreeMap`, so the full vector count
-//! is capped well below the 100k-tenant target to keep the in-process run
-//! under the 256 MiB assertion. The tenant dimension itself reaches 100k.
+//! is capped well below the 100k-org target to keep the in-process run
+//! under the 256 MiB assertion. The org dimension itself reaches 100k.
 
 use crate::idle_pool::DEEP_SAMPLE_CNT;
 
@@ -30,10 +30,10 @@ pub struct Scale {
   pub vector_row_cnt: usize,
   /// Vector dimensions of the embedding column.
   pub vector_dim: usize,
-  /// Mode-A tenants.
-  pub tenant_cnt: usize,
-  /// Tenants per database.
-  pub db_per_tenant_cnt: usize,
+  /// Mode-A orgs.
+  pub org_cnt: usize,
+  /// Orgs per database.
+  pub db_per_org_cnt: usize,
   /// Bounded catalog cache capacity.
   pub cache_cap: usize,
   /// Parked idle connections; the smoke value covers the whole Tier 2A deep-promotion sample.
@@ -60,8 +60,8 @@ impl Scale {
       htap_group_cnt: 16,
       vector_row_cnt: 128,
       vector_dim: 1536,
-      tenant_cnt: 2_000,
-      db_per_tenant_cnt: 2,
+      org_cnt: 2_000,
+      db_per_org_cnt: 2,
       cache_cap: 256,
       idle_conn_cnt: DEEP_SAMPLE_CNT,
       cdc_write_cnt: 500,
@@ -83,8 +83,8 @@ impl Scale {
       htap_group_cnt: 64,
       vector_row_cnt: 4_096,
       vector_dim: 1536,
-      tenant_cnt: 100_000,
-      db_per_tenant_cnt: 4,
+      org_cnt: 100_000,
+      db_per_org_cnt: 4,
       cache_cap: 1_024,
       idle_conn_cnt: 20_000,
       cdc_write_cnt: 20_000,

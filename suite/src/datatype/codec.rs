@@ -4,7 +4,7 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TenantId, TierPolicy,
+  ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TierPolicy,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts_core::{TsConfig, parse_or_tokenize_vector};
@@ -184,7 +184,7 @@ pub(super) fn bench_row_v2(
     .map(|(i, &pg_type)| ColumnMeta::new(ColId::new((i + 1) as u32), &format!("c{i}"), pg_type))
     .collect();
   let meta = TableMeta {
-    tenant_id: TenantId::new(1),
+    org_id: OrgId::new(1),
     db_id: DatabaseId::new(1),
     schema_id: SchemaId::new(1),
     table_id: TableId::new(1),

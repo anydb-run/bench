@@ -268,7 +268,7 @@ fn copr_frame() -> Vec<u8> {
   for index in 0..1_024 {
     out.extend_from_slice(b"{\"id\":");
     out.extend_from_slice(num.format(index).as_bytes());
-    out.extend_from_slice(b",\"name\":\"tenant-a\",\"region\":\"us-east-1\",\"value\":123456}\n");
+    out.extend_from_slice(b",\"name\":\"org-a\",\"region\":\"us-east-1\",\"value\":123456}\n");
   }
   out
 }

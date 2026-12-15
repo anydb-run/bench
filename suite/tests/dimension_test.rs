@@ -3,7 +3,7 @@
 use std::error::Error;
 
 use anydb_bench::{
-  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, isolation, oltp, tenant,
+  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, isolation, oltp, org,
 };
 use hio::MockRuntime;
 
@@ -73,12 +73,12 @@ fn htap_pushdown_and_vector_ablation() -> TestResult {
 }
 
 #[test]
-fn tenant_directory_scales_with_a_bounded_cache() {
+fn org_directory_scales_with_a_bounded_cache() {
   let mut report = report();
   let scale = Scale::smoke();
-  let out = tenant::run(&mut report, scale).expect("tenant run");
-  assert_eq!(out.tenant_cnt, scale.tenant_cnt);
-  assert!(out.database_cnt >= scale.tenant_cnt);
+  let out = org::run(&mut report, scale).expect("org run");
+  assert_eq!(out.org_cnt, scale.org_cnt);
+  assert!(out.database_cnt >= scale.org_cnt);
   assert!(out.lookup.count >= scale.lookup_cnt as u64);
   assert!(out.lookup_slope < 8.0);
   assert!(out.cache_len <= scale.cache_cap);

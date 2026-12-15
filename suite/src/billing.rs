@@ -1,4 +1,4 @@
-//! SaaS billing view projection and tenant role routing.
+//! SaaS billing view projection and org role routing.
 //!
 //! `anydb_sysview` is intentionally not a benchmark dependency: the harness
 //! measures the planner-facing virtual relation descriptors that the sysview
@@ -7,11 +7,10 @@
 
 use std::time::Instant;
 
-use anydb_base::{DatabaseId, RoleId, RoleScope, TenantId};
+use anydb_base::{DatabaseId, OrgId, RoleId, RoleScope};
 use anydb_sysview::{
-  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_TENANT_USAGE_OID,
-  BILLING_USAGE_DAILY_OID, BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view,
-  virtual_relation,
+  BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_ORG_USAGE_OID, BILLING_USAGE_DAILY_OID,
+  BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
 };
 
 use crate::{
@@ -38,9 +37,9 @@ pub struct BillingOut {
   pub role_col_cnt: usize,
   /// Columns projected by `pg_billing_current`.
   pub billing_col_cnt: usize,
-  /// Tenant isolation checks that passed.
+  /// Org isolation checks that passed.
   pub clamp_pass_cnt: usize,
-  /// Tenant isolation checks executed.
+  /// Org isolation checks executed.
   pub clamp_check_cnt: usize,
   /// Billing OIDs recognized by the read-only guard.
   pub billing_view_cnt: usize,
@@ -76,16 +75,16 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
     billing_hist.record_duration(begin.elapsed())?;
   }
 
-  let tenant_a = TenantId::new(1);
-  let tenant_b = TenantId::new(2);
+  let org_a = OrgId::new(1);
+  let org_b = OrgId::new(2);
   let db_one = DatabaseId::new(1);
   let db_two = DatabaseId::new(2);
   let role_id = RoleId::new(1);
-  let a = SessionAuth::database_scoped(tenant_a, db_one, role_id, "db1", "t1", "u1").clamp();
-  let b = SessionAuth::database_scoped(tenant_a, db_one, role_id, "db1", "t1", "u1")
-    .with_scope(RoleScope::TenantAdmin)
+  let a = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1").clamp();
+  let b = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1")
+    .with_scope(RoleScope::OrgAdmin)
     .clamp();
-  let c = SessionAuth::database_scoped(tenant_a, db_one, role_id, "db1", "t1", "u1")
+  let c = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1")
     .with_scope(RoleScope::ClusterSuperuser)
     .clamp();
   let mut clamp_pass_cnt = 0_usize;
@@ -93,19 +92,19 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
   let mut clamp_hist = Hist::new()?;
   for _ in 0..scale.lookup_cnt {
     let begin = Instant::now();
-    let ok = a.admits(tenant_a, db_one)
-      && !a.admits(tenant_a, db_two)
-      && !a.admits(tenant_b, db_one)
-      && b.admits(tenant_a, db_two)
-      && !b.admits(tenant_b, db_one)
-      && c.admits(tenant_b, db_two);
+    let ok = a.admits(org_a, db_one)
+      && !a.admits(org_a, db_two)
+      && !a.admits(org_b, db_one)
+      && b.admits(org_a, db_two)
+      && !b.admits(org_b, db_one)
+      && c.admits(org_b, db_two);
     clamp_hist.record_duration(begin.elapsed())?;
     clamp_check_cnt += 6;
     clamp_pass_cnt += usize::from(ok) * 6;
   }
 
   let billing_oid_li = [
-    BILLING_TENANT_USAGE_OID,
+    BILLING_ORG_USAGE_OID,
     BILLING_DATABASE_USAGE_OID,
     BILLING_USAGE_HOURLY_OID,
     BILLING_USAGE_DAILY_OID,

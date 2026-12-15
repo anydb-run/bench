@@ -1,6 +1,6 @@
 [package]
 name = "anydb_bench"
-description = "hio-native OLTP, HTAP, Vector, Multi-Tenant, Idle Connection and Chaos Benchmark Suite"
+description = "hio-native OLTP, HTAP, Vector, Multi-Org, Idle Connection and Chaos Benchmark Suite"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -67,7 +67,7 @@ itoa = "1.0.19"
 anydb.workspace = true
 anydb_base.workspace = true
 anydb_catalog.workspace = true
-anydb_tenant.workspace = true
+anydb_org.workspace = true
 anydb_exec.workspace = true
 anydb_expr.workspace = true
 anydb_fts.workspace = true
@@ -85,7 +85,7 @@ anydb_sysview.workspace = true
 anydb_tuple.workspace = true
 bigdecimal = "0.4.11"
 ipnet = "2.12.3"
-jiff = "1.1.0"
+jiff = "1.1.1"
 sonic-rs = "0.5.12"
 thiserror = "2.0.21"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }

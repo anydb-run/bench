@@ -168,8 +168,8 @@ pub(super) fn bench_array_ablation(
   let aref_int: SqlArrayRef<'_> = sample.int4_arr.as_ref();
   let aref_text: SqlArrayRef<'_> = sample.text_arr.as_ref();
   let needle_int = SqlArray::from_i32_slice(&[12, 48, 63]).map_err(input_err)?;
-  let needle_text = SqlArray::from_text_slice(&["tenant_tag_015_alpha", "tenant_tag_048_alpha"])
-    .map_err(input_err)?;
+  let needle_text =
+    SqlArray::from_text_slice(&["org_tag_015_alpha", "org_tag_048_alpha"]).map_err(input_err)?;
 
   let (sub_ns, peak_byte) = measure_peak(|| -> Result<f64> {
     let start = Instant::now();

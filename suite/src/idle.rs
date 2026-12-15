@@ -29,7 +29,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::{ColId, DatabaseId, OwnedDatum, TenantId};
+use anydb_base::{ColId, DatabaseId, OrgId, OwnedDatum};
 use anydb_exec::UsageAccumulator;
 use anydb_kv::RpcUsage;
 use anydb_net::IDLE_SLOT_META_BYTE;
@@ -278,7 +278,7 @@ fn request_work(index: usize) -> usize {
       (ColId::new(1), OwnedDatum::Int8((index + offset) as i64)),
       (
         ColId::new(2),
-        OwnedDatum::Text(LocalHipStr::from("tenant-a")),
+        OwnedDatum::Text(LocalHipStr::from("org-000a")),
       ),
       (
         ColId::new(3),
@@ -299,7 +299,7 @@ fn metering_loop(is_on: bool, iter_cnt: usize) {
     processed_byte_cnt: 4_096,
     write_byte_cnt: 128,
   };
-  let tenant = TenantId::new(1);
+  let org = OrgId::new(1);
   let db = DatabaseId::new(1);
   for index in 0..iter_cnt {
     black_box(request_work(index));
@@ -307,7 +307,7 @@ fn metering_loop(is_on: bool, iter_cnt: usize) {
       accumulator.record_sql_cpu(1);
       accumulator.record_rpc(usage, None);
       if index % COMMIT_PERIOD == 0 {
-        black_box(accumulator.commit(tenant, db));
+        black_box(accumulator.commit(org, db));
       }
     }
   }

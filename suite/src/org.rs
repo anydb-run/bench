@@ -1,10 +1,10 @@
-//! Unlimited `u64` multi-tenant scaling and bounded catalog cache behaviour.
+//! Unlimited `u64` multi-org scaling and bounded catalog cache behaviour.
 
 use core::mem::size_of;
 use std::time::Instant;
 
-use anydb::TenantCatalog;
-use anydb_base::{BoundedLru, DatabaseId, TenantId};
+use anydb::OrgCatalog;
+use anydb_base::{BoundedLru, DatabaseId, OrgId};
 
 use crate::{
   alloc::snapshot,
@@ -15,21 +15,21 @@ use crate::{
 };
 
 /// Report dimension name.
-pub const DIM: &str = "tenant";
+pub const DIM: &str = "org";
 
 /// Scaling results shared with the regression tests.
 #[derive(Debug, Clone)]
-pub struct TenantOut {
-  /// Tenant name lookups.
+pub struct OrgOut {
+  /// Org name lookups.
   pub lookup: LatSummary,
-  /// Tenant names registered.
-  pub tenant_cnt: usize,
-  /// Tenant-database names registered.
+  /// Org names registered.
+  pub org_cnt: usize,
+  /// Org-database names registered.
   pub database_cnt: usize,
-  /// Heap growth per tenant.
-  pub byte_per_tenant: f64,
-  /// Early-window heap growth per tenant.
-  pub byte_per_tenant_early: f64,
+  /// Heap growth per org.
+  pub byte_per_org: f64,
+  /// Early-window heap growth per org.
+  pub byte_per_org_early: f64,
   /// Late-window lookup p99 divided by the early-window p99.
   pub lookup_slope: f64,
   /// Bounded cache hit latency.
@@ -40,9 +40,9 @@ pub struct TenantOut {
   pub cache_slot_cnt: usize,
 }
 
-/// Deterministic tenant name.
-fn tenant_name(index: usize) -> String {
-  format!("tenant-{index:08}")
+/// Deterministic org name.
+fn org_name(index: usize) -> String {
+  format!("org-{index:08}")
 }
 
 /// Deterministic database name.
@@ -51,41 +51,41 @@ fn database_name(index: usize) -> String {
 }
 
 /// Samples one lookup window.
-fn lookup_window(directory: &TenantCatalog, name_li: &[String], out: &mut Hist) -> Result<usize> {
+fn lookup_window(directory: &OrgCatalog, name_li: &[String], out: &mut Hist) -> Result<usize> {
   let mut hit_cnt = 0_usize;
   for name in name_li {
     let begin = Instant::now();
-    let hit = directory.tenant(name);
+    let hit = directory.org(name);
     out.record_duration(begin.elapsed())?;
     hit_cnt += usize::from(hit.is_some());
   }
   Ok(hit_cnt)
 }
 
-/// Runs the tenant scaling dimension.
+/// Runs the org scaling dimension.
 ///
 /// # Errors
 ///
 /// Returns a histogram or catalog cache failure.
-pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
-  let tenant_cnt = scale.tenant_cnt;
-  let db_cnt = scale.db_per_tenant_cnt.max(1);
-  let mut name_li: Vec<String> = Vec::with_capacity(tenant_cnt);
-  for index in 0..tenant_cnt {
-    name_li.push(tenant_name(index));
+pub fn run(report: &mut BenchReport, scale: Scale) -> Result<OrgOut> {
+  let org_cnt = scale.org_cnt;
+  let db_cnt = scale.db_per_org_cnt.max(1);
+  let mut name_li: Vec<String> = Vec::with_capacity(org_cnt);
+  for index in 0..org_cnt {
+    name_li.push(org_name(index));
   }
 
   let base = snapshot().live_byte;
-  let mut directory = TenantCatalog::default();
-  let quarter = (tenant_cnt / 4).max(1);
+  let mut directory = OrgCatalog::default();
+  let quarter = (org_cnt / 4).max(1);
   let started = Instant::now();
   let mut early_base = 0_usize;
   for (index, name) in name_li.iter().enumerate() {
-    let tenant = TenantId::new(index as u64 + 1);
-    directory.insert_tenant(name, tenant);
+    let org = OrgId::new(index as u64 + 1);
+    directory.insert_org(name, org);
     for db_index in 0..db_cnt {
       directory.insert_database(
-        tenant,
+        org,
         &database_name(db_index),
         DatabaseId::new(db_index as u64 + 1),
       );
@@ -95,20 +95,20 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
     }
   }
   let insert_elapsed = started.elapsed().as_secs_f64();
-  let byte_per_tenant = if tenant_cnt == 0 {
+  let byte_per_org = if org_cnt == 0 {
     0.0
   } else {
-    snapshot().live_byte.saturating_sub(base) as f64 / tenant_cnt as f64
+    snapshot().live_byte.saturating_sub(base) as f64 / org_cnt as f64
   };
-  let byte_per_tenant_early = if early_base == 0 {
-    byte_per_tenant
+  let byte_per_org_early = if early_base == 0 {
+    byte_per_org
   } else {
     early_base.saturating_sub(base) as f64 / quarter as f64
   };
-  let alloc_slope = if byte_per_tenant_early <= 0.0 {
+  let alloc_slope = if byte_per_org_early <= 0.0 {
     1.0
   } else {
-    byte_per_tenant / byte_per_tenant_early
+    byte_per_org / byte_per_org_early
   };
 
   let split = name_li.len() / 10;
@@ -131,25 +131,25 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
   let mut lookup_hist = Hist::new()?;
   let mut verified = 0_usize;
   for index in 0..scale.lookup_cnt {
-    let name_index = (index.wrapping_mul(2_654_435_761)) % tenant_cnt.max(1);
+    let name_index = (index.wrapping_mul(2_654_435_761)) % org_cnt.max(1);
     let Some(name) = name_li.get(name_index) else {
       continue;
     };
     let begin = Instant::now();
-    let hit = directory.tenant(name);
+    let hit = directory.org(name);
     lookup_hist.record_duration(begin.elapsed())?;
-    verified += usize::from(hit == Some(TenantId::new(name_index as u64 + 1)));
+    verified += usize::from(hit == Some(OrgId::new(name_index as u64 + 1)));
   }
 
   let cache_cap = scale.cache_cap.max(1);
   let cache = BoundedLru::new(cache_cap)?;
-  for index in 0..tenant_cnt {
+  for index in 0..org_cnt {
     let _ = cache.insert(index as u64, index as u64);
   }
   let cache_peak = cache.slot_cnt() * size_of::<(u64, u64, usize)>() + cache.len() * 8;
   let mut cache_hist = Hist::new()?;
-  let resident_cnt = tenant_cnt.min(cache_cap).max(1);
-  let resident_floor = tenant_cnt.saturating_sub(resident_cnt);
+  let resident_cnt = org_cnt.min(cache_cap).max(1);
+  let resident_floor = org_cnt.saturating_sub(resident_cnt);
   for index in 0..scale.lookup_cnt {
     let offset = index.wrapping_mul(2_654_435_761) % resident_cnt;
     let key = (resident_floor + offset) as u64;
@@ -163,32 +163,26 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
 
   let lookup = lookup_hist.summary();
   let cache_latency = cache_hist.summary();
-  report.push(
-    DIM,
-    "tenant_cnt",
-    tenant_cnt as f64,
-    "tenant",
-    "Mode A u64 scopes",
-  );
+  report.push(DIM, "org_cnt", org_cnt as f64, "org", "Mode A u64 scopes");
   report.push(
     DIM,
     "database_cnt",
-    (tenant_cnt.saturating_mul(db_cnt)) as f64,
+    (org_cnt.saturating_mul(db_cnt)) as f64,
     "db",
-    "databases across tenants",
+    "databases across orgs",
   );
   report.push(
     DIM,
-    "insert_tenant_per_s",
+    "insert_org_per_s",
     if insert_elapsed <= f64::EPSILON {
       0.0
     } else {
-      tenant_cnt as f64 / insert_elapsed
+      org_cnt as f64 / insert_elapsed
     },
-    "tenant/s",
+    "org/s",
     "name directory inserts",
   );
-  report.push(DIM, "lookup_p50", lookup.p50_us, "us", "name to TenantId");
+  report.push(DIM, "lookup_p50", lookup.p50_us, "us", "name to OrgId");
   report.push(DIM, "lookup_p99", lookup.p99_us, "us", String::new());
   report.push(
     DIM,
@@ -199,24 +193,24 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
   );
   report.push(
     DIM,
-    "bytes_per_tenant",
-    byte_per_tenant,
-    "B/tenant",
+    "bytes_per_org",
+    byte_per_org,
+    "B/org",
     "directory heap",
   );
   report.push(
     DIM,
-    "bytes_per_tenant_early",
-    byte_per_tenant_early,
-    "B/tenant",
-    "first quarter of tenants",
+    "bytes_per_org_early",
+    byte_per_org_early,
+    "B/org",
+    "first quarter of orgs",
   );
   report.push(
     DIM,
     "alloc_slope",
     alloc_slope,
     "ratio",
-    "full/early bytes per tenant; near 1 is linear",
+    "full/early bytes per org; near 1 is linear",
   );
   report.push(
     DIM,
@@ -275,7 +269,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
   });
 
   report.check(
-    "tenant_lookup_all_hit",
+    "org_lookup_all_hit",
     early_hit == early_li.len()
       && late_hit == late_li.len()
       && verified >= scale.lookup_cnt.saturating_mul(2),
@@ -286,17 +280,17 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
     ),
   );
   report.check(
-    "tenant_o1_slope",
+    "org_o1_slope",
     lookup_slope < 8.0,
     format!("late/early p99 ratio {lookup_slope}"),
   );
   report.check(
-    "tenant_alloc_flat",
+    "org_alloc_flat",
     alloc_slope < 1.5,
-    format!("bytes/tenant slope {alloc_slope}"),
+    format!("bytes/org slope {alloc_slope}"),
   );
   report.check(
-    "tenant_cache_bounded",
+    "org_cache_bounded",
     cache_len <= cache_cap && cache_slot_cnt <= cache_cap,
     format!(
       "len {} <= cap {}, slots {}",
@@ -304,12 +298,12 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<TenantOut> {
     ),
   );
 
-  Ok(TenantOut {
+  Ok(OrgOut {
     lookup,
-    tenant_cnt,
-    database_cnt: tenant_cnt.saturating_mul(db_cnt),
-    byte_per_tenant,
-    byte_per_tenant_early,
+    org_cnt,
+    database_cnt: org_cnt.saturating_mul(db_cnt),
+    byte_per_org,
+    byte_per_org_early,
     lookup_slope,
     cache_latency,
     cache_len,

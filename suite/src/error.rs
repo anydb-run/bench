@@ -23,9 +23,9 @@ pub enum Error {
   /// Core primitive failure.
   #[error("base: {0}")]
   Base(#[from] anydb_base::Error),
-  /// Tenant control-plane failure.
-  #[error("tenant: {0}")]
-  Tenant(#[from] anydb_tenant::Error),
+  /// Org control-plane failure.
+  #[error("org: {0}")]
+  Org(#[from] anydb_org::Error),
   /// hio driver failure.
   #[error("io: {0}")]
   Io(#[from] hio::IoError),

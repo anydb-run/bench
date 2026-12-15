@@ -57,9 +57,7 @@ impl SampleSet {
     let int4_arr = SqlArray::from_i32_slice(&int_val_li).map_err(input_err)?;
     let int4_vec_datum = int_val_li.iter().map(|&v| OwnedDatum::Int4(v)).collect();
 
-    let text_item_li: Vec<String> = (0..64)
-      .map(|i| format!("tenant_tag_{i:03}_alpha"))
-      .collect();
+    let text_item_li: Vec<String> = (0..64).map(|i| format!("org_tag_{i:03}_alpha")).collect();
     let text_slice_li: Vec<&str> = text_item_li.iter().map(String::as_str).collect();
     let text_arr = SqlArray::from_text_slice(&text_slice_li).map_err(input_err)?;
     let text_vec_datum = text_slice_li

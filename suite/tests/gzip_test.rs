@@ -149,7 +149,7 @@ fn crc32(raw: &[u8]) -> u32 {
 fn payload() -> Vec<u8> {
   let mut out = Vec::new();
   for index in 0..4_096 {
-    out.extend_from_slice(b"{\"tenant\":\"a\",\"region\":\"us-east-1\",\"row\":");
+    out.extend_from_slice(b"{\"org\":\"a\",\"region\":\"us-east-1\",\"row\":");
     out.extend_from_slice(index.to_string().as_bytes());
     out.extend_from_slice(b"}\n");
   }

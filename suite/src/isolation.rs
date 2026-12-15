@@ -3,17 +3,17 @@
 use std::time::{Duration, Instant};
 
 use anydb_base::{
-  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, RoleId, RoleScope,
+  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, OrgId, RoleId, RoleScope,
   SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT, SQLSTATE_INSUFFICIENT_PRIVILEGE,
-  SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED, SQLSTATE_TRANSACTION_TIMEOUT, TenantId,
+  SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED, SQLSTATE_TRANSACTION_TIMEOUT,
   TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
 };
-use anydb_catalog::{Catalog, DatabaseMeta, TenantPolicy};
+use anydb_catalog::{Catalog, DatabaseMeta, OrgPolicy};
 use anydb_kv::{
   DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, TxnCfg, table_key,
 };
 use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
-use anydb_tenant::{TenantMeta, TenantRole, TiKvTenantStore};
+use anydb_org::{OrgMeta, OrgRole, TiKvOrgStore};
 use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64};
 use hio::sync::AbortSource;
 use hipstr::LocalHipStr;
@@ -83,8 +83,8 @@ pub struct IsolationOut {
 struct TimeoutCase {
   /// Session request.
   session: TimeoutCfg,
-  /// Tenant ceiling.
-  tenant: TimeoutCeiling,
+  /// Org ceiling.
+  org: TimeoutCeiling,
   /// Database ceiling.
   database: TimeoutCeiling,
   /// Role ceiling.
@@ -100,7 +100,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
       statement_ms: 50,
       ..TimeoutCfg::default()
     },
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 100,
       ..TimeoutCeiling::default()
     },
@@ -110,7 +110,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
   }];
   case_li.push(TimeoutCase {
     session: TimeoutCfg::default(),
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 100,
       ..TimeoutCeiling::default()
     },
@@ -123,7 +123,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
       statement_ms: u64::MAX,
       ..TimeoutCfg::default()
     },
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 100,
       ..TimeoutCeiling::default()
     },
@@ -139,7 +139,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
   });
   case_li.push(TimeoutCase {
     session: TimeoutCfg::default(),
-    tenant: TimeoutCeiling::default(),
+    org: TimeoutCeiling::default(),
     database: TimeoutCeiling::default(),
     role: TimeoutCeiling::default(),
     expect: 0,
@@ -150,7 +150,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
       transaction_ms: 2_000,
       ..TimeoutCfg::default()
     },
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 10,
       transaction_ms: 20,
       ..TimeoutCeiling::default()
@@ -164,7 +164,7 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
       statement_ms: 0,
       ..TimeoutCfg::default()
     },
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 7,
       ..TimeoutCeiling::default()
     },
@@ -172,14 +172,14 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
     role: TimeoutCeiling::default(),
     expect: 7,
   });
-  // A superuser lowering the tenant ceiling re-clamps wider database and role
+  // A superuser lowering the org ceiling re-clamps wider database and role
   // rows on the next statement without rewriting either child.
   case_li.push(TimeoutCase {
     session: TimeoutCfg {
       statement_ms: 500,
       ..TimeoutCfg::default()
     },
-    tenant: TimeoutCeiling {
+    org: TimeoutCeiling {
       statement_ms: 100,
       ..TimeoutCeiling::default()
     },
@@ -223,15 +223,10 @@ async fn seed_table_row(
 }
 
 /// Builds one role descriptor at a given statement ceiling.
-fn role_of(
-  tenant: TenantId,
-  role_id: u64,
-  name: &str,
-  db: DatabaseId,
-  statement_ms: u64,
-) -> TenantRole {
-  TenantRole {
-    tenant_id: tenant,
+fn role_of(org: OrgId, role_id: u64, name: &str, db: DatabaseId, statement_ms: u64) -> OrgRole {
+  OrgRole {
+    org_id: org,
+    user_id: None,
     role_id: RoleId::new(role_id),
     engine: EngineKind::Pg,
     pg_oid: 9_000 + u32::try_from(role_id).unwrap_or(0),
@@ -290,8 +285,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   for _ in 0..scale.lookup_cnt {
     for case in &case_li {
       let begin = Instant::now();
-      let effective =
-        EffectiveTimeout::resolve(case.session, case.tenant, case.database, case.role);
+      let effective = EffectiveTimeout::resolve(case.session, case.org, case.database, case.role);
       resolve_hist.record_duration(begin.elapsed())?;
       let deviation = effective.statement_ms.abs_diff(case.expect);
       max_deviation_ms = max_deviation_ms.max(deviation);
@@ -335,8 +329,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
 
   let cluster = MockCluster::new();
   let codec_a = cluster.codec("anydb")?;
-  cluster.add_keyspace("tenant_b");
-  let codec_b = cluster.codec("tenant_b")?;
+  cluster.add_keyspace("org_b");
+  let codec_b = cluster.codec("org_b")?;
   let key_cnt = scale.oltp_key_cnt.max(64);
   let key_a_li = seed_keyspace(&cluster, &codec_a, "iso-a", key_cnt).await?;
   let key_b_li = seed_keyspace(&cluster, &codec_b, "iso-b", key_cnt).await?;
@@ -403,24 +397,24 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let catalog_codec = catalog_cluster.codec("anydb")?;
   let catalog_client = MockTiKvClient::new(catalog_cluster.clone(), catalog_codec);
   let catalog = Catalog::new(catalog_client.clone())?;
-  let tenant_store = TiKvTenantStore::new(catalog_client);
-  let tenant_id = TenantId::new(7);
+  let org_store = TiKvOrgStore::new(catalog_client);
+  let org_id = OrgId::new(7);
   let db_id = DatabaseId::new(7);
-  let tenant_meta = TenantMeta {
-    tenant_id,
-    name: LocalHipStr::from("ceiling-tenant"),
+  let org_meta = OrgMeta {
+    org_id,
+    name: LocalHipStr::from("ceiling-org"),
     timeout_ceiling: TimeoutCeiling {
       statement_ms: 100,
       ..TimeoutCeiling::default()
     },
-    ..TenantMeta::default()
+    ..OrgMeta::default()
   };
-  let tenant_policy = Some(TenantPolicy {
-    timeout_ceiling: tenant_meta.timeout_ceiling,
-    max_conn: tenant_meta.max_conn,
+  let org_policy = Some(OrgPolicy {
+    timeout_ceiling: org_meta.timeout_ceiling,
+    max_conn: org_meta.max_conn,
   });
-  tenant_store
-    .upsert_tenant(&tenant_meta, TimeoutBudget::empty())
+  org_store
+    .upsert_org(&org_meta, TimeoutBudget::empty())
     .await?;
   let wide_ceiling = TimeoutCeiling {
     statement_ms: 200,
@@ -432,40 +426,40 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   };
   let db_reject = catalog
     .update_database(
-      tenant_id,
+      org_id,
       &DatabaseMeta {
         db_id,
         timeout_ceiling: wide_ceiling,
         ..DatabaseMeta::default()
       },
-      tenant_policy,
+      org_policy,
       TimeoutBudget::empty(),
     )
     .await
     .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
   let db_ok = catalog
     .register_database(
-      tenant_id,
+      org_id,
       &DatabaseMeta {
         db_id,
         timeout_ceiling: narrow_ceiling,
         ..DatabaseMeta::default()
       },
-      tenant_policy,
+      org_policy,
       TimeoutBudget::empty(),
     )
     .await
     .is_ok();
-  let role_reject = tenant_store
+  let role_reject = org_store
     .create_role(
-      &role_of(tenant_id, 1, "wide_app", db_id, 200),
+      &role_of(org_id, 1, "wide_app", db_id, 200),
       TimeoutBudget::empty(),
     )
     .await
     .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
-  let role_ok = tenant_store
+  let role_ok = org_store
     .create_role(
-      &role_of(tenant_id, 2, "narrow_app", db_id, 50),
+      &role_of(org_id, 2, "narrow_app", db_id, 50),
       TimeoutBudget::empty(),
     )
     .await
@@ -530,9 +524,12 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     .await?;
   let a_after = gc_cluster.get_gc_state(gc_id_a).await?.txn_safe_point;
   let b_after = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
-  let gc_isolated = point_a.min() == 100
+  // Advancing transactions alone must leave physical GC pinned.
+  let gc_isolated = point_a.txn_safe_point == 100
+    && point_a.gc_safe_point == 0
     && b_before == 0
-    && point_b.min() == 50
+    && point_b.txn_safe_point == 50
+    && point_b.gc_safe_point == 0
     && a_after == 100
     && b_after == 50
     && GcCoordinator::validate_service_id(gc_id_a, coord_a.service_id()).is_ok()
@@ -613,7 +610,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     "ceiling_reject_cnt",
     ceiling_reject_cnt as f64,
     "reject",
-    "child ceiling wider than the tenant ceiling",
+    "child ceiling wider than the org ceiling",
   );
   report.push(
     DIM,
@@ -675,7 +672,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     ),
   );
   report.check(
-    "tenant_child_ceiling_rejected",
+    "org_child_ceiling_rejected",
     ceiling_reject_cnt == 2 && ceiling_ok,
     format!(
       "database rejected {db_reject}, role rejected {role_reject}, valid children accepted {ceiling_ok}"
@@ -691,7 +688,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     gc_isolated,
     format!(
       "A {} -> {}, B {} -> {}",
-      point_a.min(),
+      point_a.txn_safe_point,
       a_after,
       b_before,
       b_after

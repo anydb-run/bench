@@ -3,7 +3,7 @@
 use core::{cell::Cell, hint::black_box};
 use std::{collections::BTreeMap, ops::Bound, time::Instant};
 
-use anydb_base::{DatabaseId, IndexId, TenantId, TimeoutBudget};
+use anydb_base::{DatabaseId, IndexId, OrgId, TimeoutBudget};
 use anydb_fts::{
   KvPair,
   gin::{GinConfig, GinDocAlloc, GinDocKey, GinStore, GinWriteKey, ShardedGin},
@@ -115,7 +115,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
     (TsConfig::Auto, "auto", "数据库 & 查询"),
   ] {
     let write_key = GinWriteKey::new(
-      GinDocKey::new(TenantId(1), DatabaseId(1)),
+      GinDocKey::new(OrgId(1), DatabaseId(1)),
       0,
       TimeoutBudget::empty(),
     );

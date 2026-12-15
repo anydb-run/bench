@@ -19,7 +19,7 @@
 //! binary runs both sections.
 //!
 //! ```text
-//! oltp  batch  htap  tenant  cdc  isolation  idle  billing  gzip
+//! oltp  batch  htap  org  cdc  isolation  idle  billing  gzip
 //!          \      \     |      /      |        /      /
 //!           +------ BenchReport (Markdown + JSON) --+
 //! ```
@@ -44,11 +44,11 @@ mod idle_pool;
 pub mod isolation;
 pub mod live;
 pub mod oltp;
+pub mod org;
 pub mod report;
 pub mod scale;
 pub mod sysbench;
 pub mod target;
-pub mod tenant;
 pub mod tpcc;
 pub mod tpch;
 pub mod valkey;
@@ -84,8 +84,8 @@ pub async fn run_all(scale: Scale, is_smoke: bool) -> Result<BenchReport> {
   let _ = batch::run(&mut report, scale).await?;
   trace("htap");
   let _ = htap::run(&mut report, scale).await?;
-  trace("tenant");
-  let _ = tenant::run(&mut report, scale)?;
+  trace("org");
+  let _ = org::run(&mut report, scale)?;
   trace("cdc");
   let _ = cdc::run(&mut report, scale).await?;
   trace("isolation");
@@ -103,7 +103,7 @@ pub async fn run_all(scale: Scale, is_smoke: bool) -> Result<BenchReport> {
     oltp::DIM,
     batch::DIM,
     htap::DIM,
-    tenant::DIM,
+    org::DIM,
     cdc::DIM,
     isolation::DIM,
     idle::DIM,
