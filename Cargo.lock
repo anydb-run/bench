@@ -56,6 +56,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "anydb_admin_proto"
+version = "0.1.0"
+dependencies = [
+ "itoa",
+]
+
+[[package]]
 name = "anydb_autoid"
 version = "0.1.2"
 dependencies = [
@@ -80,7 +87,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hashbrown",
  "hio",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "ipnet",
  "itoa",
@@ -131,7 +138,7 @@ dependencies = [
  "hio_slab",
  "hio_tcp",
  "hio_trait",
- "hipstr",
+ "hipstr 0.8.2",
  "ihash",
  "ipnet",
  "itoa",
@@ -152,9 +159,8 @@ dependencies = [
  "anydb_kv_proto",
  "anydb_tuple",
  "hio",
- "hio_mesh",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "ipnet",
  "jiff",
@@ -207,7 +213,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "log",
  "thiserror",
@@ -220,7 +226,7 @@ dependencies = [
  "anydb_base",
  "hio",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
 ]
 
 [[package]]
@@ -231,13 +237,13 @@ dependencies = [
  "anydb_base",
  "anydb_catalog",
  "anydb_copr",
+ "anydb_engine_spi",
  "anydb_expr",
  "anydb_frame",
  "anydb_index",
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_plan",
- "anydb_plugin_spi",
  "anydb_sql_dialect",
  "anydb_sql_ir",
  "anydb_store",
@@ -246,7 +252,7 @@ dependencies = [
  "enum_dispatch",
  "hio",
  "hio_buf",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "itoa",
  "jiff",
@@ -270,7 +276,6 @@ dependencies = [
  "fastrand",
  "fearless_simd",
  "hio",
- "ihash",
  "ipnet",
  "itoa",
  "jiff",
@@ -316,7 +321,7 @@ name = "anydb_fts_core"
 version = "0.1.2"
 dependencies = [
  "anydb_base",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "itoa",
  "lexf",
@@ -365,7 +370,7 @@ dependencies = [
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_tuple",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "smallvec",
  "thiserror",
@@ -386,10 +391,9 @@ dependencies = [
  "anydb_grpc",
  "anydb_kv_proto",
  "anydb_tuple",
- "fastrand",
  "hio",
  "hio_req",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "prost",
  "smallvec",
@@ -425,7 +429,7 @@ dependencies = [
  "hio",
  "hio_cert",
  "hio_tls",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "log",
  "thiserror",
@@ -443,7 +447,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "thiserror",
 ]
@@ -457,7 +461,7 @@ dependencies = [
  "anydb_engine_spi",
  "anydb_kv",
  "anydb_tuple",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "log",
  "thiserror",
@@ -468,10 +472,9 @@ name = "anydb_pg_abi"
 version = "0.1.3"
 dependencies = [
  "anydb_base",
- "anydb_pg_err",
  "anydb_plugin_spi",
  "cc",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "libc",
  "thiserror",
@@ -493,7 +496,7 @@ dependencies = [
  "anydb_plugin_spi",
  "anydb_sql_dialect",
  "anydb_sql_ir",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "phf",
 ]
@@ -542,7 +545,7 @@ dependencies = [
  "hio",
  "hio_mesh",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "itoa",
  "log",
@@ -575,7 +578,7 @@ dependencies = [
  "anydb_base",
  "anydb_pg_err",
  "anydb_sql_ir",
- "hipstr",
+ "hipstr 0.9.0",
  "memchr",
  "phf",
  "smallvec",
@@ -593,7 +596,7 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_sql_vm",
  "hio_slab",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "thiserror",
 ]
@@ -609,7 +612,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "ipnet",
  "itoa",
@@ -643,7 +646,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "smallvec",
  "thiserror",
@@ -668,7 +671,7 @@ dependencies = [
  "hio",
  "hio_buf",
  "hio_mesh",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "log",
  "thiserror",
@@ -703,13 +706,13 @@ version = "0.1.1"
 dependencies = [
  "anydb_base",
  "anydb_catalog",
+ "anydb_engine_spi",
  "anydb_expr",
  "anydb_index",
- "anydb_plugin_spi",
  "anydb_sql_dialect",
  "anydb_sql_ir",
  "anydb_tuple",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "smallvec",
  "thiserror",
@@ -738,6 +741,7 @@ name = "anydb_plugin_spi"
 version = "0.1.3"
 dependencies = [
  "anydb_base",
+ "anydb_engine_spi",
  "hio_sync",
  "ihash",
 ]
@@ -789,7 +793,7 @@ name = "anydb_sql_ir"
 version = "0.1.2"
 dependencies = [
  "anydb_base",
- "hipstr",
+ "hipstr 0.9.0",
  "thiserror",
 ]
 
@@ -800,7 +804,7 @@ dependencies = [
  "anydb_base",
  "anydb_sql_dialect",
  "hio",
- "hipstr",
+ "hipstr 0.9.0",
  "thiserror",
 ]
 
@@ -814,7 +818,7 @@ dependencies = [
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_tuple",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "ipnet",
  "jiff",
@@ -832,7 +836,7 @@ dependencies = [
  "anydb_frame",
  "anydb_sql_dialect",
  "hio",
- "hipstr",
+ "hipstr 0.9.0",
  "jiff",
  "log",
  "thiserror",
@@ -960,11 +964,13 @@ dependencies = [
 name = "anydb_valkey_server"
 version = "0.1.1"
 dependencies = [
+ "anydb_admin_proto",
  "anydb_base",
  "anydb_catalog",
  "anydb_cdc",
  "anydb_engine_spi",
  "anydb_kv",
+ "anydb_kv_proto",
  "anydb_net",
  "anydb_org",
  "anydb_usage",
@@ -980,10 +986,11 @@ dependencies = [
  "hio_buf",
  "hio_mesh",
  "hio_sync",
- "hipstr",
+ "hipstr 0.9.0",
  "ihash",
  "itoa",
  "libc",
+ "log",
  "sha2 0.11.3",
  "thiserror",
  "zerocopy",
@@ -1176,6 +1183,12 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "const-default"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b396d1f76d455557e1218ec8066ae14bba60b4b36ecd55577ba979f5db7ecaa"
 
 [[package]]
 name = "const-oid"
@@ -1695,9 +1708,9 @@ dependencies = [
 
 [[package]]
 name = "hio_http_base"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7ceac125f14421ebd2b8c5bf241339740cacfbaaad195f71c9a0ee126a099ab"
+checksum = "54b75b2ad581bda334dd97863d253e7266a021e56622965479fed6116a104d10"
 dependencies = [
  "fearless_simd",
  "hio_buf",
@@ -1833,9 +1846,9 @@ dependencies = [
 
 [[package]]
 name = "hio_req"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a993e2e7809b7b22a8c8fec35e4294882e215c88c8179d65af7547dfe24c3e48"
+checksum = "4e136457c57766d4721f9c0dfaf9520cd1569bf9350818733e72bb3356087085"
 dependencies = [
  "hio_buf",
  "hio_compress",
@@ -1980,6 +1993,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d42596e872057e41dbe529dd9c2ecc77f1cea5a91435b057c45530012f28938"
 dependencies = [
  "loom",
+ "serde",
+]
+
+[[package]]
+name = "hipstr"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "182f4fd0b3a66a92129a2f10cb9bbab7f042b11b1d60aa29658adcdda9456c53"
+dependencies = [
+ "const-default",
  "serde",
 ]
 
