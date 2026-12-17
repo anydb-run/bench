@@ -137,8 +137,19 @@ pub const QUERY_LI: [TpchQuery; QUERY_CNT] = [
 /// Comma-separated `--queries` value in canonical order.
 #[must_use]
 pub fn query_csv() -> String {
+  csv_for(QUERY_LI.iter())
+}
+
+/// Comma-separated measured `go-tpc` queries; Q1 is verified independently.
+#[must_use]
+pub fn measured_query_csv() -> String {
+  csv_for(QUERY_LI.iter().filter(|query| query.index != 1))
+}
+
+/// Joins query names with commas.
+fn csv_for<'a>(iter: impl Iterator<Item = &'a TpchQuery>) -> String {
   let mut out = String::with_capacity(QUERY_CNT * 3);
-  for (index, query) in QUERY_LI.iter().enumerate() {
+  for (index, query) in iter.enumerate() {
     if index != 0 {
       out.push(',');
     }

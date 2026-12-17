@@ -87,6 +87,23 @@ impl TpchMeasurement {
       .op(index)
       .ok_or_else(|| Error::Input(format!("go-tpc TPC-H summary lacks q{index}")))
   }
+
+  /// Inserts one independently measured query row.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error when the query row already exists.
+  pub fn insert_op(&mut self, op: TpchOp) -> Result<()> {
+    if self.op(op.query_index).is_some() {
+      return Err(Error::Input(format!(
+        "TPC-H summary already contains q{}",
+        op.query_index
+      )));
+    }
+    self.op_li.push(op);
+    self.op_li.sort_by_key(|row| row.query_index);
+    Ok(())
+  }
 }
 
 /// Parses one `{Operation, Avg(s)}` row.

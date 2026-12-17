@@ -11,7 +11,7 @@ pub use crate::tpcc::config::{DEFAULT_GO_TPC, DEFAULT_GO_TPC_SRC};
 use crate::{
   error::{Error, Result},
   target::Target,
-  tpch::query::{QUERY_CNT, query_csv},
+  tpch::query::{QUERY_CNT, measured_query_csv},
 };
 
 /// Default scale factor.
@@ -162,6 +162,18 @@ impl TpchConfig {
   #[inline]
   pub const fn warm_count(&self) -> u64 {
     QUERY_CNT as u64 * self.warm_repeat_cnt as u64
+  }
+
+  /// Query count passed to one `go-tpc` cold invocation.
+  #[inline]
+  pub const fn go_tpc_cold_count(&self) -> u64 {
+    (QUERY_CNT - 1) as u64
+  }
+
+  /// Query count passed to one `go-tpc` warm invocation.
+  #[inline]
+  pub const fn go_tpc_warm_count(&self) -> u64 {
+    (QUERY_CNT - 1) as u64 * self.warm_repeat_cnt as u64
   }
 
   /// Whether the measured runs can use the SF1 answer files.
@@ -411,8 +423,8 @@ impl TpchPlan {
   /// Builds one invocation.
   fn invocation(&self, target: Target, phase: Phase) -> TpchInvocation {
     let count = match phase {
-      Phase::ColdRun => self.config.cold_count(),
-      Phase::WarmRun => self.config.warm_count(),
+      Phase::ColdRun => self.config.go_tpc_cold_count(),
+      Phase::WarmRun => self.config.go_tpc_warm_count(),
       Phase::CleanupBefore | Phase::Prepare | Phase::CleanupAfter => 1,
     };
     TpchInvocation {
@@ -428,7 +440,7 @@ impl TpchPlan {
     let config = &self.config;
     let mut arg_li = Vec::with_capacity(28);
     arg_li.push(String::from("tpch"));
-    push_pair(&mut arg_li, "--queries", &query_csv());
+    push_pair(&mut arg_li, "--queries", &measured_query_csv());
     push_pair(&mut arg_li, "--sf", &config.scale_factor.to_string());
     arg_li.push(String::from(phase.action()));
     if phase == Phase::Prepare {

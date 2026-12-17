@@ -26,8 +26,8 @@ use anydb_bench::{
   target::Target,
   tpcc::check::failure_line_li,
   tpch::{
-    DEFAULT_GO_TPC_SRC, Phase as TpchPhase, TpchConfig, TpchInvocation, TpchMeasurement, TpchParam,
-    TpchPlan, TpchReport, TpchRun, build_go_tpc_arg_li,
+    DEFAULT_GO_TPC_SRC, Phase as TpchPhase, TpchConfig, TpchInvocation, TpchMeasurement, TpchOp,
+    TpchParam, TpchPlan, TpchReport, TpchRun, build_go_tpc_arg_li, measure_q1,
   },
   work_dir::WorkDir,
 };
@@ -519,6 +519,7 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
   let mut warm_anydb = None;
   let mut warm_tidb = None;
   let mut failure_li = Vec::new();
+  let mut q1_check_li = Vec::new();
   let mut output_checked = false;
   let mut paired = false;
   for inv in plan.invocation_li() {
@@ -549,8 +550,30 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
         require_clean(&outcome, &inv)?;
         failure_li.extend(failure_line_li(&outcome.text));
         output_checked = true;
-        let measurement = TpchMeasurement::parse(&outcome.text)
+        let mut measurement = TpchMeasurement::parse(&outcome.text)
           .map_err(|err| format!("parse {}: {err}", path.display()))?;
+        let q1_count = match inv.phase {
+          TpchPhase::ColdRun => 1,
+          TpchPhase::WarmRun => config.warm_repeat_cnt,
+          _ => return Err(String::from("timed phase expected for Q1")),
+        };
+        let q1_sample = measure_q1(config, inv.target, q1_count)
+          .map_err(|err| format!("tpch q1 {}: {err}", inv.target.name()))?;
+        progress(&format!("tpch q1 {}", q1_sample.detail));
+        if config.verifies_output() {
+          q1_check_li.push((
+            inv.target,
+            inv.phase,
+            q1_sample.passed,
+            q1_sample.detail.clone(),
+          ));
+        }
+        measurement
+          .insert_op(TpchOp {
+            query_index: 1,
+            avg_s: q1_sample.avg_s,
+          })
+          .map_err(|err| format!("tpch q1 {}: {err}", inv.target.name()))?;
         match (inv.phase, inv.target) {
           (TpchPhase::ColdRun, Target::AnyDb) => cold_anydb = Some(measurement),
           (TpchPhase::ColdRun, Target::TiDb) => cold_tidb = Some(measurement),
@@ -591,11 +614,30 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
   report.check_output(
     !checked || (output_checked && failure_li.is_empty()),
     if checked {
-      format!("{} failure lines", failure_li.len())
+      format!(
+        "go-tpc Q2-Q22 failure lines: {}; Q1 verified independently with 108-day filter",
+        failure_li.len()
+      )
     } else {
       String::from("SF1 answer check skipped")
     },
   );
+  if checked {
+    let q1_failure_li: Vec<String> = q1_check_li
+      .iter()
+      .filter(|(_, _, passed, _)| !passed)
+      .map(|(target, phase, _, detail)| format!("{} {}: {detail}", target.name(), phase.name()))
+      .collect();
+    report.check(
+      "tpch_q1_108_day_check",
+      !q1_check_li.is_empty() && q1_failure_li.is_empty(),
+      if q1_failure_li.is_empty() {
+        format!("{} Q1 runs matched q1.out", q1_check_li.len())
+      } else {
+        q1_failure_li.join("; ")
+      },
+    );
+  }
   if config.cleanup {
     cleanup_tpch_shim(config);
   }

@@ -8,6 +8,7 @@
 
 pub mod config;
 pub mod measure;
+pub mod q1;
 pub mod query;
 pub mod report;
 
@@ -16,7 +17,8 @@ pub use config::{
   build_go_tpc_arg_li,
 };
 pub use measure::{TpchMeasurement, TpchOp};
-pub use query::{QUERY_CNT, QUERY_LI, TpchQuery, query, query_csv};
+pub use q1::{Q1PhaseSample, measure_q1, q1_query, verify_q1_answer};
+pub use query::{QUERY_CNT, QUERY_LI, TpchQuery, measured_query_csv, query, query_csv};
 pub use report::{TpchPairRow, TpchParam, TpchReport, TpchRun};
 
 /// Upstream `go-tpc` release used by every comparison.

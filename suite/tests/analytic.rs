@@ -21,7 +21,7 @@ use anydb_bench::{
   target::Target,
   tpch::{
     self, Phase, QUERY_CNT as TPCH_QUERY_CNT, QUERY_LI, TpchConfig, TpchMeasurement, TpchOp,
-    TpchParam, TpchPlan, TpchReport, TpchRun, query_csv,
+    TpchParam, TpchPlan, TpchReport, TpchRun, measured_query_csv, query_csv,
   },
 };
 
@@ -128,12 +128,16 @@ fn clickbench_tied_limits_have_deterministic_order() -> TestResult {
 }
 
 #[test]
-fn clickbench_dialects_differ_only_in_q43() -> TestResult {
+fn clickbench_dialects_differ_only_where_dialect_semantics_require() -> TestResult {
   let pg_li = catalog(Target::AnyDb)?;
   let my_li = catalog(Target::TiDb)?;
+  let my_avg_li = [3, 4, 10, 28, 29, 31, 32, 33];
   for (pg, my) in pg_li.iter().zip(my_li.iter()) {
     assert_eq!(pg.index, my.index);
-    if pg.index == 43 {
+    if my_avg_li.contains(&pg.index) {
+      assert_ne!(pg.sql, my.sql, "Q{}", pg.index);
+      assert!(my.sql.contains("AS DOUBLE"), "Q{}", pg.index);
+    } else if pg.index == 43 {
       assert_ne!(pg.sql, my.sql);
       assert!(pg.sql.contains("DATE_TRUNC"));
       assert!(my.sql.contains("DATE_FORMAT"));
@@ -475,6 +479,20 @@ fn clickbench_diagnostic_truncates_to_ten_rows() {
 }
 
 #[test]
+fn clickbench_mysql_dialect_avoids_decimal_scale_truncation() -> TestResult {
+  for index in [3, 4, 10, 28, 29, 31, 32, 33] {
+    let my = clickbench::query(Target::TiDb, index)?;
+    assert!(my.sql.contains("AS DOUBLE"), "Q{index}: {}", my.sql);
+  }
+  let q29 = clickbench::query(Target::TiDb, 29)?.sql;
+  assert!(q29.contains(r"'\\1'"), "{q29}");
+  assert!(q29.contains("SUM(length(Referer))"));
+  let pg29 = clickbench::query(Target::AnyDb, 29)?.sql;
+  assert!(pg29.contains(r"'\1'"), "{pg29}");
+  Ok(())
+}
+
+#[test]
 fn tpch_catalog_has_22_queries() {
   assert_eq!(QUERY_LI.len(), TPCH_QUERY_CNT);
   let multi_way_cnt = QUERY_LI.iter().filter(|query| query.multi_way_join).count();
@@ -498,9 +516,9 @@ fn tpch_plan_pairs_both_targets() -> TestResult {
   assert_eq!(inv_li[0].phase, Phase::CleanupBefore);
   assert_eq!(inv_li[2].phase, Phase::Prepare);
   assert_eq!(inv_li[4].phase, Phase::ColdRun);
-  assert_eq!(inv_li[4].count, 22);
+  assert_eq!(inv_li[4].count, 21);
   assert_eq!(inv_li[6].phase, Phase::WarmRun);
-  assert_eq!(inv_li[6].count, 22);
+  assert_eq!(inv_li[6].count, 21);
   assert_eq!(inv_li[8].phase, Phase::CleanupAfter);
   for pair in inv_li.as_chunks::<2>().0 {
     assert_eq!(pair[0].target, Target::AnyDb);
@@ -512,6 +530,16 @@ fn tpch_plan_pairs_both_targets() -> TestResult {
   }
   assert!(inv_li[4].arg_li.contains(&String::from("--check=true")));
   assert!(inv_li[2].arg_li.contains(&String::from("--analyze")));
+  let query_arg = inv_li[4]
+    .arg_li
+    .iter()
+    .position(|arg| arg == "--queries")
+    .and_then(|idx| inv_li[4].arg_li.get(idx + 1))
+    .map(String::as_str);
+  assert_eq!(
+    query_arg,
+    Some("q2,q3,q4,q5,q6,q7,q8,q9,q10,q11,q12,q13,q14,q15,q16,q17,q18,q19,q20,q21,q22")
+  );
 
   let mut no_check = TpchConfig::smoke();
   no_check.check_output = false;
@@ -532,13 +560,43 @@ fn tpch_plan_pairs_both_targets() -> TestResult {
 }
 
 #[test]
+fn tpch_q1_official_answer_check() -> TestResult {
+  assert!(measured_query_csv().starts_with("q2,q3,"));
+  assert!(!measured_query_csv().split(',').any(|name| name == "q1"));
+  assert!(tpch::q1_query(Target::AnyDb).contains("108"));
+  assert!(tpch::q1_query(Target::TiDb).contains("108"));
+  let row_li = tpch::q1::Q1_ANSWER_LI
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .map(|cell| Some(cell.as_bytes().to_vec()))
+        .collect()
+    })
+    .collect();
+  let out = QueryOut {
+    column_li: Vec::new(),
+    row_li,
+    tag: String::new(),
+  };
+  tpch::verify_q1_answer(&out)?;
+  let mut bad_sum = out.clone();
+  bad_sum.row_li[0][2] = Some(b"37734000.00".to_vec());
+  assert!(tpch::verify_q1_answer(&bad_sum).is_err());
+  let mut bad_avg = out.clone();
+  bad_avg.row_li[0][6] = Some(b"25.900000".to_vec());
+  assert!(tpch::verify_q1_answer(&bad_avg).is_err());
+  Ok(())
+}
+
+#[test]
 fn tpch_measurement_parses_summary_only() -> TestResult {
   let text = "\
 [{\"Prefix\":\"[Current] \",\"Operation\":\"Q1\",\"Avg(s)\":\"9.99s\"}]\n\
 [{\"Prefix\":\"[Summary] \",\"Operation\":\"Q1\",\"Avg(s)\":\"0.12s\"},\
 {\"Prefix\":\"[Summary] \",\"Operation\":\"Q2\",\"Avg(s)\":\"1.50s\"}]\n\
 Finished\n";
-  let measurement = TpchMeasurement::parse(text)?;
+  let mut measurement = TpchMeasurement::parse(text)?;
   assert_eq!(measurement.op_li.len(), 2);
   assert_eq!(measurement.op(1).map(|op| op.avg_s), Some(0.12));
   assert_eq!(measurement.op(2).map(|op| op.avg_s), Some(1.5));
@@ -546,6 +604,20 @@ Finished\n";
     TpchMeasurement::parse("no summary"),
     Err(Error::Input(_))
   ));
+  assert!(
+    measurement
+      .insert_op(TpchOp {
+        query_index: 1,
+        avg_s: 0.25,
+      })
+      .is_err()
+  );
+  measurement.insert_op(TpchOp {
+    query_index: 3,
+    avg_s: 0.75,
+  })?;
+  assert_eq!(measurement.op(3).map(|op| op.avg_s), Some(0.75));
+  assert_eq!(measurement.op_li.last().map(|op| op.query_index), Some(3));
   Ok(())
 }
 
