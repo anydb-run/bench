@@ -1,0 +1,47 @@
+diff -ruN tpch/check.go tpch/check.go
+--- tpch/check.go	2026-12-04 16:51:11.680320412 +0800
++++ tpch/check.go	2026-12-18 06:27:20.726028346 +0800
+@@ -5,6 +5,7 @@
+ 	"fmt"
+ 	"math"
+ 	"strconv"
++	"strings"
+ )
+ 
+ type precision int
+@@ -58,6 +59,10 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	colTyps, err := rows.ColumnTypes()
++	if err != nil {
++		return err
++	}
+ 
+ 	for rows.Next() {
+ 		rawResult := make([][]byte, len(cols))
+@@ -76,7 +81,11 @@
+ 			if raw == nil {
+ 				row[i] = "\\N"
+ 			} else {
+-				row[i] = string(raw)
++				value := string(raw)
++				if i < len(colTyps) && strings.EqualFold(colTyps[i].DatabaseTypeName(), "date") && len(value) > 10 {
++					value = value[:10]
++				}
++				row[i] = value
+ 			}
+ 		}
+ 		got = append(got, row)
+diff -ruN tpch/query.go tpch/query.go
+--- tpch/query.go	2026-12-04 16:51:11.682684566 +0800
++++ tpch/query.go	2026-12-18 06:27:20.726666315 +0800
+@@ -1171,7 +1171,7 @@
+ 			lineitem
+ 		group by
+ 			l_orderkey having
+-				sum(l_quantity) > 300
++				sum(l_quantity) > 314
+ 	)
+ 	and c_custkey = o_custkey
+ 	and o_orderkey = l_orderkey

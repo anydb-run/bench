@@ -65,6 +65,7 @@ Options:
       --tpch-warm-reps <n>      Warm executions per TPC-H query (default 3)
       --tpch-no-check           Disable the SF1 answer check
       --tpch-keep-data          Do not drop the TPC-H tables
+      --tpch-reuse-data         Reuse existing TPC-H tables without prepare
       --clickbench-rows <n>     Deterministic hits rows per target
       --clickbench-chunk <n>    Rows per ClickBench INSERT
       --clickbench-warm <n>     Warm executions per ClickBench query
@@ -171,6 +172,9 @@ fn parse_cli() -> Result<CliAction, String> {
   if raw_li.iter().any(|arg| arg == "--tpch-keep-data") {
     cli.tpch.cleanup = false;
   }
+  if raw_li.iter().any(|arg| arg == "--tpch-reuse-data") {
+    cli.tpch.reuse_data = true;
+  }
   if raw_li.iter().any(|arg| arg == "--clickbench-keep-data") {
     cli.clickbench.cleanup = false;
   }
@@ -186,6 +190,7 @@ fn parse_cli() -> Result<CliAction, String> {
       | "--build-go-tpc"
       | "--tpch-no-check"
       | "--tpch-keep-data"
+      | "--tpch-reuse-data"
       | "--clickbench-keep-data" => {}
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),

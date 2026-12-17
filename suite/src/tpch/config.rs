@@ -75,6 +75,8 @@ pub struct TpchConfig {
   pub check_output: bool,
   /// Whether the seeded tables are dropped after the run.
   pub cleanup: bool,
+  /// Whether existing seeded tables are reused without cleanup or prepare.
+  pub reuse_data: bool,
 }
 
 impl TpchConfig {
@@ -100,6 +102,7 @@ impl TpchConfig {
       warm_repeat_cnt: SMOKE_WARM_REPEAT_CNT,
       check_output: true,
       cleanup: true,
+      reuse_data: false,
     }
   }
 
@@ -351,9 +354,11 @@ impl TpchPlan {
   #[must_use]
   pub fn invocation_li(&self) -> Vec<TpchInvocation> {
     let mut out_li = Vec::with_capacity(Target::LIST.len() * 5);
-    for phase in [Phase::CleanupBefore, Phase::Prepare] {
-      for target in Target::LIST {
-        out_li.push(self.invocation(target, phase));
+    if !self.config.reuse_data {
+      for phase in [Phase::CleanupBefore, Phase::Prepare] {
+        for target in Target::LIST {
+          out_li.push(self.invocation(target, phase));
+        }
       }
     }
     for phase in [Phase::ColdRun, Phase::WarmRun] {
