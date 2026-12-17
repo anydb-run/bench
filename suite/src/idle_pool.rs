@@ -45,7 +45,6 @@ use hio::{buf::PageArena, r#trait::DriverCfg};
 use hio_mock::MockDriver;
 #[cfg(feature = "idle-mock")]
 use hio_net::NetCore;
-use hio_slab::PAGE_SLOT_CNT;
 #[cfg(feature = "idle-mock")]
 use hio_tcp::{TcpStream as MockTcpStream, idle::IdleTcpSet};
 
@@ -420,6 +419,7 @@ async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
     key_li.push(key);
   }
   let parked_cnt = pool.len();
+  let slot_page_cnt = pool.slot_page_cnt();
   let rss_hot_byte = rss_byte();
   // The pool owns a monotonic clock, so let the relative deep delay elapse
   // before the sweep promotes the sampled overlays to Tier 2A.
@@ -470,8 +470,10 @@ async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   let rss_wake_byte = rss_byte();
   let empty = pool.is_empty();
   let (reclaimed_page_cnt, reclaim) = if with_reclaim {
+    let slot_page_before = pool.slot_page_cnt();
     let begin = Instant::now();
-    let cnt = pool.reclaim_idle();
+    let _ = pool.reclaim_idle();
+    let cnt = slot_page_before.saturating_sub(pool.slot_page_cnt());
     (cnt, begin.elapsed())
   } else {
     (0, Duration::ZERO)
@@ -481,7 +483,7 @@ async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   let rss_after_byte = rss_byte();
   Ok(PoolOut {
     parked_cnt,
-    page_cnt: reclaimed_page_cnt.max(conn_cnt.div_ceil(PAGE_SLOT_CNT)),
+    page_cnt: slot_page_cnt,
     park: park_hist.summary(),
     wake: wake_hist.summary(),
     reclaimed_page_cnt,
