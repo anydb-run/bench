@@ -13,7 +13,7 @@ use anydb_bench::{
     self, ClickBenchConfig, ClickBenchSample, ColumnDesc, DIAG_ROW_CNT, QueryOut, ResultDiag,
     checksum::{Checksum, canonical_cell, canonical_cell_display},
     client::{my_type_name, pg_type_name, proto},
-    query::{HIGHLIGHT_LI, QUERY_CNT, catalog},
+    query::{HIGHLIGHT_LI, QUERY_CNT, catalog, query},
     report::ClickBenchReport,
     schema::{self, COLUMN_CNT, COLUMN_KIND_LI, ColumnKind},
   },
@@ -101,6 +101,28 @@ fn clickbench_catalog_has_43_queries() -> TestResult {
       .map(|query| query.index)
       .collect();
     assert_eq!(highlight_li, HIGHLIGHT_LI.to_vec());
+  }
+  Ok(())
+}
+
+#[test]
+fn clickbench_tied_limits_have_deterministic_order() -> TestResult {
+  let tie_li: [(u8, &str); 4] = [
+    (9, ", RegionID LIMIT 10"),
+    (11, ", MobilePhoneModel LIMIT 10"),
+    (12, ", MobilePhone, MobilePhoneModel LIMIT 10"),
+    (14, ", SearchPhrase LIMIT 10"),
+  ];
+  for target in Target::LIST {
+    for (index, suffix) in tie_li {
+      let query = query(target, index)?;
+      assert!(
+        query.sql.contains(suffix),
+        "{} Q{index} lacks tie-breaker `{suffix}`: {}",
+        target.name(),
+        query.sql
+      );
+    }
   }
   Ok(())
 }

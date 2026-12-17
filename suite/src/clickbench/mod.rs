@@ -9,8 +9,11 @@
 //! deterministic `ORDER BY`, Q19 groups tied bucket counts by minute, Q26
 //! orders by a phrase value shared by several rows, and Q41/Q42 select sparse
 //! hash matches with an `OFFSET`, so those five are compared by row count
-//! instead of by strict checksum. Failed queries retain the first ten raw rows
-//! and their column types for per-column mismatch evidence.
+//! instead of by strict checksum. Q9, Q11, Q12 and Q14 keep the official
+//! `ORDER BY u DESC LIMIT 10` but append the selected key columns as a
+//! deterministic tie-breaker, so ties at the boundary cannot reorder rows.
+//! Failed queries retain the first ten raw rows and their column types for
+//! per-column mismatch evidence.
 
 pub mod checksum;
 pub mod client;
