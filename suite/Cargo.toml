@@ -79,7 +79,6 @@ anydb_plugin_spi.workspace = true
 anydb_copr.workspace = true
 anydb_pg_proto.workspace = true
 anydb_pg_server.workspace = true
-anydb_plan.workspace = true
 anydb_store.workspace = true
 anydb_pg_sysview.workspace = true
 anydb_tuple.workspace = true

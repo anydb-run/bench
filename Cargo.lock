@@ -121,7 +121,6 @@ dependencies = [
  "anydb_pg_proto",
  "anydb_pg_server",
  "anydb_pg_sysview",
- "anydb_plan",
  "anydb_plugin_spi",
  "anydb_runtime_mock",
  "anydb_store",
