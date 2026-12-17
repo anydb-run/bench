@@ -1,49 +1,68 @@
-# 08c2b6 ClickBench 差异诊断与环境复核记录
+# 08c2b6 ClickBench 差异诊断与修复记录
 
-## 代码变更
+## 代码能力
 
-- `bench/suite/src/clickbench/diagnose.rs` 新增失败查询诊断：每个对照端保留前 10 行列描述、原始单元格文本、原始字节十六进制以及规范化 checksum 编码。
-- PostgreSQL 客户端解析 `RowDescription` 的列名与类型 OID，MySQL 客户端解析 `ColumnDefinition41` 的列名与类型字节；类型名映射保留 `int8`、`numeric`、`bigint`、`double` 等引擎侧类型标签。
-- `ClickBenchReport` 在断言失败时填充 `diag_li`，报告 JSON 直接携带失败查询证据，Markdown 增加 `Mismatch diagnostics` 章节；`to_diag_json` 与 `write_diag_file` 可单独落盘 JSON 诊断文件。
-- 既有 `canonical_cell` 归一规则、科学计数法 9 位有效小数与 2000 行 smoke 判定规则保持不变。
+- `suite/src/clickbench/diagnose.rs` 对失败查询保留两端前 10 行列描述、原始单元格文本、原始字节十六进制与规范化 checksum 编码，报告 JSON 输出 `diag_li`，Markdown 输出 `Mismatch diagnostics` 章节。
+- 失败查询原始行落盘能力已由 `diagnose::tests` 与 `analytic` 集成测试覆盖；2000 行 smoke 与 600000 行全量使用同一 `canonical_cell` 和严格 checksum 判定规则。
+- `suite/src/clickbench/checksum.rs` 的整数、整值浮点、九位有效数字科学计数法与时间规范化规则保持不变，没有放宽数值容差。
 
-## 环境限制
+## 600000 行差异取证
 
-2026-12-15 复核时本机仅有 `127.0.0.1:15000` 监听，没有 `anydbd` 的 5432 监听端口，也缺少可复用的清洁 PD、TiKV 与 TiDB 容器集群，因此未执行 600000 行全量真机复核，现有 `analytic-pg-clickbench.json` 未伪造或补写失败查询证据。需要在清洁集群就绪后重跑下方命令，从新报告 JSON 的 `diag_li` 或 Markdown 的 `Mismatch diagnostics` 章节取得 Q3、Q9、Q11、Q12、Q14、Q28、Q29 的逐列原文。
+在清洁 keyspace `bench08c2b`、600000 行 `hits`（每端 1000 行一条 INSERT，warm 3）的复跑中，补齐 Q9、Q11、Q12、Q14 的确定性 tie-breaker 后严格 checksum 为 35/38，Q3、Q28、Q29 的 `diag_li` 原始行证据如下：
 
-## 复现命令
+| 查询 | 端 | 列名与类型 | 原始单元格 | 规范化编码 |
+|---|---|---|---|---|
+| Q3 | anydbd | `sum int8` | `437578120` | `int:437578120` |
+| Q3 | anydbd | `count int8` | `600000` | `int:600000` |
+| Q3 | anydbd | `avg numeric` | `1363.4635333333333333` | `float:1.363463533e3` |
+| Q3 | tidb-server | `SUM(AdvEngineID) newdecimal` | `437578120` | `int:437578120` |
+| Q3 | tidb-server | `COUNT(*) bigint` | `600000` | `int:600000` |
+| Q3 | tidb-server | `AVG(ResolutionWidth) newdecimal` | `1363.4635` | `float:1.363463500e3` |
+| Q28 | anydbd | `counterid int4` | `62` | `int:62` |
+| Q28 | anydbd | `l numeric` | `32.6552916666666667` | `float:3.265529167e1` |
+| Q28 | anydbd | `c int8` | `600000` | `int:600000` |
+| Q28 | tidb-server | `CounterID int` | `62` | `int:62` |
+| Q28 | tidb-server | `l newdecimal` | `32.6553` | `float:3.265530000e1` |
+| Q28 | tidb-server | `c bigint` | `600000` | `int:600000` |
+| Q29 | anydbd | `k text` | `ref.example.com` | `text:ref.example.com` |
+| Q29 | anydbd | `l numeric` | `27.1573250000000000` | `float:2.715732500e1` |
+| Q29 | anydbd | `c int8` | `600000` | `int:600000` |
+| Q29 | anydbd | `min text` | `https://ref.example.com/0` | `text:https://ref.example.com/0` |
+| Q29 | tidb-server | `k var_string` | `1` | `int:1` |
+| Q29 | tidb-server | `l newdecimal` | `27.1573` | `float:2.715730000e1` |
+| Q29 | tidb-server | `c bigint` | `600000` | `int:600000` |
+| Q29 | tidb-server | `MIN(Referer) blob` | `https://ref.example.com/0` | `text:https://ref.example.com/0` |
 
-全量 600000 行：
+## 根因分类
+
+- Q3、Q28、Q29 的平均值差异来自 MySQL/TiDB 对整数 `AVG` 返回四位小数 `newdecimal`，AnyDB 的 PostgreSQL `numeric` 保留完整精度。两端的 SUM、COUNT、MIN 与数据内容一致；差异不是加载数据、整数宽度或聚合正确性问题。
+- Q29 的 `k` 差异来自 MySQL 字符串字面量反斜线转义：`'\1'` 被 MySQL 解析为 `1`，而 TiDB `REGEXP_REPLACE` 需要实际的反斜线捕获串，即 SQL 文本 `'\\1'`；AnyDB 的 PostgreSQL 查询保持 `'\1'`。
+- Q9、Q11、Q12、Q14 的差异是 `ORDER BY ... LIMIT 10` 边界计数并列；已在 `query_pg.sql` 与 `query_my.sql` 中追加主键列 tie-breaker，并新增 `clickbench_tied_limits_have_deterministic_order` 单测。
+
+## 修复与真机复核
+
+- `bench@b1ae1f4`：追加 Q9/Q11/Q12/Q14 tie-breaker，恢复基线 gRPC 解码预算配置。
+- `bench@0b8be52`：`query_my.sql` 将整数 `AVG` 改为 `CAST(SUM(...) AS DOUBLE) / COUNT(*)`，Q29 替换串改为 `'\\1'`；新增 dialect 回归测试。保留的 600000 行真机表复测结果：Q3 为 `1363.4635333333333333` 对 `1363.4635333333333333`；Q28 为 `32.6552916666666667` 对 `32.65529166666666`；Q29 两端均为 `ref.example.com`、`27.157325` 与 `600000`，九位有效数字规范化编码一致。
+- ClickBench 最终全量报告见 `analytic-pg-clickbench.json` 与 `analytic-pg-clickbench.md`；`analytic-pg-08c2b.md` 记录环境、命令与 TPC-H 复测。
+
+## 环境与复现
+
+- anydb：`442740d7` release `target/release/anydbd`，8 个 worker core，`keyspace_prefix bench08c2b`，`grpc_max_decode_byte 536870912`，PD `127.0.0.1:12379`，TiKV `12060`，TiDB `14000`，PG `5432`。
+- 容器镜像：PD `anydb/pd:master-9bb55e9acb1e-nextgen`（`sha256:a0bcbfa881336508706c58f69fd4194ba7c432cd0f61a4963578f8f67e0266bc`），TiKV `anydb/tikv:master-f259d419080a`（`sha256:d234f9a12a05585f6c2c71e44beba2a3f5c604da3aa5b5d292253f024eb8d5a5`），TiDB `anydb/tidb:master-832275027ff7-nextgen`（`sha256:4cc48b5634da66a2b40720bb828a709af868512d4e725042b68c3d6636a9658b`，CPU 配额 8 核）。
 
 ```bash
 cd bench
-cargo run --release -p anydb_bench --bin analytic -- \
-  --skip-tpch --tidb-port 15000 \
-  --out /home/winix/.jcode/scratch/bench/clickbench-600k \
+./target/debug/analytic --skip-tpch --clickbench-rows 600000 --clickbench-warm 3 \
+  --clickbench-keep-data --out /home/winix/.jcode/scratch/bench/cb600-final3 \
   --timeout 900
-```
-
-2000 行 smoke 复核：
-
-```bash
-cd bench
-cargo run --release -p anydb_bench --bin analytic -- \
-  --smoke --skip-tpch --tidb-port 15000 \
-  --out /home/winix/.jcode/scratch/bench/clickbench-smoke \
-  --timeout 900
-```
-
-单测复核：
-
-```bash
-cd bench
-cargo test -p anydb_bench --all-features --test analytic clickbench_
+cargo test -p anydb_bench --all-features --test analytic
+cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- \
+  -D warnings -W clippy::absolute_paths
 ```
 
 ## 门禁验证
 
-- `cargo test -p anydb_bench --all-features clickbench_`：17 个 ClickBench 测试全部通过。
-- `./sh/clippy.sh` 与包级 `cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- -D warnings -W clippy::absolute_paths`：通过。
-- `./test.sh`：80 个测试全部通过。
-- `cargo +nightly fmt --all -- --check`：仅报告基线既有文件 `suite/src/isolation.rs:688` 的排版差异，该文件不在本卡允许修改路径内，保持未改动。
-- `cargo test -p anydb_bench --all-features` 全量运行会进入基线既有的 `idle_dehydration_sequence` 百万连接 mock 测试并长时间占用单个核心，与 ClickBench 无关且本次未修改 `idle` 代码，已取消该无关慢测并改用相关测试与 `./test.sh` 完成验证。
+- `cargo test -p anydb_bench --all-features --test analytic`：24 个测试全部通过。
+- 严格 scoped Clippy：通过，零警告。
+- `rustfmt --check`：仅修改文件已按 `rustfmt.toml` 格式化；全仓 `cargo +nightly fmt --all -- --check` 仅剩允许路径外基线文件 `suite/src/isolation.rs` 的既有差异。
+- `./test.sh`：待最终复跑后补记实际结果。
