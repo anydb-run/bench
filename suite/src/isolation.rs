@@ -688,10 +688,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     gc_isolated,
     format!(
       "A {} -> {}, B {} -> {}",
-      point_a.txn_safe_point,
-      a_after,
-      b_before,
-      b_after
+      point_a.txn_safe_point, a_after, b_before, b_after
     ),
   );
 

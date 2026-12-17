@@ -219,7 +219,7 @@ version = "0.1.0"
 version = "0.2.0"
 
 [workspace.dependencies.hio_buf]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_mock]
 version = "0.2.0"
@@ -237,7 +237,7 @@ version = "0.2.0"
 version = "0.2.0"
 
 [workspace.dependencies.hio_trait]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_tcp]
 version = "0.2.0"

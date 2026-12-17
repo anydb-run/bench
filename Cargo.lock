@@ -87,7 +87,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hashbrown",
  "hio",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "ipnet",
  "itoa",
@@ -138,7 +138,7 @@ dependencies = [
  "hio_slab",
  "hio_tcp",
  "hio_trait",
- "hipstr 0.8.2",
+ "hipstr",
  "ihash",
  "ipnet",
  "itoa",
@@ -160,7 +160,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "ipnet",
  "jiff",
@@ -213,7 +213,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "log",
  "thiserror",
@@ -226,7 +226,7 @@ dependencies = [
  "anydb_base",
  "hio",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
 ]
 
 [[package]]
@@ -252,7 +252,7 @@ dependencies = [
  "enum_dispatch",
  "hio",
  "hio_buf",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "itoa",
  "jiff",
@@ -321,7 +321,7 @@ name = "anydb_fts_core"
 version = "0.1.2"
 dependencies = [
  "anydb_base",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "itoa",
  "lexf",
@@ -370,7 +370,7 @@ dependencies = [
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_tuple",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "smallvec",
  "thiserror",
@@ -393,7 +393,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_req",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "prost",
  "smallvec",
@@ -429,7 +429,7 @@ dependencies = [
  "hio",
  "hio_cert",
  "hio_tls",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "log",
  "thiserror",
@@ -447,7 +447,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "thiserror",
 ]
@@ -461,7 +461,7 @@ dependencies = [
  "anydb_engine_spi",
  "anydb_kv",
  "anydb_tuple",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "log",
  "thiserror",
@@ -474,7 +474,7 @@ dependencies = [
  "anydb_base",
  "anydb_plugin_spi",
  "cc",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "libc",
  "thiserror",
@@ -496,7 +496,7 @@ dependencies = [
  "anydb_plugin_spi",
  "anydb_sql_dialect",
  "anydb_sql_ir",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "phf",
 ]
@@ -545,7 +545,7 @@ dependencies = [
  "hio",
  "hio_mesh",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "itoa",
  "log",
@@ -578,7 +578,7 @@ dependencies = [
  "anydb_base",
  "anydb_pg_err",
  "anydb_sql_ir",
- "hipstr 0.9.0",
+ "hipstr",
  "memchr",
  "phf",
  "smallvec",
@@ -596,7 +596,7 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_sql_vm",
  "hio_slab",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "thiserror",
 ]
@@ -612,7 +612,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "ipnet",
  "itoa",
@@ -646,7 +646,7 @@ dependencies = [
  "anydb_tuple",
  "hio",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "smallvec",
  "thiserror",
@@ -671,7 +671,7 @@ dependencies = [
  "hio",
  "hio_buf",
  "hio_mesh",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "log",
  "thiserror",
@@ -712,7 +712,7 @@ dependencies = [
  "anydb_sql_dialect",
  "anydb_sql_ir",
  "anydb_tuple",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "smallvec",
  "thiserror",
@@ -793,7 +793,7 @@ name = "anydb_sql_ir"
 version = "0.1.2"
 dependencies = [
  "anydb_base",
- "hipstr 0.9.0",
+ "hipstr",
  "thiserror",
 ]
 
@@ -804,7 +804,7 @@ dependencies = [
  "anydb_base",
  "anydb_sql_dialect",
  "hio",
- "hipstr 0.9.0",
+ "hipstr",
  "thiserror",
 ]
 
@@ -818,7 +818,7 @@ dependencies = [
  "anydb_kv",
  "anydb_kv_proto",
  "anydb_tuple",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "ipnet",
  "jiff",
@@ -836,7 +836,7 @@ dependencies = [
  "anydb_frame",
  "anydb_sql_dialect",
  "hio",
- "hipstr 0.9.0",
+ "hipstr",
  "jiff",
  "log",
  "thiserror",
@@ -986,7 +986,7 @@ dependencies = [
  "hio_buf",
  "hio_mesh",
  "hio_sync",
- "hipstr 0.9.0",
+ "hipstr",
  "ihash",
  "itoa",
  "libc",
@@ -1408,21 +1408,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "generator"
-version = "0.8.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1be81b31c9ce4caf7f3178eeb90662bb1864d3ad363ec6bdada3201adff19c37"
-dependencies = [
- "cc",
- "cfg-if",
- "libc",
- "log",
- "rustversion",
- "windows-link 0.2.1",
- "windows-result",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1541,9 +1526,9 @@ dependencies = [
 
 [[package]]
 name = "hio_buf"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0f868fbcf2d8a75c0aef4c813dbbeefa0dc59ac9884d57e30c2e1dd106f5031"
+checksum = "36d810176e8cf0a06dc41d5e2dc21f0e6322860c5e1e5b0dec26290855ba53c6"
 dependencies = [
  "hio_trait",
  "libc",
@@ -1929,9 +1914,9 @@ dependencies = [
 
 [[package]]
 name = "hio_trait"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53e3aad214163f1b981c2607059a75f07d2b2b93cc65755f1cee3b619e30ddb4"
+checksum = "00a624116704da2bfdbcdf0470d8ec74c5fa52d3bf7298e41f947098cdea8605"
 
 [[package]]
 name = "hio_udp"
@@ -1984,16 +1969,6 @@ dependencies = [
  "ihash",
  "parking_lot",
  "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "hipstr"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d42596e872057e41dbe529dd9c2ecc77f1cea5a91435b057c45530012f28938"
-dependencies = [
- "loom",
- "serde",
 ]
 
 [[package]]
@@ -2138,12 +2113,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lazy_static"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
-
-[[package]]
 name = "lexf"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2177,34 +2146,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "loom"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1611ddbf89dc6ae42cfbd51fc207836140130257646eab8d6d2fb16577db2d2"
-dependencies = [
- "cfg-if",
- "generator",
- "scoped-tls",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 dependencies = [
  "twox-hash",
-]
-
-[[package]]
-name = "matchers"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
-dependencies = [
- "regex-automata",
 ]
 
 [[package]]
@@ -2306,15 +2253,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "nu-ansi-term"
-version = "0.50.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
-dependencies = [
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2762,12 +2700,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "scoped-tls"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
-
-[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2838,15 +2770,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
  "digest 0.11.3",
-]
-
-[[package]]
-name = "sharded-slab"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
-dependencies = [
- "lazy_static",
 ]
 
 [[package]]
@@ -3005,67 +2928,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "thread_local"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
-dependencies = [
- "cfg-if",
-]
-
-[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
-name = "tracing"
-version = "0.1.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
-dependencies = [
- "pin-project-lite",
- "tracing-core",
-]
-
-[[package]]
-name = "tracing-core"
-version = "0.1.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
-dependencies = [
- "valuable",
-]
-
-[[package]]
-name = "tracing-log"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3"
-dependencies = [
- "log",
- "once_cell",
- "tracing-core",
-]
-
-[[package]]
-name = "tracing-subscriber"
-version = "0.3.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
-dependencies = [
- "matchers",
- "nu-ansi-term",
- "once_cell",
- "regex-automata",
- "sharded-slab",
- "smallvec",
- "thread_local",
- "tracing",
- "tracing-core",
- "tracing-log",
-]
 
 [[package]]
 name = "twox-hash"
@@ -3122,12 +2988,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "valuable"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "version_check"
@@ -3207,30 +3067,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
-name = "windows-result"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
-dependencies = [
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
 dependencies = [
  "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
-dependencies = [
- "windows-link 0.2.1",
 ]
 
 [[package]]

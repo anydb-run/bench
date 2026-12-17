@@ -20,7 +20,7 @@ use std::fs;
 #[cfg(target_os = "macos")]
 use std::process;
 use std::{
-  net::Ipv4Addr,
+  net::{IpAddr, Ipv4Addr, Ipv6Addr},
   time::{Duration, Instant},
 };
 
@@ -37,7 +37,7 @@ use hio::{
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},
   time::sleep,
-  try_join,
+  try_join, yield_now,
 };
 #[cfg(feature = "idle-mock")]
 use hio::{buf::PageArena, r#trait::DriverCfg};
@@ -294,6 +294,8 @@ pub(crate) struct PoolOut {
   pub rss_hot_byte: Option<usize>,
   /// Process RSS after Tier 2A promotion.
   pub rss_deep_byte: Option<usize>,
+  /// Process RSS after wake/rehydration and before reclamation.
+  pub rss_wake_byte: Option<usize>,
   /// Process RSS after wake and reclamation.
   pub rss_after_byte: Option<usize>,
 }
@@ -340,21 +342,43 @@ pub(crate) fn rss_byte() -> Option<usize> {
 
 /// Runs `conn_cnt` parked connections through `anydb_net::IdleConnPool`.
 pub(crate) fn run_real(conn_cnt: usize) -> Result<PoolOut> {
+  run_real_mode(conn_cnt, true)
+}
+
+/// Runs `conn_cnt` parked connections without calling `reclaim_idle`, serving
+/// as the non-reclaiming RSS control baseline.
+pub(crate) fn run_real_no_reclaim(conn_cnt: usize) -> Result<PoolOut> {
+  run_real_mode(conn_cnt, false)
+}
+
+/// Runs `conn_cnt` parked connections with optional reclamation.
+fn run_real_mode(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| Error::Idle(format!("idle runtime: {err}")))?;
-  rt.block_on(real_body(conn_cnt))
+  rt.block_on(real_body(conn_cnt, with_reclaim))
 }
 
 /// Real-pool body running on one operating-system core.
-async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
+async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   let core = current_net_core();
-  let listener_cnt = conn_cnt.div_ceil(8_192).max(1);
+  // Alternate IPv4 (`127.0.0.1`) and IPv6 (`::1`) loopback listeners so macOS's
+  // 16,384-port per-IP ephemeral pool does not exhaust at 20,000 connections.
+  let listener_cnt = conn_cnt.div_ceil(8_192).max(2);
   let mut listener_li = Vec::with_capacity(listener_cnt);
   let mut addr_li = Vec::with_capacity(listener_cnt);
-  for _ in 0..listener_cnt {
-    let listener = TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
-      .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?;
+  for idx in 0..listener_cnt {
+    let bind_ip = if idx % 2 == 0 {
+      IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+      IpAddr::V6(Ipv6Addr::LOCALHOST)
+    };
+    let listener = match TcpListener::bind(core.clone(), (bind_ip, 0)) {
+      Ok(listener) => listener,
+      Err(_) if bind_ip.is_ipv6() => TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
+        .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?,
+      Err(err) => return Err(Error::Idle(format!("idle listener: {err:?}"))),
+    };
     let addr = listener
       .local_addr()
       .map_err(|err| Error::Idle(format!("idle listener address: {err:?}")))?;
@@ -413,36 +437,47 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
   let rss_deep_byte = rss_byte();
 
   let mut restored_byte = 0_usize;
-  for key in key_li {
-    let begin = Instant::now();
-    let outcome = pool.resume_event(IdleEvent { key, hup: false });
-    wake_hist.record_duration(begin.elapsed())?;
-    if let Some(err) = outcome.err {
-      return Err(Error::Idle(format!("idle resume: {err:?}")));
+  // Wake in reactor-sized batches and yield so the driver flushes/compacts
+  // staged filter registrations instead of retaining a peak-sized change buffer.
+  for chunk in key_li.chunks(64) {
+    for &key in chunk {
+      let begin = Instant::now();
+      let outcome = pool.resume_event(IdleEvent { key, hup: false });
+      wake_hist.record_duration(begin.elapsed())?;
+      if let Some(err) = outcome.err {
+        return Err(Error::Idle(format!("idle resume: {err:?}")));
+      }
+      match outcome.take {
+        Some(IdleTake::Resumed(conn)) => {
+          restored_byte = restored_byte.saturating_add(conn.session.rehydrated_byte);
+          drop(conn);
+        }
+        Some(IdleTake::Closed(id)) => {
+          return Err(Error::Idle(format!(
+            "idle connection {id} closed while parked"
+          )));
+        }
+        None => {
+          return Err(Error::Idle(String::from(
+            "idle resume produced no connection",
+          )));
+        }
+      }
     }
-    match outcome.take {
-      Some(IdleTake::Resumed(conn)) => {
-        restored_byte = restored_byte.saturating_add(conn.session.rehydrated_byte);
-        drop(conn);
-      }
-      Some(IdleTake::Closed(id)) => {
-        return Err(Error::Idle(format!(
-          "idle connection {id} closed while parked"
-        )));
-      }
-      None => {
-        return Err(Error::Idle(String::from(
-          "idle resume produced no connection",
-        )));
-      }
-    }
+    yield_now().await;
   }
   black_box(restored_byte);
+  let rss_wake_byte = rss_byte();
   let empty = pool.is_empty();
-  let begin = Instant::now();
-  let reclaimed_page_cnt = pool.reclaim_idle();
-  let reclaim = begin.elapsed();
+  let (reclaimed_page_cnt, reclaim) = if with_reclaim {
+    let begin = Instant::now();
+    let cnt = pool.reclaim_idle();
+    (cnt, begin.elapsed())
+  } else {
+    (0, Duration::ZERO)
+  };
   drop(client_li);
+  yield_now().await;
   let rss_after_byte = rss_byte();
   Ok(PoolOut {
     parked_cnt,
@@ -455,6 +490,7 @@ async fn real_body(conn_cnt: usize) -> Result<PoolOut> {
     rss_base_byte,
     rss_hot_byte,
     rss_deep_byte,
+    rss_wake_byte,
     rss_after_byte,
   })
 }
@@ -515,6 +551,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     drop(stream);
   }
   black_box(restored_byte);
+  let rss_wake_byte = rss_byte();
   let empty = set.is_empty();
   let begin = Instant::now();
   let reclaimed_page_cnt = set.reclaim_idle();
@@ -532,6 +569,7 @@ pub(crate) fn run_mock(conn_cnt: usize) -> Result<PoolOut> {
     rss_base_byte,
     rss_hot_byte,
     rss_deep_byte,
+    rss_wake_byte,
     rss_after_byte,
   })
 }

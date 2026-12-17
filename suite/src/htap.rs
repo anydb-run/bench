@@ -10,10 +10,9 @@ use anydb_base::{SqlType, TimeoutBudget};
 use anydb_copr::{column_ref, order_by, vector_distance, vector_literal};
 use anydb_expr::FuncId;
 use anydb_kv::{
-  CoprBatch, CoprClient, CoprOpt, CoprRow, CoprRun, CoprValue, DagPlan, ReadMode, TxnCfg,
-  field_type,
+  CoprBatch, CoprClient, CoprOpt, CoprRun, CoprValue, DagPlan, ReadMode, TxnCfg, field_type,
 };
-use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
+use anydb_kv_mock::{CoprRow, MockCluster, MockTiKvClient, begin_mock};
 
 use crate::{
   alloc::{begin_peak, peak_since},
@@ -253,6 +252,25 @@ fn aggregate_matches(batch: &CoprBatch, local_li: &[(i64, i64)]) -> bool {
   true
 }
 
+/// Drains every page of one coprocessor stream into a single batch.
+async fn drain_batch(copr: &CoprClient<MockTiKvClient>, run: CoprRun<'_>) -> Result<CoprBatch> {
+  let mut stream = copr.open_stream(run);
+  let mut out: Option<CoprBatch> = None;
+  while let Some(page) = stream
+    .next_page(TimeoutBudget::empty(), Instant::now())
+    .await?
+  {
+    match out.as_mut() {
+      Some(acc) => {
+        acc.region_cnt = acc.region_cnt.saturating_add(page.region_cnt);
+        acc.merge(page)?;
+      }
+      None => out = Some(page),
+    }
+  }
+  Ok(out.unwrap_or_default())
+}
+
 /// Runs one coprocessor plan and records its latency.
 async fn measure_plan(
   copr: &CoprClient<MockTiKvClient>,
@@ -264,7 +282,7 @@ async fn measure_plan(
   let mut last = CoprBatch::default();
   for _ in 0..sample_cnt {
     let begin = Instant::now();
-    let batch = copr.execute(run_of(plan, opt)).await?;
+    let batch = drain_batch(copr, run_of(plan, opt)).await?;
     hist.record_duration(begin.elapsed())?;
     last = batch;
   }
@@ -323,7 +341,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let mut local_agg_li = Vec::new();
   for _ in 0..sample_total {
     let begin = Instant::now();
-    let batch = copr.execute(run_of(&pull, CoprOpt::new())).await?;
+    let batch = drain_batch(&copr, run_of(&pull, CoprOpt::new())).await?;
     pulled_row_cnt = batch.row_cnt();
     local_agg_li = local_aggregate(&batch);
     agg_row_cnt = local_agg_li.len();
@@ -346,7 +364,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let mut kept_li = Vec::new();
   for _ in 0..sample_total {
     let begin = Instant::now();
-    let batch = copr.execute(run_of(&pull, CoprOpt::new())).await?;
+    let batch = drain_batch(&copr, run_of(&pull, CoprOpt::new())).await?;
     kept_li = local_topn(&batch);
     topn_off_hist.record_duration(begin.elapsed())?;
   }
@@ -374,7 +392,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let mut local_nearest = Vec::new();
   for _ in 0..sample_total {
     let begin = Instant::now();
-    let batch = copr.execute(run_of(&vector_pull, CoprOpt::new())).await?;
+    let batch = drain_batch(&copr, run_of(&vector_pull, CoprOpt::new())).await?;
     local_nearest = local_vector(&batch, &query, 10);
     vector_off_hist.record_duration(begin.elapsed())?;
   }

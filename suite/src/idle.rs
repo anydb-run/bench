@@ -111,6 +111,8 @@ pub struct IdleOut {
   pub rss_hot_byte: Option<usize>,
   /// Process RSS after Tier 2A promotion, when sampled.
   pub rss_deep_byte: Option<usize>,
+  /// Process RSS after wake and before reclamation, when sampled.
+  pub rss_wake_byte: Option<usize>,
   /// Process RSS after wake and reclamation, when sampled.
   pub rss_after_byte: Option<usize>,
   /// Process RSS growth while Tier 1 slots are parked, or `None` when unsampled.
@@ -356,6 +358,19 @@ pub fn rss_reclaim_byte(peak_byte: usize, after_byte: usize) -> usize {
 ///
 /// Returns an idle driver or histogram failure.
 pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
+  run_with_mode(report, scale, true)
+}
+
+/// Runs the idle-memory dimension without invoking `reclaim_idle` (control baseline).
+///
+/// # Errors
+///
+/// Returns an idle driver or histogram failure.
+pub fn run_no_reclaim(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
+  run_with_mode(report, scale, false)
+}
+
+fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> Result<IdleOut> {
   let PoolOut {
     parked_cnt,
     page_cnt,
@@ -367,12 +382,18 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     rss_base_byte,
     rss_hot_byte,
     rss_deep_byte,
+    rss_wake_byte,
     rss_after_byte,
   } = if scale.idle_conn_cnt <= idle_pool::REAL_POOL_LIMIT {
-    idle_pool::run_real(scale.idle_conn_cnt)?
+    if with_reclaim {
+      idle_pool::run_real(scale.idle_conn_cnt)?
+    } else {
+      idle_pool::run_real_no_reclaim(scale.idle_conn_cnt)?
+    }
   } else {
     #[cfg(feature = "idle-mock")]
     {
+      let _ = with_reclaim;
       idle_pool::run_mock(scale.idle_conn_cnt)?
     }
     #[cfg(not(feature = "idle-mock"))]
@@ -505,6 +526,18 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
       "process RSS sampling unavailable on this platform"
     },
   );
+  let rss_wake_reclaim_byte = rss_reclaim_delta(rss_wake_byte, rss_after_byte);
+  report.push(
+    DIM,
+    "rss_wake_reclaim_byte",
+    rss_wake_reclaim_byte.map_or(f64::NAN, |byte| byte as f64),
+    "B",
+    if rss_wake_reclaim_byte.is_some() {
+      "sampled RSS released across reclaim_idle after wake"
+    } else {
+      "process RSS sampling unavailable on this platform"
+    },
+  );
   report.push(
     DIM,
     "rss_reclaim_delta_byte",
@@ -633,12 +666,13 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
   let rss_all_sampled = rss_base_byte.is_some()
     && rss_hot_byte.is_some()
     && rss_deep_byte.is_some()
+    && rss_wake_byte.is_some()
     && rss_after_byte.is_some();
   report.check(
     "idle_rss_sampled",
     !rss_expected || rss_all_sampled,
     format!(
-      "RSS samples: base {rss_base_byte:?}, hot {rss_hot_byte:?}, deep {rss_deep_byte:?}, after {rss_after_byte:?}"
+      "RSS samples: base {rss_base_byte:?}, hot {rss_hot_byte:?}, deep {rss_deep_byte:?}, wake {rss_wake_byte:?}, after {rss_after_byte:?}"
     ),
   );
   report.check(
@@ -676,6 +710,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
     rss_base_byte,
     rss_hot_byte,
     rss_deep_byte,
+    rss_wake_byte,
     rss_after_byte,
     rss_hot_delta_byte,
     rss_hot_byte_per_conn,

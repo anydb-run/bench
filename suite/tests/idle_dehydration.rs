@@ -48,8 +48,20 @@ fn idle_dehydration_sequence() {
   // Sequential by design: every scenario samples process-wide RSS.
   idle_smoke_runs_the_real_pool_inside_a_mock_runtime();
   idle_dehydration_holds_twenty_thousand_connections();
+  idle_smoke_without_reclaim_keeps_reclaimed_pages_zero();
   #[cfg(feature = "idle-mock")]
   idle_1m_scale_runs_dehydration_pipeline();
+}
+
+fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() {
+  let rt = MockRuntime::new().expect("mock runtime");
+  let mut report = BenchReport::new("idle smoke no-reclaim control", "smoke", false);
+  let scale = Scale::smoke();
+  let out = rt
+    .block_on(async { idle::run_no_reclaim(&mut report, scale) })
+    .expect("idle smoke no-reclaim control");
+  assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
+  assert_eq!(out.reclaimed_page_cnt, 0);
 }
 
 fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
@@ -65,10 +77,14 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   assert!(out.reclaimed_page_cnt > 0);
   assert!(
     out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
-    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    "sampled reclamation must release deep RSS, released {:?} B (base {:?} -> hot {:?} -> deep {:?} -> wake {:?} -> after {:?}, reclaimed_pages={})",
     out.rss_reclaim_delta_byte,
+    out.rss_base_byte,
+    out.rss_hot_byte,
     out.rss_deep_byte,
-    out.rss_after_byte
+    out.rss_wake_byte,
+    out.rss_after_byte,
+    out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }
@@ -96,10 +112,14 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
   assert!(out.reclaim > Duration::ZERO);
   assert!(
     out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
-    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    "sampled reclamation must release deep RSS, released {:?} B (base {:?} -> hot {:?} -> deep {:?} -> wake {:?} -> after {:?}, reclaimed_pages={})",
     out.rss_reclaim_delta_byte,
+    out.rss_base_byte,
+    out.rss_hot_byte,
     out.rss_deep_byte,
-    out.rss_after_byte
+    out.rss_wake_byte,
+    out.rss_after_byte,
+    out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }
@@ -132,10 +152,14 @@ fn idle_1m_scale_runs_dehydration_pipeline() {
   );
   assert!(
     out.rss_reclaim_delta_byte.is_some_and(|byte| byte > 0),
-    "sampled reclamation must release deep RSS, released {:?} B (deep {:?} -> after {:?})",
+    "sampled reclamation must release deep RSS, released {:?} B (base {:?} -> hot {:?} -> deep {:?} -> wake {:?} -> after {:?}, reclaimed_pages={})",
     out.rss_reclaim_delta_byte,
+    out.rss_base_byte,
+    out.rss_hot_byte,
     out.rss_deep_byte,
-    out.rss_after_byte
+    out.rss_wake_byte,
+    out.rss_after_byte,
+    out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
 }

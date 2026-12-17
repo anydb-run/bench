@@ -548,8 +548,7 @@ pub(super) async fn start_anydb(rt: &Runtime, opt: &RunOpt) -> CoreResult<Server
     .anydbd_cmd
     .clone()
     .unwrap_or_else(|| String::from(DEFAULT_ANYDB_CMD));
-  let mut env_li: Vec<(PathView<'_>, PathView<'_>)> =
-    vec![(PathView::new(b"RUST_MIN_STACK"), PathView::new(b"16777216"))];
+  let mut env_li: Vec<(PathView<'_>, PathView<'_>)> = Vec::new();
   if !opt.config.password.is_empty() {
     env_li.push((
       PathView::new(b"ANYDB_VALKEY_PASSWORD"),
