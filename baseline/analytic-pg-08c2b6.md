@@ -64,5 +64,8 @@ cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- \
 
 - `cargo test -p anydb_bench --all-features --test analytic`：24 个测试全部通过。
 - 严格 scoped Clippy：通过，零警告。
-- `rustfmt --check`：仅修改文件已按 `rustfmt.toml` 格式化；全仓 `cargo +nightly fmt --all -- --check` 仅剩允许路径外基线文件 `suite/src/isolation.rs` 的既有差异。
-- `./test.sh`：待最终复跑后补记实际结果。
+- 2026-12-19 门禁复跑基线核对：`bench@80c3ad1`，`anydb@a965e1bb`。已删除 `valkey_bench` 目标、四个 `anydb_valkey_*` 路径依赖、`pub mod valkey`、`suite/src/bin/valkey_bench.rs`、`suite/src/valkey/` 与 `suite/tests/valkey_bench.rs`，并刷新 `Cargo.lock`；`cargo metadata` 可正常加载 bench 工作区，未发现其他 valkey 残留引用。
+- `rustfmt --check`：当前 nightly 的 `cargo +nightly fmt -- --check`（仅 bench 包）通过，bench 受控文件无差异；`cargo +nightly fmt --all -- --check` 会连同本地路径依赖扫描 `anydb/`，剩余差异全部位于允许路径外 `anydb/` 既有文件，本卡受控 `bench/` 文件无差异。
+- 授权对齐：按 2026-12-19 授权修改 `suite/src/isolation.rs` 与 `suite/src/datatype/gin.rs`，移除对已删除 `anydb_kv::table_key` 的依赖并改用 `sql_range_end` 构造表区间，补齐 `BenchGinStore` 的 `put_with_assertion` 与 `delete_with_assertion` 实现。
+- `./test.sh`：`cargo nextest run` 65 个测试全部通过，0 跳过。
+- `cargo clippy -p anydb_bench --all-features --all-targets -- -D warnings`：通过，零警告。

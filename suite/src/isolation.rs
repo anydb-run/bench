@@ -9,12 +9,10 @@ use anydb_base::{
   TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
 };
 use anydb_catalog::{Catalog, DatabaseMeta, OrgPolicy};
-use anydb_kv::{
-  DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, TxnCfg, table_key,
-};
+use anydb_kv::{DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, TxnCfg};
 use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
 use anydb_org::{OrgMeta, OrgRole, TiKvOrgStore};
-use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64};
+use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64, sql_range_end};
 use hio::sync::AbortSource;
 use hipstr::LocalHipStr;
 
@@ -197,6 +195,14 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
 }
 
 /// Seeds rows under one physical table so a destroy range can remove them.
+fn table_destroy_range(codec: &KeyspaceCodec, table: i64) -> (Vec<u8>, Vec<u8>) {
+  let mut logical = Vec::with_capacity(1 + ID_LEN);
+  logical.push(TABLE_PREFIX);
+  logical.extend_from_slice(&encode_i64(table));
+  let logical_end = sql_range_end(&logical).expect("valid table key");
+  (codec.pack_key(&logical), codec.pack_key(&logical_end))
+}
+
 async fn seed_table_row(
   cluster: &MockCluster,
   codec: &KeyspaceCodec,
@@ -477,9 +483,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let destroy_client_a = MockTiKvClient::new(destroy_cluster.clone(), destroy_codec_a.clone());
   let destroy_prefix_a = *destroy_codec_a.prefix();
   let destroy_prefix_b = *destroy_codec_b.prefix();
+  let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, 1_024);
   let cross_req = DestroyReq::new(
-    table_key(&destroy_codec_b, 1_024, b""),
-    destroy_codec_b.end_key().to_vec(),
+    cross_start,
+    cross_end,
     TimeoutBudget::empty(),
     Instant::now(),
   )?;
@@ -487,9 +494,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     .destroy_range(cross_req)
     .await
     .is_err_and(|err| matches!(err, KvError::UnsafeDestroyRejected(_)));
+  let (valid_start, valid_end) = table_destroy_range(&destroy_codec_a, 1_024);
   let valid_req = DestroyReq::new(
-    table_key(&destroy_codec_a, 1_024, b""),
-    destroy_codec_a.end_key().to_vec(),
+    valid_start,
+    valid_end,
     TimeoutBudget::empty(),
     Instant::now(),
   )?;

@@ -51,7 +51,6 @@ pub mod sysbench;
 pub mod target;
 pub mod tpcc;
 pub mod tpch;
-pub mod valkey;
 pub mod work_dir;
 pub mod ycsb;
 

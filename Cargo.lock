@@ -52,14 +52,27 @@ dependencies = [
  "anydb_kv",
  "anydb_pg_engine",
  "anydb_runtime",
- "anydb_valkey_server",
 ]
 
 [[package]]
-name = "anydb_admin_proto"
+name = "anydb_admin_core"
 version = "0.1.0"
 dependencies = [
+ "anydb_base",
+ "anydb_catalog",
+ "anydb_kv",
+ "anydb_kv_proto",
+ "anydb_org",
+ "anydb_tuple",
+ "anydb_usage",
+ "hio",
+ "hio_sync",
+ "ihash",
  "itoa",
+ "jiff",
+ "serde",
+ "sonic-rs",
+ "thiserror",
 ]
 
 [[package]]
@@ -125,10 +138,6 @@ dependencies = [
  "anydb_runtime_mock",
  "anydb_store",
  "anydb_tuple",
- "anydb_valkey_proto",
- "anydb_valkey_queue",
- "anydb_valkey_server",
- "anydb_valkey_store",
  "bigdecimal",
  "hdrhistogram",
  "hio",
@@ -504,6 +513,7 @@ dependencies = [
 name = "anydb_pg_engine"
 version = "0.1.1"
 dependencies = [
+ "anydb_admin_core",
  "anydb_autoid",
  "anydb_base",
  "anydb_catalog",
@@ -548,6 +558,8 @@ dependencies = [
  "ihash",
  "itoa",
  "log",
+ "serde",
+ "sonic-rs",
  "zmij",
 ]
 
@@ -869,146 +881,6 @@ dependencies = [
  "itoa",
  "thiserror",
  "zerocopy",
-]
-
-[[package]]
-name = "anydb_valkey_json"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_valkey_store",
- "sonic-rs",
- "thiserror",
-]
-
-[[package]]
-name = "anydb_valkey_lua"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_valkey_proto",
- "hio",
- "hio_sync",
- "ihash",
- "sonic-rs",
- "thiserror",
-]
-
-[[package]]
-name = "anydb_valkey_proto"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "hio_buf",
- "thiserror",
- "zmij",
-]
-
-[[package]]
-name = "anydb_valkey_queue"
-version = "0.1.1"
-dependencies = [
- "anydb_autoid",
- "anydb_base",
- "anydb_cdc",
- "anydb_frame",
- "anydb_kv",
- "anydb_tuple",
- "anydb_valkey_store",
- "hio",
- "hio_mesh",
- "hio_sync",
- "ihash",
- "thiserror",
- "zerocopy",
-]
-
-[[package]]
-name = "anydb_valkey_repl"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_cdc",
- "anydb_engine_spi",
- "anydb_kv",
- "anydb_valkey_proto",
- "anydb_valkey_queue",
- "anydb_valkey_store",
- "getrandom 0.4.4",
- "hio",
- "hio_sync",
- "ihash",
- "itoa",
- "thiserror",
- "zerocopy",
- "zmij",
-]
-
-[[package]]
-name = "anydb_valkey_search"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_fts",
- "anydb_fts_core",
- "anydb_index",
- "anydb_kv",
- "anydb_kv_proto",
- "anydb_tuple",
- "anydb_valkey_store",
- "ihash",
- "thiserror",
-]
-
-[[package]]
-name = "anydb_valkey_server"
-version = "0.1.1"
-dependencies = [
- "anydb_admin_proto",
- "anydb_base",
- "anydb_catalog",
- "anydb_cdc",
- "anydb_engine_spi",
- "anydb_kv",
- "anydb_kv_proto",
- "anydb_net",
- "anydb_org",
- "anydb_usage",
- "anydb_valkey_json",
- "anydb_valkey_lua",
- "anydb_valkey_proto",
- "anydb_valkey_queue",
- "anydb_valkey_repl",
- "anydb_valkey_search",
- "anydb_valkey_store",
- "getrandom 0.4.4",
- "hio",
- "hio_buf",
- "hio_mesh",
- "hio_sync",
- "hipstr",
- "ihash",
- "itoa",
- "libc",
- "log",
- "sha2 0.11.3",
- "thiserror",
- "zerocopy",
- "zmij",
-]
-
-[[package]]
-name = "anydb_valkey_store"
-version = "0.1.1"
-dependencies = [
- "anydb_base",
- "anydb_frame",
- "anydb_kv",
- "anydb_tuple",
- "ihash",
- "thiserror",
- "zerocopy",
- "zmij",
 ]
 
 [[package]]

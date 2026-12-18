@@ -10,6 +10,7 @@ use anydb_fts::{
 };
 use anydb_fts_core::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector};
 use anydb_index::Handle;
+use anydb_store::Assertion;
 use hio::MockRuntime;
 
 use super::{DIM, input_err};
@@ -50,7 +51,31 @@ impl GinStore for BenchGinStore {
     Ok(())
   }
 
+  async fn put_with_assertion(
+    &mut self,
+    key: &[u8],
+    value: &[u8],
+    _assertion: Assertion,
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<()> {
+    // Single-owner in-memory store: no concurrent writer can invalidate the
+    // existence observed before the write, so the assertion always holds.
+    self.map.insert(key.to_vec(), value.to_vec());
+    Ok(())
+  }
+
   async fn delete(&mut self, key: &[u8], _budget: TimeoutBudget) -> anydb_fts::Result<()> {
+    self.map.remove(key);
+    Ok(())
+  }
+
+  async fn delete_with_assertion(
+    &mut self,
+    key: &[u8],
+    _assertion: Assertion,
+    _budget: TimeoutBudget,
+  ) -> anydb_fts::Result<()> {
+    // Single-owner in-memory store: see `put_with_assertion`.
     self.map.remove(key);
     Ok(())
   }
