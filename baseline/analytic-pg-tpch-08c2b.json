@@ -1,0 +1,389 @@
+{
+  "cold_count": 22,
+  "generated_unix_s": 1797567622,
+  "warm_count": 22,
+  "title": "go-tpc tpch 22 queries anydbd vs tidb-server",
+  "check_li": [
+    {
+      "name": "plan_config_parity",
+      "detail": "sf=1, warm_repeat_cnt=1, cold_count=22, warm_count=22",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "latency_finite",
+      "detail": "q1: cold 35815.407526/926.2223710000001 ms, warm 36611.319209/2.394265 ms"
+    },
+    {
+      "detail": "q2: cold 4400/370 ms, warm 4660/370 ms",
+      "passed": true,
+      "name": "latency_finite"
+    },
+    {
+      "detail": "q3: cold 20500/440 ms, warm 19900/370 ms",
+      "name": "latency_finite",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q4: cold 34530/170 ms, warm 35200/170 ms",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "passed": true,
+      "detail": "q5: cold 21110/640 ms, warm 21580/570 ms"
+    },
+    {
+      "passed": true,
+      "detail": "q6: cold 15200/370 ms, warm 14730/100 ms",
+      "name": "latency_finite"
+    },
+    {
+      "detail": "q7: cold 31570/570 ms, warm 34120/570 ms",
+      "name": "latency_finite",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q8: cold 12720/370 ms, warm 12050/300 ms",
+      "passed": true
+    },
+    {
+      "detail": "q9: cold 35670/1310 ms, warm 38820/1310 ms",
+      "passed": true,
+      "name": "latency_finite"
+    },
+    {
+      "passed": true,
+      "detail": "q10: cold 10170/300 ms, warm 9090/230 ms",
+      "name": "latency_finite"
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q11: cold 2180/640 ms, warm 2050/640 ms",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "q12: cold 2520/440 ms, warm 2450/440 ms",
+      "name": "latency_finite"
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q13: cold 12380/300 ms, warm 12380/230 ms",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q14: cold 11780/500 ms, warm 11370/570 ms",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q15: cold 21510/840 ms, warm 21910/840 ms",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "latency_finite",
+      "detail": "q16: cold 1240/370 ms, warm 1240/370 ms"
+    },
+    {
+      "detail": "q17: cold 116270/1040 ms, warm 124250/1040 ms",
+      "name": "latency_finite",
+      "passed": true
+    },
+    {
+      "name": "latency_finite",
+      "passed": true,
+      "detail": "q18: cold 32040/1040 ms, warm 33190/1040 ms"
+    },
+    {
+      "name": "latency_finite",
+      "detail": "q19: cold 38890/700 ms, warm 39090/700 ms",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "latency_finite",
+      "detail": "q20: cold 68220/640 ms, warm 71710/570 ms"
+    },
+    {
+      "passed": true,
+      "name": "latency_finite",
+      "detail": "q21: cold 134120/840 ms, warm 139790/910 ms"
+    },
+    {
+      "name": "latency_finite",
+      "passed": true,
+      "detail": "q22: cold 14060/300 ms, warm 13930/100 ms"
+    },
+    {
+      "name": "query_coverage",
+      "detail": "22 of 22 queries",
+      "passed": true
+    },
+    {
+      "detail": "go-tpc reports two decimal places of seconds",
+      "name": "warm_latency_measured",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "go-tpc Q2-Q22 failure lines: 0; Q1 verified independently with 108-day filter",
+      "name": "tpch_output_check"
+    },
+    {
+      "name": "tpch_q1_108_day_check",
+      "passed": true,
+      "detail": "4 Q1 runs matched q1.out"
+    }
+  ],
+  "warm_repeat_cnt": 1,
+  "scale_factor": 1,
+  "row_li": [
+    {
+      "query_index": 1,
+      "anydb_cold_ms": 35815.407526,
+      "warm_ratio": 15291.256067728511,
+      "tidb_warm_ms": 2.394265,
+      "multi_way_join": false,
+      "tidb_cold_ms": 926.2223710000001,
+      "name": "q1",
+      "cold_ratio": 38.66826007164104,
+      "anydb_warm_ms": 36611.319209
+    },
+    {
+      "warm_ratio": 12.594594594594595,
+      "cold_ratio": 11.891891891891891,
+      "anydb_cold_ms": 4400.0,
+      "multi_way_join": true,
+      "tidb_cold_ms": 370.0,
+      "tidb_warm_ms": 370.0,
+      "name": "q2",
+      "query_index": 2,
+      "anydb_warm_ms": 4660.0
+    },
+    {
+      "query_index": 3,
+      "cold_ratio": 46.59090909090909,
+      "tidb_warm_ms": 370.0,
+      "anydb_warm_ms": 19900.0,
+      "name": "q3",
+      "multi_way_join": true,
+      "tidb_cold_ms": 440.0,
+      "anydb_cold_ms": 20500.0,
+      "warm_ratio": 53.78378378378378
+    },
+    {
+      "query_index": 4,
+      "multi_way_join": false,
+      "name": "q4",
+      "cold_ratio": 203.11764705882354,
+      "anydb_warm_ms": 35200.0,
+      "tidb_warm_ms": 170.0,
+      "tidb_cold_ms": 170.0,
+      "warm_ratio": 207.05882352941177,
+      "anydb_cold_ms": 34530.0
+    },
+    {
+      "multi_way_join": true,
+      "tidb_cold_ms": 640.0,
+      "query_index": 5,
+      "name": "q5",
+      "warm_ratio": 37.85964912280702,
+      "anydb_cold_ms": 21110.0,
+      "anydb_warm_ms": 21580.0,
+      "cold_ratio": 32.984375,
+      "tidb_warm_ms": 570.0
+    },
+    {
+      "cold_ratio": 41.08108108108108,
+      "query_index": 6,
+      "anydb_warm_ms": 14730.0,
+      "name": "q6",
+      "multi_way_join": false,
+      "tidb_cold_ms": 370.0,
+      "tidb_warm_ms": 100.0,
+      "warm_ratio": 147.3,
+      "anydb_cold_ms": 15200.0
+    },
+    {
+      "warm_ratio": 59.85964912280702,
+      "multi_way_join": true,
+      "query_index": 7,
+      "name": "q7",
+      "anydb_cold_ms": 31570.0,
+      "tidb_cold_ms": 570.0,
+      "anydb_warm_ms": 34120.0,
+      "cold_ratio": 55.3859649122807,
+      "tidb_warm_ms": 570.0
+    },
+    {
+      "cold_ratio": 34.37837837837838,
+      "multi_way_join": true,
+      "query_index": 8,
+      "name": "q8",
+      "tidb_warm_ms": 300.0,
+      "warm_ratio": 40.166666666666664,
+      "anydb_cold_ms": 12720.0,
+      "tidb_cold_ms": 370.0,
+      "anydb_warm_ms": 12050.0
+    },
+    {
+      "name": "q9",
+      "tidb_cold_ms": 1310.0,
+      "anydb_cold_ms": 35670.0,
+      "tidb_warm_ms": 1310.0,
+      "anydb_warm_ms": 38820.0,
+      "cold_ratio": 27.229007633587788,
+      "query_index": 9,
+      "multi_way_join": true,
+      "warm_ratio": 29.633587786259543
+    },
+    {
+      "cold_ratio": 33.9,
+      "anydb_warm_ms": 9090.0,
+      "warm_ratio": 39.52173913043478,
+      "tidb_warm_ms": 230.0,
+      "name": "q10",
+      "multi_way_join": true,
+      "tidb_cold_ms": 300.0,
+      "anydb_cold_ms": 10170.0,
+      "query_index": 10
+    },
+    {
+      "warm_ratio": 3.203125,
+      "anydb_warm_ms": 2050.0,
+      "name": "q11",
+      "cold_ratio": 3.40625,
+      "tidb_warm_ms": 640.0,
+      "query_index": 11,
+      "multi_way_join": true,
+      "tidb_cold_ms": 640.0,
+      "anydb_cold_ms": 2180.0
+    },
+    {
+      "multi_way_join": false,
+      "anydb_cold_ms": 2520.0,
+      "name": "q12",
+      "cold_ratio": 5.7272727272727275,
+      "tidb_cold_ms": 440.0,
+      "tidb_warm_ms": 440.0,
+      "anydb_warm_ms": 2450.0,
+      "query_index": 12,
+      "warm_ratio": 5.568181818181818
+    },
+    {
+      "tidb_cold_ms": 300.0,
+      "anydb_warm_ms": 12380.0,
+      "tidb_warm_ms": 230.0,
+      "cold_ratio": 41.266666666666666,
+      "warm_ratio": 53.82608695652174,
+      "multi_way_join": false,
+      "anydb_cold_ms": 12380.0,
+      "query_index": 13,
+      "name": "q13"
+    },
+    {
+      "anydb_cold_ms": 11780.0,
+      "tidb_cold_ms": 500.0,
+      "warm_ratio": 19.94736842105263,
+      "query_index": 14,
+      "name": "q14",
+      "multi_way_join": false,
+      "cold_ratio": 23.56,
+      "anydb_warm_ms": 11370.0,
+      "tidb_warm_ms": 570.0
+    },
+    {
+      "multi_way_join": false,
+      "anydb_warm_ms": 21910.0,
+      "tidb_cold_ms": 840.0,
+      "cold_ratio": 25.607142857142858,
+      "query_index": 15,
+      "name": "q15",
+      "warm_ratio": 26.083333333333332,
+      "anydb_cold_ms": 21510.0,
+      "tidb_warm_ms": 840.0
+    },
+    {
+      "name": "q16",
+      "multi_way_join": false,
+      "tidb_cold_ms": 370.0,
+      "tidb_warm_ms": 370.0,
+      "cold_ratio": 3.3513513513513513,
+      "query_index": 16,
+      "anydb_cold_ms": 1240.0,
+      "warm_ratio": 3.3513513513513513,
+      "anydb_warm_ms": 1240.0
+    },
+    {
+      "multi_way_join": false,
+      "name": "q17",
+      "anydb_warm_ms": 124250.0,
+      "anydb_cold_ms": 116270.0,
+      "query_index": 17,
+      "tidb_warm_ms": 1040.0,
+      "tidb_cold_ms": 1040.0,
+      "cold_ratio": 111.79807692307692,
+      "warm_ratio": 119.47115384615384
+    },
+    {
+      "name": "q18",
+      "multi_way_join": true,
+      "anydb_cold_ms": 32040.0,
+      "anydb_warm_ms": 33190.0,
+      "tidb_warm_ms": 1040.0,
+      "tidb_cold_ms": 1040.0,
+      "cold_ratio": 30.807692307692307,
+      "warm_ratio": 31.91346153846154,
+      "query_index": 18
+    },
+    {
+      "anydb_warm_ms": 39090.0,
+      "tidb_warm_ms": 700.0,
+      "warm_ratio": 55.84285714285714,
+      "name": "q19",
+      "cold_ratio": 55.55714285714286,
+      "anydb_cold_ms": 38890.0,
+      "multi_way_join": false,
+      "query_index": 19,
+      "tidb_cold_ms": 700.0
+    },
+    {
+      "multi_way_join": true,
+      "tidb_cold_ms": 640.0,
+      "name": "q20",
+      "warm_ratio": 125.80701754385964,
+      "cold_ratio": 106.59375,
+      "anydb_warm_ms": 71710.0,
+      "anydb_cold_ms": 68220.0,
+      "tidb_warm_ms": 570.0,
+      "query_index": 20
+    },
+    {
+      "anydb_warm_ms": 139790.0,
+      "name": "q21",
+      "query_index": 21,
+      "multi_way_join": true,
+      "warm_ratio": 153.6153846153846,
+      "anydb_cold_ms": 134120.0,
+      "tidb_cold_ms": 840.0,
+      "cold_ratio": 159.66666666666666,
+      "tidb_warm_ms": 910.0
+    },
+    {
+      "warm_ratio": 139.3,
+      "name": "q22",
+      "query_index": 22,
+      "cold_ratio": 46.86666666666667,
+      "anydb_warm_ms": 13930.0,
+      "tidb_warm_ms": 100.0,
+      "multi_way_join": false,
+      "anydb_cold_ms": 14060.0,
+      "tidb_cold_ms": 300.0
+    }
+  ]
+}
