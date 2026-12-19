@@ -195,3 +195,44 @@
 | checksum_coverage | PASS | 38 of 38 strict checksums |
 | highlight_coverage | PASS | 2 highlighted queries |
 
+## 运行环境与复现元数据
+
+- 报告时间：`generated_unix_s=1797543982`（2026-12-18 05:46:22 CST）。
+- 宿主机：AMD RYZEN AI MAX+ 395（x86_64），117.5 GiB 内存，Linux 主机。
+- 被测端 anydbd：`anydb@442740d7` 的 release 构建 `target/release/anydbd`，配置 `/home/winix/.jcode/scratch/e2e/cb.nt`，`keyspace_prefix: bench08c2b`、`auto_create_keyspace: true`、`node_id: 7`、`worker_core_cnt: 8`、PG 监听 `127.0.0.1:5432`、`tikv.pd_endpoint_li: 127.0.0.1:12379`、`grpc_max_decode_byte: 536870912`，未启用 MariaDB、Oracle、Valkey 监听。
+- 对照端 tidb-server：镜像 `anydb/tidb:master-832275027ff7-nextgen`，摘要 `sha256:4cc48b5634da66a2b40720bb828a709af868512d4e725042b68c3d6636a9658b`，提交 `832275027ff7`；配置 `bench/docker/tidb.toml` 的 `max-procs = 8`，容器 CPU 配额 `cpus: '8.0'`，监听 `127.0.0.1:14000`（MySQL 协议）与状态端口 `127.0.0.1:10080`。
+- 集群镜像：PD `anydb/pd:master-9bb55e9acb1e-nextgen`，摘要 `sha256:a0bcbfa881336508706c58f69fd4194ba7c432cd0f61a4963578f8f67e0266bc`，提交 `9bb55e9acb1e`；TiKV `anydb/tikv:master-f259d419080a`，摘要 `sha256:d234f9a12a05585f6c2c71e44beba2a3f5c604da3aa5b5d292253f024eb8d5a5`，提交 `f259d419080a`。三者均使用主机网络，PD 端口 `12379/12380`，TiKV 端口 `12060/12080`。
+- 资源限制：三个容器均未设置内存上限，只有 TiDB 容器设置 CPU 配额 `8.0`；anydbd 为宿主机进程，未设置 cgroup CPU 配额与内存上限，通过 `worker_core_cnt = 8` 与 TiDB 的 8 核配额对齐。
+- 压测代码与提交：ClickBench 报告由 `bench@0b8be52` 构建的 `./target/debug/analytic` 生成，经 `bench@a10099d` 覆写 `bench/baseline/analytic-pg-clickbench.{json,md}`；`0b8be52..a10099d` 之间仅 `b4a85d8` 改动 `suite/src/idle_pool.rs`，未改动 ClickBench 逻辑。
+- 运行命令：
+
+```bash
+cd bench
+./target/debug/analytic --skip-tpch --clickbench-rows 600000 --clickbench-warm 3 \
+  --clickbench-keep-data --out /home/winix/.jcode/scratch/bench/cb600-final3 \
+  --timeout 900
+```
+
+- 运行参数：`hits` 每端 600000 行，每 1000 行一条 INSERT，每条查询 1 次冷执行与 3 次热执行，清洁 keyspace `bench08c2b`。本次原始输出为 `/home/winix/.jcode/scratch/bench/cb600-final3-clickbench.{json,md}`。
+
+## 环境告警与口径说明
+
+- 本次记录的 PD `master-9bb55e9acb1e-nextgen` 未出现缺少 `SetGCBarrier` 等接口的告警；ClickBench 流程不调用 PD DDL/GC 屏障接口，该接口是否存在不影响本报告的 600000 行查询结果。后续若依赖 `SetGCBarrier`，需在重建集群时确认该镜像接口。
+- 报告 5 个不稳定查询按行数比较：Q18、Q19、Q26、Q41、Q42（见 `suite/src/clickbench/report.rs` 的 `UNSTABLE_QUERY_LI`），其余 38 条执行严格 checksum 比对，结果为 38/38 一致，`diag_li` 为空。任务卡现状仅点名 Q18/Q19/Q41，遗漏了 Q26/Q42，以报告 JSON/Markdown 与代码常量为准。
+- 报告未记录内存占用、TiKV 在飞 `Region` 请求数或下推命中率，本补充不编造这些指标。
+
+## 性能差距记录
+
+- 时延比值均为 anydbd 除以 tidb-server。冷执行比值中位数 `2.76`，范围 `0.88`（Q42，AnyDB 略快）到 `172.23`（Q24）；热执行 p50 比值中位数 `158.70`，范围 `18.74`（Q5）到 `27125.13`（Q30）；热执行 p99 比值中位数 `134.13`，范围 `17.57`（Q5）到 `26270.90`（Q30）。
+- 最突出差距：Q24 冷执行 `130.90 s` 对 `0.76 s`（`172.23x`），热 p50 `130.86 s` 对 `4.96 ms`；Q30 冷执行 `120.72 s` 对 `1.49 s`（`80.91x`），热 p50 `120.33 s` 对 `4.44 ms`。Q35 冷执行 `486.45 ms` 对 `4.47 ms`（`108.71x`），Q18 冷执行 `342.82 ms` 对 `3.55 ms`（`96.45x`），Q6 冷执行 `4.33 s` 对 `216.50 ms`（`19.98x`），Q29 冷执行 `4.42 s` 对 `368.55 ms`（`12.00x`）。
+- Q41/Q42 冷执行比值小于 1（`0.98`、`0.88`），但热 p50 比值仍为 `56.10`、`62.96`。上述差距为本次基线实测，未做任何重测或插值。
+
+## 门禁与复审记录
+
+- 2026-12-19 在 `bench/` 当前 `bench@576bb9b`、`anydb@28cd4e0b` 执行门禁：
+  - `./test.sh`：首次运行 `idle_rss::idle_slot_and_metering_stay_within_budget` 因宿主机负载（当时 load average 约 6.12，外部 `rustc` 与 `qemu` 占用 CPU）导致 metering 中位开销 `0.01040` 超过阈值 `0.01`，失败 1 项；随后复跑 65/65 通过，0 跳过。
+  - `cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- -D warnings -W clippy::absolute_paths`：通过，零警告。
+  - `cargo +nightly fmt -- --check`（仅 bench 包）：通过，零差异。`cargo +nightly fmt --all -- --check` 退出非零，346 处差异片段全部位于允许路径外 `anydb/` 既有文件，`bench/` 受控文件无差异。
+  - `cargo test -p anydb_bench --all-features`：前 39 项测试通过后进入 `idle_dehydration` 二进制的 `idle_dehydration_sequence`；该测试在 `--all-features` 启用 `idle-mock` 的百万连接用例上运行 58 分 11 秒仍占满单核、RSS 约 1.45 GiB 且无失败输出，按协调者要求终止以避免长时间阻塞。随后以 `cargo test -p anydb_bench --all-features -- --skip idle_dehydration_sequence` 验证其余 64 项全部通过、1 项过滤、0 失败。该慢测属基线既有用例，不在本卡允许路径内。
+  - 压测残留核对：`docker ps -a` 无容器；进程列表发现遗留 `anydbd`（PID 1605300，`--config /home/winix/.jcode/scratch/e2e/cb.nt`，keyspace `bench08c2b`，2026-12-18 19:55 启动），已发送 SIGTERM 终止，复核进程列表与 `5432/14000/12060/12379/19188` 端口无监听，当前零残留。
+- 复审信息：本轮改动仅位于 `bench/baseline/` 的四个报告文件，未修改源码、`issue/`、Cargo 清单与锁文件，未提交；报告仅补齐元数据、告警、性能差距与门禁记录，未修改测量数值、校验结果与断言。允许路径内格式无差异，允许路径外 `anydb/` 既有差异及 all-features 百万连接慢测已如实记录，待主控按共用门禁独立复审后归档。

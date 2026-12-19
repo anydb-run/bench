@@ -385,5 +385,64 @@
       "anydb_cold_ms": 14060.0,
       "tidb_cold_ms": 300.0
     }
-  ]
+  ],
+  "environment": {
+    "generated_local": "2026-12-18T12:20:22+08:00",
+    "host_cpu": "AMD RYZEN AI MAX+ 395 (x86_64)",
+    "host_memory_gib": 117.5,
+    "anydb_commit": "442740d7",
+    "anydb_binary": "target/release/anydbd",
+    "anydb_config": "/home/winix/.jcode/scratch/e2e/cb.nt",
+    "anydb_keyspace_prefix": "bench08c2b",
+    "anydb_worker_core_cnt": 8,
+    "anydb_grpc_max_decode_byte": 536870912,
+    "anydb_cpu_limit": "unset (host process, worker_core_cnt=8)",
+    "anydb_memory_limit": "unset",
+    "tidb_image": "anydb/tidb:master-832275027ff7-nextgen",
+    "tidb_digest": "sha256:4cc48b5634da66a2b40720bb828a709af868512d4e725042b68c3d6636a9658b",
+    "tidb_commit": "832275027ff7",
+    "tidb_max_procs": 8,
+    "pd_image": "anydb/pd:master-9bb55e9acb1e-nextgen",
+    "pd_digest": "sha256:a0bcbfa881336508706c58f69fd4194ba7c432cd0f61a4963578f8f67e0266bc",
+    "pd_commit": "9bb55e9acb1e",
+    "tikv_image": "anydb/tikv:master-f259d419080a",
+    "tikv_digest": "sha256:d234f9a12a05585f6c2c71e44beba2a3f5c604da3aa5b5d292253f024eb8d5a5",
+    "tikv_commit": "f259d419080a",
+    "container_network": "host",
+    "ports": {
+      "pd": "12379/12380",
+      "tikv": "12060/12080",
+      "tidb": "14000/10080",
+      "anydbd_pg": "5432"
+    },
+    "container_cpu_limit": {
+      "pd": "unset",
+      "tikv": "unset",
+      "tidb": "8.0 cores"
+    },
+    "container_memory_limit": {
+      "pd": "unset",
+      "tikv": "unset",
+      "tidb": "unset"
+    },
+    "bench_run_commit": "8c57a85",
+    "bench_report_commit": "80c3ad1",
+    "command": "cd bench && ./target/debug/analytic --skip-clickbench --tpch-reuse-data --tpch-keep-data --keep --go-tpc bin/go-tpc --tpch-warm-reps 1 --out /tmp/analytic_tpch && cp /tmp/analytic_tpch-tpch.json baseline/analytic-pg-tpch-08c2b.json && cp /tmp/analytic_tpch-tpch.md baseline/analytic-pg-tpch-08c2b.md",
+    "environment_warnings": [
+      "PD master-9bb55e9acb1e-nextgen 未出现缺少 SetGCBarrier 等接口的告警；TPC-H 流程不调用 PD DDL/GC 屏障接口",
+      "三个容器均未设置内存上限，仅 TiDB 设置 CPU 配额 8.0；anydbd 为宿主机进程，以 worker_core_cnt=8 对齐",
+      "bench/bin/go-tpc 当前不在位，ref/bench/ 仅有 README.md；复现需同步参考仓库或通过 GO_TPC_SRC 提供含 tpch/output/q1.out 的 go-tpc 源码并用 docker/build_go_tpc.sh 重新构建",
+      "Q1 由 suite/src/tpch/q1.rs 按 108 天过滤独立执行并与内嵌官方 q1.out 校验，Q2-Q22 由 go-tpc --check=true 校验",
+      "报告未记录 TPC-H 分位数、内存占用、TiKV 在飞 Region 请求数或下推命中率"
+    ],
+    "verification": {
+      "test_sh": "first run failed idle_rss metering overhead 0.01040 > 0.01 under host load; rerun 65/65 passed, 0 skipped",
+      "clippy": "cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- -D warnings -W clippy::absolute_paths passed with zero warnings",
+      "fmt_bench": "cargo +nightly fmt -- --check passed",
+      "fmt_all": "cargo +nightly fmt --all -- --check failed with 346 diff hunks, all in pre-existing anydb/ files outside allowed path; bench/ has no diff",
+      "cargo_test": "all-features run passed 39 tests then entered idle_dehydration_sequence (idle-mock 1M connections); still fully using one core with RSS about 1.45 GiB after 58m11s and no failure output, terminated to avoid blocking; rerun with -- --skip idle_dehydration_sequence passed 64 tests, 1 filtered, 0 failed",
+      "residual_check": "docker ps -a empty; lingering anydbd PID 1605300 (keyspace bench08c2b) terminated with SIGTERM; no matching processes or listened ports remain"
+    },
+    "go_tpc": "bin/go-tpc (go-tpc v1.0.12 with bench/docker/go_tpc.patch)"
+  }
 }
