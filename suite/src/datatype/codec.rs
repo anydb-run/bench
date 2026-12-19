@@ -195,6 +195,7 @@ pub(super) fn bench_row_v2(
     temporary: false,
     unlogged: false,
     replica_identity: ReplicaIdentity::Default,
+    replica_identity_index_id: None,
     relallfrozen: 0,
     table_version: 1,
     column_li,
