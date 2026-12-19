@@ -559,14 +559,14 @@ fn tpch_plan_pairs_both_targets() -> TestResult {
 
   let mut reuse = TpchConfig::smoke();
   reuse.reuse_data = true;
-  reuse.cleanup = false;
   let plan = TpchPlan::new(reuse)?;
   let inv_li = plan.invocation_li();
   assert_eq!(inv_li.len(), 4);
   assert!(
-    !inv_li
-      .iter()
-      .any(|inv| matches!(inv.phase, Phase::CleanupBefore | Phase::Prepare))
+    !inv_li.iter().any(|inv| matches!(
+      inv.phase,
+      Phase::CleanupBefore | Phase::Prepare | Phase::CleanupAfter
+    ))
   );
   Ok(())
 }

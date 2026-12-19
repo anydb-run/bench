@@ -366,7 +366,7 @@ impl TpchPlan {
         out_li.push(self.invocation(target, phase));
       }
     }
-    if self.config.cleanup {
+    if self.config.cleanup && !self.config.reuse_data {
       for target in Target::LIST {
         out_li.push(self.invocation(target, Phase::CleanupAfter));
       }
