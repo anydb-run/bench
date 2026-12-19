@@ -1,1803 +1,16 @@
 {
-  "row_cnt": 600000,
-  "generated_unix_s": 1797543982,
   "title": "ClickBench 43 queries anydbd vs tidb-server",
-  "warm_cnt": 3,
-  "chunk_row_cnt": 1000,
-  "diag_li": [],
-  "check_li": [
-    {
-      "passed": true,
-      "detail": "Q1: anydbd 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1, tidb-server 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
-      "name": "result_checksum"
-    },
-    {
-      "detail": "Q1: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q2: anydbd 1 rows 90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1, tidb-server 1 rows 90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
-      "name": "result_checksum"
-    },
-    {
-      "detail": "Q2: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q3: anydbd 1 rows 3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1, tidb-server 1 rows 3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1",
-      "name": "result_checksum"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q3: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q4: anydbd 1 rows dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1, tidb-server 1 rows dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q4: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q5: anydbd 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1, tidb-server 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q5: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q6: anydbd 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1, tidb-server 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q6: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "name": "result_checksum",
-      "detail": "Q7: anydbd 1 rows bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1, tidb-server 1 rows bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q7: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q8: anydbd 1094 rows f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094, tidb-server 1094 rows f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q8: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "detail": "Q9: anydbd 10 rows 3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10, tidb-server 10 rows 3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q9: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q10: anydbd 10 rows 8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10, tidb-server 10 rows 8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10"
-    },
-    {
-      "detail": "Q10: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "detail": "Q11: anydbd 10 rows 7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10, tidb-server 10 rows 7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q11: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q12: anydbd 10 rows 5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10, tidb-server 10 rows 5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q12: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q13: anydbd 10 rows ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10, tidb-server 10 rows ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q13: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q14: anydbd 10 rows 20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10, tidb-server 10 rows 20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "detail": "Q14: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q15: anydbd 10 rows aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10, tidb-server 10 rows aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10"
-    },
-    {
-      "detail": "Q15: anydbd 3 and tidb-server 3 of 3",
-      "passed": true,
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q16: anydbd 10 rows 7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10, tidb-server 10 rows 7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q16: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q17: anydbd 10 rows 7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10, tidb-server 10 rows 7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10"
-    },
-    {
-      "detail": "Q17: anydbd 3 and tidb-server 3 of 3",
-      "passed": true,
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q18 (row count only): anydbd 10 rows 71a036903b45de3c5941bbb3790b50af9766df8f20e5cf9fa129da4328edbbff/10, tidb-server 10 rows 67cf6c5e58292f54c9701dbf264167ced9c191a2c9ad9050b0589cf09f1c7dcd/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q18: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "passed": true,
-      "detail": "Q19 (row count only): anydbd 10 rows cac1792ed9ae5f82e98462ed6ebdb0b6d60ef84d23cff7feefcce7fe9b60139c/10, tidb-server 10 rows 7521d484f20dc5680052bde34b9730970e145b437d3dc7d26096d37e64f59ecb/10",
-      "name": "result_checksum"
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q19: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q20: anydbd 1 rows cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1, tidb-server 1 rows cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1",
-      "name": "result_checksum"
-    },
-    {
-      "passed": true,
-      "detail": "Q20: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q21: anydbd 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1, tidb-server 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "detail": "Q21: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q22: anydbd 10 rows f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10, tidb-server 10 rows f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10"
-    },
-    {
-      "passed": true,
-      "detail": "Q22: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q23: anydbd 10 rows 9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10, tidb-server 10 rows 9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q23: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q24: anydbd 10 rows 4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10, tidb-server 10 rows 4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10"
-    },
-    {
-      "detail": "Q24: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "detail": "Q25: anydbd 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10, tidb-server 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q25: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q26 (row count only): anydbd 10 rows 7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10, tidb-server 10 rows 7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q26: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q27: anydbd 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10, tidb-server 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q27: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q28: anydbd 1 rows e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1, tidb-server 1 rows e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q28: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q29: anydbd 1 rows 61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1, tidb-server 1 rows 61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q29: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q30: anydbd 1 rows 5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1, tidb-server 1 rows 5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q30: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q31: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
-    },
-    {
-      "detail": "Q31: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "detail": "Q32: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "detail": "Q32: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q33: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q33: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q34: anydbd 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10, tidb-server 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10"
-    },
-    {
-      "detail": "Q34: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "detail": "Q35: anydbd 10 rows 5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10, tidb-server 10 rows 5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "detail": "Q35: anydbd 3 and tidb-server 3 of 3",
-      "passed": true
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q36: anydbd 10 rows 2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10, tidb-server 10 rows 2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10"
-    },
-    {
-      "detail": "Q36: anydbd 3 and tidb-server 3 of 3",
-      "passed": true,
-      "name": "warm_samples"
-    },
-    {
-      "detail": "Q37: anydbd 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10, tidb-server 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
-      "passed": true,
-      "name": "result_checksum"
-    },
-    {
-      "passed": true,
-      "name": "warm_samples",
-      "detail": "Q37: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "passed": true,
-      "detail": "Q38: anydbd 10 rows 7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10, tidb-server 10 rows 7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10",
-      "name": "result_checksum"
-    },
-    {
-      "detail": "Q38: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples",
-      "passed": true
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q39: anydbd 10 rows 2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10, tidb-server 10 rows 2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10"
-    },
-    {
-      "passed": true,
-      "detail": "Q39: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q40: anydbd 10 rows eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10, tidb-server 10 rows eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q40: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "passed": true,
-      "name": "result_checksum",
-      "detail": "Q41 (row count only): anydbd 10 rows ae545a4375c18380840951f9cf278e8df59c5a102f6a3028136743de5dba2aaa/10, tidb-server 10 rows 6e62de656c429e2e35b376232203bc603ce34ee5f3369ba3666a0eebd804b1d5/10"
-    },
-    {
-      "passed": true,
-      "detail": "Q41: anydbd 3 and tidb-server 3 of 3",
-      "name": "warm_samples"
-    },
-    {
-      "name": "result_checksum",
-      "passed": true,
-      "detail": "Q42 (row count only): anydbd 0 rows 0000000000000000000000000000000000000000000000000000000000000000/0, tidb-server 0 rows 0000000000000000000000000000000000000000000000000000000000000000/0"
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q42: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "detail": "Q43: anydbd 10 rows 36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10, tidb-server 10 rows 36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10",
-      "name": "result_checksum",
-      "passed": true
-    },
-    {
-      "name": "warm_samples",
-      "passed": true,
-      "detail": "Q43: anydbd 3 and tidb-server 3 of 3"
-    },
-    {
-      "name": "query_coverage",
-      "detail": "43 of 43 queries",
-      "passed": true
-    },
-    {
-      "detail": "38 of 38 strict checksums",
-      "passed": true,
-      "name": "checksum_coverage"
-    },
-    {
-      "name": "highlight_coverage",
-      "detail": "2 highlighted queries",
-      "passed": true
-    }
-  ],
-  "row_li": [
-    {
-      "anydb": {
-        "warm_count": 3,
-        "row_cnt": 1,
-        "warm_p95_us": 952107.007,
-        "cold_us": 1201886.326,
-        "warm_p99_us": 952107.007,
-        "warm_p50_us": 943194.111,
-        "target": "anydbd",
-        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
-        "query_index": 1
-      },
-      "query_index": 1,
-      "highlight": false,
-      "cold_ratio": 13.769246028225016,
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "warm_p99_ratio": 457.3499486740023,
-      "warm_p50_ratio": 683.8074734997575,
-      "tidb": {
-        "row_cnt": 1,
-        "warm_p50_us": 1379.327,
-        "warm_p95_us": 2081.791,
-        "cold_us": 87287.73700000001,
-        "warm_count": 3,
-        "target": "tidb-server",
-        "warm_p99_us": 2081.791,
-        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
-        "query_index": 1
-      }
-    },
-    {
-      "cold_ratio": 1.5210034833730646,
-      "highlight": false,
-      "checksum_match": true,
-      "warm_p50_ratio": 180.3212744029392,
-      "warm_p99_ratio": 139.81544254784427,
-      "tidb": {
-        "warm_p50_us": 1683.455,
-        "warm_p99_us": 2396.159,
-        "target": "tidb-server",
-        "cold_us": 187636.233,
-        "warm_p95_us": 2396.159,
-        "query_index": 2,
-        "checksum": "90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
-        "warm_count": 3,
-        "row_cnt": 1
-      },
-      "query_index": 2,
-      "anydb": {
-        "warm_p95_us": 335020.031,
-        "checksum": "90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
-        "target": "anydbd",
-        "cold_us": 285395.364,
-        "warm_p50_us": 303562.751,
-        "row_cnt": 1,
-        "warm_count": 3,
-        "query_index": 2,
-        "warm_p99_us": 335020.031
-      },
-      "row_cnt_match": true
-    },
-    {
-      "query_index": 3,
-      "tidb": {
-        "cold_us": 183126.241,
-        "query_index": 3,
-        "checksum": "3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1",
-        "warm_p99_us": 2267.135,
-        "warm_p50_us": 1788.927,
-        "row_cnt": 1,
-        "warm_count": 3,
-        "target": "tidb-server",
-        "warm_p95_us": 2267.135
-      },
-      "warm_p50_ratio": 158.69957298425257,
-      "highlight": false,
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "cold_ratio": 1.5067082002737118,
-      "warm_p99_ratio": 134.12833333700902,
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 3,
-        "cold_us": 275917.809,
-        "warm_p95_us": 304087.039,
-        "row_cnt": 1,
-        "checksum": "3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1",
-        "warm_p50_us": 283901.951,
-        "warm_count": 3,
-        "warm_p99_us": 304087.039
-      }
-    },
-    {
-      "query_index": 4,
-      "anydb": {
-        "warm_p95_us": 244973.567,
-        "warm_p50_us": 222429.183,
-        "warm_count": 3,
-        "row_cnt": 1,
-        "cold_us": 242545.179,
-        "warm_p99_us": 244973.567,
-        "target": "anydbd",
-        "checksum": "dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1",
-        "query_index": 4
-      },
-      "tidb": {
-        "row_cnt": 1,
-        "target": "tidb-server",
-        "checksum": "dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1",
-        "warm_p95_us": 2062.335,
-        "query_index": 4,
-        "warm_p50_us": 1785.855,
-        "warm_p99_us": 2062.335,
-        "cold_us": 97750.067,
-        "warm_count": 3
-      },
-      "warm_p50_ratio": 124.5505278984016,
-      "warm_p99_ratio": 118.78456555312304,
-      "highlight": false,
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "cold_ratio": 2.481278902857427
-    },
-    {
-      "query_index": 5,
-      "checksum_match": true,
-      "tidb": {
-        "warm_count": 3,
-        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-        "row_cnt": 1,
-        "warm_p50_us": 11788.287,
-        "query_index": 5,
-        "target": "tidb-server",
-        "cold_us": 108037.529,
-        "warm_p95_us": 13361.151,
-        "warm_p99_us": 13361.151
-      },
-      "anydb": {
-        "row_cnt": 1,
-        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-        "target": "anydbd",
-        "warm_p50_us": 231079.935,
-        "cold_us": 230515.272,
-        "warm_p99_us": 234749.951,
-        "warm_p95_us": 234749.951,
-        "query_index": 5,
-        "warm_count": 3
-      },
-      "row_cnt_match": true,
-      "cold_ratio": 2.1336592398369274,
-      "highlight": false,
-      "warm_p50_ratio": 19.602503315367194,
-      "warm_p99_ratio": 17.56959044920606
-    },
-    {
-      "warm_p50_ratio": 170.4477295332063,
-      "tidb": {
-        "warm_p99_us": 26050.559,
-        "warm_count": 3,
-        "row_cnt": 1,
-        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-        "warm_p50_us": 25542.655,
-        "warm_p95_us": 26050.559,
-        "query_index": 6,
-        "cold_us": 216504.53399999999,
-        "target": "tidb-server"
-      },
-      "highlight": false,
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 6,
-        "warm_p50_us": 4353687.551,
-        "warm_p95_us": 4366270.463,
-        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
-        "warm_count": 3,
-        "cold_us": 4326649.492,
-        "row_cnt": 1,
-        "warm_p99_us": 4366270.463
-      },
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "cold_ratio": 19.984105700068156,
-      "warm_p99_ratio": 167.60755356535728,
-      "query_index": 6
-    },
-    {
-      "cold_ratio": 3.4148201341133624,
-      "row_cnt_match": true,
-      "highlight": false,
-      "warm_p50_ratio": 150.689044693817,
-      "query_index": 7,
-      "anydb": {
-        "checksum": "bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1",
-        "warm_count": 3,
-        "cold_us": 292043.19,
-        "row_cnt": 1,
-        "target": "anydbd",
-        "warm_p99_us": 293339.135,
-        "query_index": 7,
-        "warm_p50_us": 276824.063,
-        "warm_p95_us": 293339.135
-      },
-      "checksum_match": true,
-      "warm_p99_ratio": 140.76861744117468,
-      "tidb": {
-        "warm_p50_us": 1837.055,
-        "target": "tidb-server",
-        "query_index": 7,
-        "warm_count": 3,
-        "warm_p95_us": 2083.839,
-        "cold_us": 85522.276,
-        "warm_p99_us": 2083.839,
-        "row_cnt": 1,
-        "checksum": "bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1"
-      }
-    },
-    {
-      "checksum_match": true,
-      "cold_ratio": 1.8650902483115668,
-      "warm_p50_ratio": 41.68807845749894,
-      "row_cnt_match": true,
-      "anydb": {
-        "target": "anydbd",
-        "checksum": "f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094",
-        "warm_p95_us": 347602.943,
-        "cold_us": 319426.70499999996,
-        "warm_p50_us": 335020.031,
-        "row_cnt": 1094,
-        "warm_p99_us": 347602.943,
-        "query_index": 8,
-        "warm_count": 3
-      },
-      "query_index": 8,
-      "highlight": false,
-      "warm_p99_ratio": 43.03448796264005,
-      "tidb": {
-        "cold_us": 171266.08500000002,
-        "warm_p99_us": 8077.311,
-        "warm_count": 3,
-        "target": "tidb-server",
-        "row_cnt": 1094,
-        "checksum": "f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094",
-        "query_index": 8,
-        "warm_p95_us": 8077.311,
-        "warm_p50_us": 8036.351
-      }
-    },
-    {
-      "highlight": false,
-      "tidb": {
-        "warm_p95_us": 14950.399,
-        "query_index": 9,
-        "warm_p99_us": 14950.399,
-        "row_cnt": 10,
-        "checksum": "3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10",
-        "cold_us": 180636.262,
-        "warm_p50_us": 14852.095,
-        "target": "tidb-server",
-        "warm_count": 3
-      },
-      "cold_ratio": 1.6891475422581543,
-      "query_index": 9,
-      "anydb": {
-        "warm_p50_us": 304349.183,
-        "cold_us": 305121.298,
-        "query_index": 9,
-        "warm_p99_us": 304611.327,
-        "warm_p95_us": 304611.327,
-        "row_cnt": 10,
-        "warm_count": 3,
-        "target": "anydbd",
-        "checksum": "3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10"
-      },
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "warm_p99_ratio": 20.374795816486234,
-      "warm_p50_ratio": 20.492003518695512
-    },
-    {
-      "anydb": {
-        "query_index": 10,
-        "warm_count": 3,
-        "warm_p95_us": 519569.407,
-        "warm_p50_us": 492568.575,
-        "row_cnt": 10,
-        "target": "anydbd",
-        "cold_us": 440042.594,
-        "warm_p99_us": 519569.407,
-        "checksum": "8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10"
-      },
-      "row_cnt_match": true,
-      "query_index": 10,
-      "cold_ratio": 1.9130009060138684,
-      "checksum_match": true,
-      "warm_p50_ratio": 18.74314281979769,
-      "tidb": {
-        "warm_p95_us": 27754.495,
-        "query_index": 10,
-        "warm_p50_us": 26279.935,
-        "warm_count": 3,
-        "checksum": "8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10",
-        "target": "tidb-server",
-        "warm_p99_us": 27754.495,
-        "row_cnt": 10,
-        "cold_us": 230027.384
-      },
-      "highlight": false,
-      "warm_p99_ratio": 18.720189540469033
-    },
-    {
-      "cold_ratio": 2.38743857350033,
-      "query_index": 11,
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "warm_p50_ratio": 30.788351279744344,
-      "highlight": false,
-      "warm_p99_ratio": 30.16196024473145,
-      "anydb": {
-        "warm_p50_us": 519569.407,
-        "warm_p95_us": 524812.287,
-        "row_cnt": 10,
-        "cold_us": 517464.92,
-        "warm_p99_us": 524812.287,
-        "warm_count": 3,
-        "checksum": "7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
-        "target": "anydbd",
-        "query_index": 11
-      },
-      "tidb": {
-        "query_index": 11,
-        "cold_us": 216744.81,
-        "warm_p50_us": 16875.519,
-        "warm_count": 3,
-        "checksum": "7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
-        "warm_p99_us": 17399.807,
-        "row_cnt": 10,
-        "warm_p95_us": 17399.807,
-        "target": "tidb-server"
-      }
-    },
-    {
-      "query_index": 12,
-      "anydb": {
-        "checksum": "5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10",
-        "warm_count": 3,
-        "target": "anydbd",
-        "cold_us": 617952.2760000001,
-        "row_cnt": 10,
-        "warm_p99_us": 623902.719,
-        "query_index": 12,
-        "warm_p95_us": 623902.719,
-        "warm_p50_us": 619184.127
-      },
-      "checksum_match": true,
-      "warm_p99_ratio": 36.26666871667299,
-      "highlight": false,
-      "tidb": {
-        "row_cnt": 10,
-        "warm_count": 3,
-        "warm_p99_us": 17203.199,
-        "target": "tidb-server",
-        "cold_us": 269607.88899999997,
-        "query_index": 12,
-        "warm_p95_us": 17203.199,
-        "checksum": "5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10",
-        "warm_p50_us": 17088.511
-      },
-      "warm_p50_ratio": 36.23394261793786,
-      "cold_ratio": 2.2920407792666637,
-      "row_cnt_match": true
-    },
-    {
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "cold_ratio": 2.475559349068561,
-      "warm_p99_ratio": 116.15294578824162,
-      "query_index": 13,
-      "warm_p50_ratio": 137.60397706098442,
-      "tidb": {
-        "warm_p95_us": 4071.423,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "warm_p99_us": 4071.423,
-        "checksum": "ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10",
-        "warm_p50_us": 3330.047,
-        "query_index": 13,
-        "target": "tidb-server",
-        "cold_us": 196276.585
-      },
-      "highlight": false,
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 13,
-        "warm_p99_us": 472907.775,
-        "warm_count": 3,
-        "cold_us": 485894.335,
-        "warm_p50_us": 458227.711,
-        "row_cnt": 10,
-        "warm_p95_us": 472907.775,
-        "checksum": "ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10"
-      }
-    },
-    {
-      "anydb": {
-        "checksum": "20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10",
-        "target": "anydbd",
-        "query_index": 14,
-        "warm_p50_us": 580386.815,
-        "warm_p99_us": 586678.271,
-        "warm_p95_us": 586678.271,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "cold_us": 579410.046
-      },
-      "warm_p99_ratio": 20.555683808027677,
-      "checksum_match": true,
-      "highlight": false,
-      "tidb": {
-        "query_index": 14,
-        "warm_p99_us": 28540.927,
-        "warm_p95_us": 28540.927,
-        "warm_p50_us": 19709.951,
-        "cold_us": 258661.76299999998,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "target": "tidb-server",
-        "checksum": "20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10"
-      },
-      "query_index": 14,
-      "warm_p50_ratio": 29.446385483150106,
-      "row_cnt_match": true,
-      "cold_ratio": 2.2400297565434903
-    },
-    {
-      "cold_ratio": 2.982633340255458,
-      "highlight": false,
-      "anydb": {
-        "row_cnt": 10,
-        "warm_p95_us": 564133.887,
-        "warm_p99_us": 564133.887,
-        "warm_count": 3,
-        "query_index": 15,
-        "cold_us": 582641.454,
-        "checksum": "aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10",
-        "warm_p50_us": 541589.503,
-        "target": "anydbd"
-      },
-      "checksum_match": true,
-      "query_index": 15,
-      "warm_p50_ratio": 121.41784150494684,
-      "warm_p99_ratio": 97.05991786619336,
-      "row_cnt_match": true,
-      "tidb": {
-        "warm_p50_us": 4460.543,
-        "checksum": "aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10",
-        "query_index": 15,
-        "row_cnt": 10,
-        "cold_us": 195344.646,
-        "warm_count": 3,
-        "warm_p95_us": 5812.223,
-        "target": "tidb-server",
-        "warm_p99_us": 5812.223
-      }
-    },
-    {
-      "tidb": {
-        "row_cnt": 10,
-        "warm_p50_us": 2850.815,
-        "warm_p95_us": 3926.015,
-        "query_index": 16,
-        "warm_count": 3,
-        "cold_us": 99604.11,
-        "checksum": "7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
-        "target": "tidb-server",
-        "warm_p99_us": 3926.015
-      },
-      "cold_ratio": 2.169021529332474,
-      "row_cnt_match": true,
-      "warm_p99_ratio": 52.84925681639016,
-      "highlight": false,
-      "anydb": {
-        "target": "anydbd",
-        "warm_count": 3,
-        "warm_p50_us": 194641.919,
-        "warm_p99_us": 207486.975,
-        "checksum": "7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
-        "query_index": 16,
-        "row_cnt": 10,
-        "cold_us": 216043.459,
-        "warm_p95_us": 207486.975
-      },
-      "warm_p50_ratio": 68.27588566778272,
-      "query_index": 16,
-      "checksum_match": true
-    },
-    {
-      "warm_p99_ratio": 73.5760745791922,
-      "highlight": false,
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "anydb": {
-        "checksum": "7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10",
-        "target": "anydbd",
-        "warm_p50_us": 354942.975,
-        "warm_count": 3,
-        "warm_p99_us": 362545.151,
-        "warm_p95_us": 362545.151,
-        "row_cnt": 10,
-        "query_index": 17,
-        "cold_us": 336512.583
-      },
-      "cold_ratio": 1.7827378423997466,
-      "query_index": 17,
-      "warm_p50_ratio": 112.17608691598619,
-      "tidb": {
-        "warm_p95_us": 4927.487,
-        "checksum": "7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10",
-        "query_index": 17,
-        "target": "tidb-server",
-        "cold_us": 188761.67599999998,
-        "warm_p50_us": 3164.159,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "warm_p99_us": 4927.487
-      }
-    },
-    {
-      "warm_p50_ratio": 160.0000718858832,
-      "tidb": {
-        "warm_p50_us": 2211.839,
-        "query_index": 18,
-        "cold_us": 3554.5170000000003,
-        "warm_count": 3,
-        "warm_p95_us": 2424.831,
-        "warm_p99_us": 2424.831,
-        "checksum": "67cf6c5e58292f54c9701dbf264167ced9c191a2c9ad9050b0589cf09f1c7dcd/10",
-        "row_cnt": 10,
-        "target": "tidb-server"
-      },
-      "highlight": false,
-      "checksum_match": false,
-      "cold_ratio": 96.44762452957744,
-      "warm_p99_ratio": 151.2433052035379,
-      "row_cnt_match": true,
-      "query_index": 18,
-      "anydb": {
-        "target": "anydbd",
-        "warm_p50_us": 353894.399,
-        "query_index": 18,
-        "cold_us": 342824.721,
-        "row_cnt": 10,
-        "warm_count": 3,
-        "warm_p99_us": 366739.455,
-        "warm_p95_us": 366739.455,
-        "checksum": "71a036903b45de3c5941bbb3790b50af9766df8f20e5cf9fa129da4328edbbff/10"
-      }
-    },
-    {
-      "warm_p99_ratio": 31.80210382189933,
-      "query_index": 19,
-      "row_cnt_match": true,
-      "cold_ratio": 3.688505569480922,
-      "tidb": {
-        "warm_p50_us": 26017.791,
-        "warm_p99_us": 26492.927,
-        "row_cnt": 10,
-        "warm_p95_us": 26492.927,
-        "warm_count": 3,
-        "checksum": "7521d484f20dc5680052bde34b9730970e145b437d3dc7d26096d37e64f59ecb/10",
-        "query_index": 19,
-        "cold_us": 220062.429,
-        "target": "tidb-server"
-      },
-      "highlight": false,
-      "anydb": {
-        "warm_p50_us": 829947.903,
-        "warm_p95_us": 842530.815,
-        "row_cnt": 10,
-        "target": "anydbd",
-        "warm_count": 3,
-        "warm_p99_us": 842530.815,
-        "query_index": 19,
-        "checksum": "cac1792ed9ae5f82e98462ed6ebdb0b6d60ef84d23cff7feefcce7fe9b60139c/10",
-        "cold_us": 811701.495
-      },
-      "checksum_match": false,
-      "warm_p50_ratio": 31.899245520113524
-    },
-    {
-      "warm_p50_ratio": 66.7872460007483,
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 20,
-        "cold_us": 201367.57799999998,
-        "warm_p50_us": 124059.647,
-        "warm_count": 3,
-        "warm_p95_us": 130744.319,
-        "checksum": "cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1",
-        "warm_p99_us": 130744.319,
-        "row_cnt": 1
-      },
-      "checksum_match": true,
-      "cold_ratio": 1.795602448319163,
-      "warm_p99_ratio": 68.38782314323569,
-      "row_cnt_match": true,
-      "query_index": 20,
-      "highlight": false,
-      "tidb": {
-        "warm_p50_us": 1857.535,
-        "warm_p99_us": 1911.807,
-        "warm_p95_us": 1911.807,
-        "query_index": 20,
-        "row_cnt": 1,
-        "target": "tidb-server",
-        "cold_us": 112144.856,
-        "warm_count": 3,
-        "checksum": "cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1"
-      }
-    },
-    {
-      "checksum_match": true,
-      "warm_p50_ratio": 266.8795575229859,
-      "query_index": 21,
-      "cold_ratio": 3.47158259439192,
-      "warm_p99_ratio": 229.54302153804383,
-      "anydb": {
-        "warm_p99_us": 645922.815,
-        "query_index": 21,
-        "warm_p50_us": 630194.175,
-        "cold_us": 634645.277,
-        "target": "anydbd",
-        "row_cnt": 1,
-        "warm_p95_us": 645922.815,
-        "warm_count": 3,
-        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1"
-      },
-      "highlight": false,
-      "tidb": {
-        "warm_p99_us": 2813.951,
-        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
-        "target": "tidb-server",
-        "warm_p50_us": 2361.343,
-        "warm_count": 3,
-        "warm_p95_us": 2813.951,
-        "cold_us": 182811.516,
-        "row_cnt": 1,
-        "query_index": 21
-      },
-      "row_cnt_match": true
-    },
-    {
-      "query_index": 22,
-      "tidb": {
-        "cold_us": 296907.905,
-        "target": "tidb-server",
-        "warm_p99_us": 4452.351,
-        "warm_p50_us": 3526.655,
-        "warm_count": 3,
-        "warm_p95_us": 4452.351,
-        "row_cnt": 10,
-        "query_index": 22,
-        "checksum": "f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10"
-      },
-      "warm_p50_ratio": 274.285791777194,
-      "anydb": {
-        "query_index": 22,
-        "cold_us": 919207.889,
-        "warm_p50_us": 967311.359,
-        "row_cnt": 10,
-        "target": "anydbd",
-        "warm_p99_us": 968359.935,
-        "warm_count": 3,
-        "warm_p95_us": 968359.935,
-        "checksum": "f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10"
-      },
-      "warm_p99_ratio": 217.49406886384298,
-      "row_cnt_match": true,
-      "highlight": false,
-      "checksum_match": true,
-      "cold_ratio": 3.0959360580177204
-    },
-    {
-      "anydb": {
-        "query_index": 23,
-        "warm_p50_us": 702545.919,
-        "row_cnt": 10,
-        "warm_p95_us": 740294.655,
-        "warm_p99_us": 740294.655,
-        "cold_us": 731717.839,
-        "warm_count": 3,
-        "target": "anydbd",
-        "checksum": "9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10"
-      },
-      "query_index": 23,
-      "checksum_match": true,
-      "highlight": false,
-      "tidb": {
-        "warm_count": 3,
-        "warm_p95_us": 16261.119,
-        "target": "tidb-server",
-        "cold_us": 265637.077,
-        "warm_p50_us": 15736.831,
-        "row_cnt": 10,
-        "checksum": "9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10",
-        "query_index": 23,
-        "warm_p99_us": 16261.119
-      },
-      "warm_p99_ratio": 45.52544354419889,
-      "cold_ratio": 2.7545772121261525,
-      "warm_p50_ratio": 44.64341766140845,
-      "row_cnt_match": true
-    },
-    {
-      "cold_ratio": 172.22533536967907,
-      "warm_p50_ratio": 26382.168819748178,
-      "query_index": 24,
-      "anydb": {
-        "warm_p50_us": 130862284.799,
-        "warm_count": 3,
-        "cold_us": 130899930.56,
-        "target": "anydbd",
-        "checksum": "4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10",
-        "warm_p95_us": 131063611.391,
-        "query_index": 24,
-        "warm_p99_us": 131063611.391,
-        "row_cnt": 10
-      },
-      "row_cnt_match": true,
-      "tidb": {
-        "warm_p95_us": 4988.927,
-        "warm_p50_us": 4960.255,
-        "cold_us": 760050.374,
-        "checksum": "4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10",
-        "warm_p99_us": 4988.927,
-        "query_index": 24,
-        "target": "tidb-server",
-        "warm_count": 3,
-        "row_cnt": 10
-      },
-      "highlight": true,
-      "checksum_match": true,
-      "warm_p99_ratio": 26270.90181736474
-    },
-    {
-      "anydb": {
-        "row_cnt": 10,
-        "query_index": 25,
-        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
-        "cold_us": 658436.055,
-        "warm_p99_us": 648019.967,
-        "warm_p95_us": 648019.967,
-        "warm_p50_us": 632291.327,
-        "target": "anydbd",
-        "warm_count": 3
-      },
-      "warm_p99_ratio": 330.63339702592174,
-      "warm_p50_ratio": 379.51590021169875,
-      "tidb": {
-        "warm_p50_us": 1666.047,
-        "target": "tidb-server",
-        "cold_us": 273893.415,
-        "row_cnt": 10,
-        "query_index": 25,
-        "warm_p95_us": 1959.935,
-        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
-        "warm_p99_us": 1959.935,
-        "warm_count": 3
-      },
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "highlight": false,
-      "cold_ratio": 2.4039864375709805,
-      "query_index": 25
-    },
-    {
-      "row_cnt_match": true,
-      "query_index": 26,
-      "checksum_match": true,
-      "warm_p50_ratio": 281.4868771642511,
-      "tidb": {
-        "warm_count": 3,
-        "query_index": 26,
-        "cold_us": 238546.009,
-        "target": "tidb-server",
-        "checksum": "7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10",
-        "row_cnt": 10,
-        "warm_p99_us": 2525.183,
-        "warm_p95_us": 2525.183,
-        "warm_p50_us": 1851.391
-      },
-      "warm_p99_ratio": 209.59618966229377,
-      "highlight": false,
-      "anydb": {
-        "target": "anydbd",
-        "cold_us": 499523.837,
-        "warm_count": 3,
-        "warm_p99_us": 529268.735,
-        "query_index": 26,
-        "warm_p50_us": 521142.271,
-        "warm_p95_us": 529268.735,
-        "row_cnt": 10,
-        "checksum": "7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10"
-      },
-      "cold_ratio": 2.0940356080323275
-    },
-    {
-      "anydb": {
-        "warm_p99_us": 652214.271,
-        "target": "anydbd",
-        "warm_count": 3,
-        "cold_us": 610541.3520000001,
-        "row_cnt": 10,
-        "warm_p50_us": 637534.207,
-        "query_index": 27,
-        "warm_p95_us": 652214.271,
-        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10"
-      },
-      "checksum_match": true,
-      "warm_p50_ratio": 366.87823058512646,
-      "warm_p99_ratio": 359.6433372318656,
-      "cold_ratio": 2.758096702819561,
-      "tidb": {
-        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
-        "cold_us": 221363.28699999998,
-        "warm_p95_us": 1813.503,
-        "warm_p99_us": 1813.503,
-        "warm_count": 3,
-        "target": "tidb-server",
-        "query_index": 27,
-        "warm_p50_us": 1737.727,
-        "row_cnt": 10
-      },
-      "query_index": 27,
-      "row_cnt_match": true,
-      "highlight": false
-    },
-    {
-      "checksum_match": true,
-      "warm_p99_ratio": 293.423407859331,
-      "query_index": 28,
-      "highlight": false,
-      "warm_p50_ratio": 292.1853307720043,
-      "anydb": {
-        "cold_us": 713183.738,
-        "warm_p95_us": 748158.975,
-        "warm_p99_us": 748158.975,
-        "target": "anydbd",
-        "warm_count": 3,
-        "checksum": "e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1",
-        "query_index": 28,
-        "row_cnt": 1,
-        "warm_p50_us": 736624.639
-      },
-      "row_cnt_match": true,
-      "cold_ratio": 3.7147167782899753,
-      "tidb": {
-        "target": "tidb-server",
-        "warm_p95_us": 2549.759,
-        "row_cnt": 1,
-        "checksum": "e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1",
-        "cold_us": 191988.725,
-        "warm_p99_us": 2549.759,
-        "query_index": 28,
-        "warm_p50_us": 2521.087,
-        "warm_count": 3
-      }
-    },
-    {
-      "query_index": 29,
-      "warm_p50_ratio": 2008.652315003643,
-      "highlight": true,
-      "anydb": {
-        "checksum": "61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1",
-        "warm_count": 3,
-        "query_index": 29,
-        "row_cnt": 1,
-        "cold_us": 4421374.158,
-        "warm_p50_us": 4496293.887,
-        "warm_p95_us": 4546625.535,
-        "warm_p99_us": 4546625.535,
-        "target": "anydbd"
-      },
-      "checksum_match": true,
-      "tidb": {
-        "warm_p95_us": 2643.967,
-        "warm_count": 3,
-        "target": "tidb-server",
-        "warm_p50_us": 2238.463,
-        "row_cnt": 1,
-        "query_index": 29,
-        "warm_p99_us": 2643.967,
-        "cold_us": 368553.15,
-        "checksum": "61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1"
-      },
-      "warm_p99_ratio": 1719.6226484672463,
-      "row_cnt_match": true,
-      "cold_ratio": 11.996571343916067
-    },
-    {
-      "checksum_match": true,
-      "query_index": 30,
-      "highlight": false,
-      "row_cnt_match": true,
-      "warm_p99_ratio": 21645.141703969417,
-      "warm_p50_ratio": 27125.13261505327,
-      "cold_ratio": 80.91410706910928,
-      "tidb": {
-        "cold_us": 1491994.7040000001,
-        "warm_p99_us": 5586.943,
-        "checksum": "5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
-        "query_index": 30,
-        "target": "tidb-server",
-        "warm_count": 3,
-        "warm_p50_us": 4435.967,
-        "warm_p95_us": 5586.943,
-        "row_cnt": 1
-      },
-      "anydb": {
-        "warm_p99_us": 120930172.927,
-        "checksum": "5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
-        "query_index": 30,
-        "target": "anydbd",
-        "warm_p50_us": 120326193.151,
-        "cold_us": 120723419.22600001,
-        "warm_count": 3,
-        "row_cnt": 1,
-        "warm_p95_us": 120930172.927
-      }
-    },
-    {
-      "anydb": {
-        "cold_us": 779338.71,
-        "target": "anydbd",
-        "warm_p95_us": 817889.279,
-        "warm_count": 3,
-        "warm_p99_us": 817889.279,
-        "row_cnt": 10,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
-        "query_index": 31,
-        "warm_p50_us": 808452.095
-      },
-      "row_cnt_match": true,
-      "warm_p50_ratio": 253.69673739529486,
-      "cold_ratio": 2.7957462084588864,
-      "query_index": 31,
-      "tidb": {
-        "row_cnt": 10,
-        "warm_p95_us": 4505.599,
-        "cold_us": 278758.747,
-        "warm_p99_us": 4505.599,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
-        "warm_count": 3,
-        "warm_p50_us": 3186.687,
-        "target": "tidb-server",
-        "query_index": 31
-      },
-      "checksum_match": true,
-      "highlight": false,
-      "warm_p99_ratio": 181.52731279459178
-    },
-    {
-      "anydb": {
-        "warm_p95_us": 873463.807,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
-        "query_index": 32,
-        "target": "anydbd",
-        "warm_p50_us": 813170.687,
-        "warm_p99_us": 873463.807,
-        "cold_us": 805924.612
-      },
-      "row_cnt_match": true,
-      "tidb": {
-        "cold_us": 241858.644,
-        "warm_p99_us": 4163.583,
-        "warm_p95_us": 4163.583,
-        "query_index": 32,
-        "warm_p50_us": 3213.311,
-        "target": "tidb-server",
-        "row_cnt": 10,
-        "warm_count": 3,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
-      },
-      "cold_ratio": 3.33221338990059,
-      "warm_p50_ratio": 253.0631759577582,
-      "highlight": false,
-      "query_index": 32,
-      "checksum_match": true,
-      "warm_p99_ratio": 209.7865725265955
-    },
-    {
-      "tidb": {
-        "query_index": 33,
-        "warm_count": 3,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
-        "target": "tidb-server",
-        "cold_us": 212034.70299999998,
-        "warm_p95_us": 4358.143,
-        "warm_p99_us": 4358.143,
-        "row_cnt": 10,
-        "warm_p50_us": 3719.167
-      },
-      "warm_p50_ratio": 121.65642010697557,
-      "anydb": {
-        "warm_p99_us": 454819.839,
-        "warm_p95_us": 454819.839,
-        "query_index": 33,
-        "warm_p50_us": 452460.543,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "target": "anydbd",
-        "cold_us": 430997.836,
-        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
-      },
-      "checksum_match": true,
-      "row_cnt_match": true,
-      "warm_p99_ratio": 104.36092597236942,
-      "highlight": false,
-      "cold_ratio": 2.0326759247518082,
-      "query_index": 33
-    },
-    {
-      "row_cnt_match": true,
-      "cold_ratio": 1.746321932586618,
-      "warm_p50_ratio": 125.22948099489629,
-      "tidb": {
-        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
-        "target": "tidb-server",
-        "cold_us": 214448.965,
-        "warm_count": 3,
-        "warm_p50_us": 2838.527,
-        "warm_p99_us": 3921.919,
-        "query_index": 34,
-        "row_cnt": 10,
-        "warm_p95_us": 3921.919
-      },
-      "warm_p99_ratio": 91.30446166787227,
-      "checksum_match": true,
-      "query_index": 34,
-      "anydb": {
-        "target": "anydbd",
-        "warm_p50_us": 355467.263,
-        "row_cnt": 10,
-        "warm_p95_us": 358088.703,
-        "warm_count": 3,
-        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
-        "cold_us": 374496.931,
-        "warm_p99_us": 358088.703,
-        "query_index": 34
-      },
-      "highlight": false
-    },
-    {
-      "query_index": 35,
-      "row_cnt_match": true,
-      "tidb": {
-        "row_cnt": 10,
-        "warm_p99_us": 3833.855,
-        "warm_p50_us": 3065.855,
-        "cold_us": 4474.6050000000005,
-        "checksum": "5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
-        "target": "tidb-server",
-        "query_index": 35,
-        "warm_p95_us": 3833.855,
-        "warm_count": 3
-      },
-      "cold_ratio": 108.71339503710382,
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 35,
-        "warm_count": 3,
-        "warm_p99_us": 497025.023,
-        "cold_us": 486449.501,
-        "warm_p95_us": 497025.023,
-        "row_cnt": 10,
-        "checksum": "5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
-        "warm_p50_us": 492830.719
-      },
-      "checksum_match": true,
-      "warm_p50_ratio": 160.74821509823522,
-      "warm_p99_ratio": 129.6410591949878,
-      "highlight": false
-    },
-    {
-      "row_cnt_match": true,
-      "warm_p50_ratio": 190.13762721716736,
-      "highlight": false,
-      "warm_p99_ratio": 142.97875692725574,
-      "cold_ratio": 2.8888661418495563,
-      "query_index": 36,
-      "anydb": {
-        "warm_p99_us": 605552.639,
-        "row_cnt": 10,
-        "warm_p95_us": 605552.639,
-        "checksum": "2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10",
-        "query_index": 36,
-        "warm_p50_us": 588775.423,
-        "warm_count": 3,
-        "target": "anydbd",
-        "cold_us": 620689.646
-      },
-      "tidb": {
-        "warm_p95_us": 4235.263,
-        "warm_p99_us": 4235.263,
-        "warm_count": 3,
-        "checksum": "2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10",
-        "warm_p50_us": 3096.575,
-        "cold_us": 214855.80000000002,
-        "target": "tidb-server",
-        "row_cnt": 10,
-        "query_index": 36
-      },
-      "checksum_match": true
-    },
-    {
-      "query_index": 37,
-      "row_cnt_match": true,
-      "cold_ratio": 4.662059714217485,
-      "warm_p50_ratio": 373.0880796235674,
-      "anydb": {
-        "warm_p99_us": 1151336.447,
-        "warm_count": 3,
-        "query_index": 37,
-        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
-        "row_cnt": 10,
-        "cold_us": 1092038.97,
-        "warm_p50_us": 1129316.351,
-        "target": "anydbd",
-        "warm_p95_us": 1151336.447
-      },
-      "highlight": false,
-      "tidb": {
-        "warm_count": 3,
-        "cold_us": 234239.593,
-        "query_index": 37,
-        "warm_p95_us": 3411.967,
-        "warm_p99_us": 3411.967,
-        "row_cnt": 10,
-        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
-        "target": "tidb-server",
-        "warm_p50_us": 3026.943
-      },
-      "checksum_match": true,
-      "warm_p99_ratio": 337.44067483653856
-    },
-    {
-      "row_cnt_match": true,
-      "checksum_match": true,
-      "warm_p99_ratio": 306.1474294676004,
-      "anydb": {
-        "checksum": "7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10",
-        "target": "anydbd",
-        "query_index": 38,
-        "warm_p50_us": 1069023.231,
-        "warm_p95_us": 1097859.071,
-        "warm_count": 3,
-        "row_cnt": 10,
-        "warm_p99_us": 1097859.071,
-        "cold_us": 1023434.1179999999
-      },
-      "warm_p50_ratio": 412.6357320110749,
-      "cold_ratio": 4.5678068137604955,
-      "tidb": {
-        "cold_us": 224053.722,
-        "warm_p99_us": 3586.047,
-        "query_index": 38,
-        "target": "tidb-server",
-        "warm_p95_us": 3586.047,
-        "warm_count": 3,
-        "checksum": "7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10",
-        "warm_p50_us": 2590.719,
-        "row_cnt": 10
-      },
-      "query_index": 38,
-      "highlight": false
-    },
-    {
-      "anydb": {
-        "target": "anydbd",
-        "query_index": 39,
-        "cold_us": 1116610.111,
-        "warm_p99_us": 1191182.335,
-        "warm_p95_us": 1191182.335,
-        "warm_p50_us": 1156579.327,
-        "row_cnt": 10,
-        "checksum": "2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10",
-        "warm_count": 3
-      },
-      "highlight": false,
-      "row_cnt_match": true,
-      "warm_p50_ratio": 269.9503495809813,
-      "warm_p99_ratio": 252.88353173478507,
-      "checksum_match": true,
-      "tidb": {
-        "checksum": "2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10",
-        "warm_p95_us": 4710.399,
-        "warm_count": 3,
-        "warm_p50_us": 4284.415,
-        "target": "tidb-server",
-        "row_cnt": 10,
-        "cold_us": 252358.11000000002,
-        "query_index": 39,
-        "warm_p99_us": 4710.399
-      },
-      "query_index": 39,
-      "cold_ratio": 4.424704682563996
-    },
-    {
-      "tidb": {
-        "checksum": "eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10",
-        "row_cnt": 10,
-        "warm_p99_us": 5373.951,
-        "cold_us": 262275.733,
-        "target": "tidb-server",
-        "warm_p50_us": 4980.735,
-        "query_index": 40,
-        "warm_count": 3,
-        "warm_p95_us": 5373.951
-      },
-      "checksum_match": true,
-      "anydb": {
-        "warm_p99_us": 1815085.055,
-        "cold_us": 1798637.942,
-        "row_cnt": 10,
-        "checksum": "eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10",
-        "query_index": 40,
-        "warm_count": 3,
-        "warm_p50_us": 1803550.719,
-        "target": "anydbd",
-        "warm_p95_us": 1815085.055
-      },
-      "cold_ratio": 6.857813040598765,
-      "row_cnt_match": true,
-      "warm_p50_ratio": 362.10533565829144,
-      "highlight": false,
-      "warm_p99_ratio": 337.7561602255026,
-      "query_index": 40
-    },
-    {
-      "query_index": 41,
-      "cold_ratio": 0.9794019592173533,
-      "anydb": {
-        "checksum": "ae545a4375c18380840951f9cf278e8df59c5a102f6a3028136743de5dba2aaa/10",
-        "warm_p95_us": 188743.679,
-        "row_cnt": 10,
-        "target": "anydbd",
-        "query_index": 41,
-        "warm_p50_us": 163708.927,
-        "cold_us": 194115.62900000002,
-        "warm_p99_us": 188743.679,
-        "warm_count": 3
-      },
-      "warm_p50_ratio": 56.09545747514305,
-      "warm_p99_ratio": 51.029913858620645,
-      "highlight": false,
-      "checksum_match": false,
-      "row_cnt_match": true,
-      "tidb": {
-        "warm_count": 3,
-        "checksum": "6e62de656c429e2e35b376232203bc603ce34ee5f3369ba3666a0eebd804b1d5/10",
-        "target": "tidb-server",
-        "warm_p50_us": 2918.399,
-        "warm_p95_us": 3698.687,
-        "row_cnt": 10,
-        "cold_us": 198198.122,
-        "query_index": 41,
-        "warm_p99_us": 3698.687
-      }
-    },
-    {
-      "anydb": {
-        "query_index": 42,
-        "warm_p99_us": 171442.175,
-        "warm_p50_us": 166985.727,
-        "warm_count": 3,
-        "target": "anydbd",
-        "row_cnt": 0,
-        "warm_p95_us": 171442.175,
-        "checksum": "0000000000000000000000000000000000000000000000000000000000000000/0",
-        "cold_us": 175212.03499999997
-      },
-      "tidb": {
-        "warm_count": 3,
-        "warm_p95_us": 3024.895,
-        "warm_p99_us": 3024.895,
-        "row_cnt": 0,
-        "checksum": "0000000000000000000000000000000000000000000000000000000000000000/0",
-        "query_index": 42,
-        "target": "tidb-server",
-        "cold_us": 198789.818,
-        "warm_p50_us": 2652.159
-      },
-      "checksum_match": true,
-      "warm_p99_ratio": 56.677066476687614,
-      "query_index": 42,
-      "row_cnt_match": true,
-      "cold_ratio": 0.8813934071814482,
-      "warm_p50_ratio": 62.96218552507599,
-      "highlight": false
-    },
-    {
-      "cold_ratio": 3.4367188603273653,
-      "checksum_match": true,
-      "query_index": 43,
-      "tidb": {
-        "warm_p50_us": 12509.183,
-        "query_index": 43,
-        "warm_p99_us": 12525.567,
-        "row_cnt": 10,
-        "cold_us": 393403.076,
-        "target": "tidb-server",
-        "warm_count": 3,
-        "warm_p95_us": 12525.567,
-        "checksum": "36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10"
-      },
-      "warm_p50_ratio": 106.96006086088916,
-      "highlight": false,
-      "anydb": {
-        "warm_p95_us": 1410334.719,
-        "target": "anydbd",
-        "query_index": 43,
-        "cold_us": 1352015.771,
-        "row_cnt": 10,
-        "warm_p50_us": 1337982.975,
-        "warm_count": 3,
-        "warm_p99_us": 1410334.719,
-        "checksum": "36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10"
-      },
-      "row_cnt_match": true,
-      "warm_p99_ratio": 112.59647718941586
-    }
-  ],
   "environment": {
-    "generated_local": "2026-12-18T05:46:22+08:00",
+    "generated_local": "2026-12-19T11:21:59+08:00",
     "host_cpu": "AMD RYZEN AI MAX+ 395 (x86_64)",
     "host_memory_gib": 117.5,
-    "anydb_commit": "442740d7",
-    "anydb_binary": "target/release/anydbd",
-    "anydb_config": "/home/winix/.jcode/scratch/e2e/cb.nt",
-    "anydb_keyspace_prefix": "bench08c2b",
+    "anydb_commit": "fbac1993",
+    "anydb_binary": "anydb-perf/target/release/anydbd",
+    "anydb_config": "/home/winix/.jcode/scratch/e2e/perf2.nt",
+    "anydb_keyspace_prefix": "dbgcount",
     "anydb_worker_core_cnt": 8,
     "anydb_grpc_max_decode_byte": 536870912,
-    "anydb_cpu_limit": "unset (host process, worker_core_cnt=8)",
+    "anydb_cpu_limit": "control group 1 limit 600000 ms (temporary; raised from 1000 ms to avoid 57014 during ClickBench batch inserts)",
     "anydb_memory_limit": "unset",
     "tidb_image": "anydb/tidb:master-832275027ff7-nextgen",
     "tidb_digest": "sha256:4cc48b5634da66a2b40720bb828a709af868512d4e725042b68c3d6636a9658b",
@@ -1826,22 +39,1804 @@
       "tikv": "unset",
       "tidb": "unset"
     },
-    "bench_run_commit": "0b8be52",
-    "bench_report_commit": "a10099d",
-    "command": "cd bench && ./target/debug/analytic --skip-tpch --clickbench-rows 600000 --clickbench-warm 3 --clickbench-keep-data --out /home/winix/.jcode/scratch/bench/cb600-final3 --timeout 900",
+    "bench_run_commit": "d9f2b26",
+    "bench_report_commit": "d9f2b26",
+    "command": "cd bench-perf && ./target/release/analytic --skip-tpch --clickbench-rows 600000 --clickbench-warm 3 --clickbench-keep-data --out target/iter2-clickbench --timeout 900",
     "environment_warnings": [
       "PD master-9bb55e9acb1e-nextgen 未出现缺少 SetGCBarrier 等接口的告警；ClickBench 流程不调用 PD DDL/GC 屏障接口",
       "三个容器均未设置内存上限，仅 TiDB 设置 CPU 配额 8.0；anydbd 为宿主机进程，以 worker_core_cnt=8 对齐",
+      "dbgcount keyspace 的组 1 临时设置 cpu_group 限额 600000 ms，仅避免基准批量 INSERT 触发 57014；查询时延仍按墙钟计时",
       "5 个不稳定查询 Q18/Q19/Q26/Q41/Q42 按行数比较，其余 38 条严格 checksum 一致，diag_li 为空",
+      "ClickBench 由 anydb@fbac1993 执行；其后 bpchar 修复仅影响 char(n) 尾部填充，hits 表不存在多字符 bpchar 列，本报告结果不受影响",
       "报告未记录内存占用、TiKV 在飞 Region 请求数或下推命中率"
     ],
-    "verification": {
-      "test_sh": "first run failed idle_rss metering overhead 0.01040 > 0.01 under host load; rerun 65/65 passed, 0 skipped",
-      "clippy": "cargo +nightly clippy -p anydb_bench --tests --all-targets --all-features -- -D warnings -W clippy::absolute_paths passed with zero warnings",
-      "fmt_bench": "cargo +nightly fmt -- --check passed",
-      "fmt_all": "cargo +nightly fmt --all -- --check failed with 346 diff hunks, all in pre-existing anydb/ files outside allowed path; bench/ has no diff",
-      "cargo_test": "all-features run passed 39 tests then entered idle_dehydration_sequence (idle-mock 1M connections); still fully using one core with RSS about 1.45 GiB after 58m11s and no failure output, terminated to avoid blocking; rerun with -- --skip idle_dehydration_sequence passed 64 tests, 1 filtered, 0 failed",
-      "residual_check": "docker ps -a empty; lingering anydbd PID 1605300 (keyspace bench08c2b) terminated with SIGTERM; no matching processes or listened ports remain"
+    "verification": {}
+  },
+  "warm_cnt": 3,
+  "diag_li": [],
+  "generated_unix_s": 1797650519,
+  "row_cnt": 600000,
+  "row_li": [
+    {
+      "warm_p50_ratio": 121.70503170299665,
+      "checksum_match": true,
+      "warm_p99_ratio": 63.64838220782255,
+      "tidb": {
+        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
+        "warm_count": 3,
+        "target": "tidb-server",
+        "cold_us": 83625.557,
+        "warm_p95_us": 2050.047,
+        "warm_p50_us": 1061.887,
+        "row_cnt": 1,
+        "query_index": 1,
+        "warm_p99_us": 2050.047
+      },
+      "anydb": {
+        "cold_us": 161330.222,
+        "target": "anydbd",
+        "warm_count": 3,
+        "warm_p99_us": 130482.175,
+        "row_cnt": 1,
+        "query_index": 1,
+        "warm_p50_us": 129236.991,
+        "warm_p95_us": 130482.175,
+        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1"
+      },
+      "query_index": 1,
+      "highlight": false,
+      "row_cnt_match": true,
+      "cold_ratio": 1.929197577721366
+    },
+    {
+      "highlight": false,
+      "tidb": {
+        "query_index": 2,
+        "warm_p99_us": 2332.671,
+        "warm_count": 3,
+        "row_cnt": 1,
+        "target": "tidb-server",
+        "warm_p50_us": 2273.279,
+        "checksum": "90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
+        "cold_us": 155554.048,
+        "warm_p95_us": 2332.671
+      },
+      "checksum_match": true,
+      "warm_p50_ratio": 61.23245892827057,
+      "query_index": 2,
+      "row_cnt_match": true,
+      "warm_p99_ratio": 64.5057339847754,
+      "cold_ratio": 0.8840284182125558,
+      "anydb": {
+        "warm_p95_us": 150470.655,
+        "query_index": 2,
+        "target": "anydbd",
+        "cold_us": 137514.199,
+        "warm_p99_us": 150470.655,
+        "warm_count": 3,
+        "checksum": "90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
+        "row_cnt": 1,
+        "warm_p50_us": 139198.463
+      }
+    },
+    {
+      "cold_ratio": 1.010361760736251,
+      "highlight": false,
+      "query_index": 3,
+      "anydb": {
+        "target": "anydbd",
+        "warm_p95_us": 189399.039,
+        "warm_p99_us": 189399.039,
+        "query_index": 3,
+        "warm_count": 3,
+        "checksum": "3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1",
+        "cold_us": 181119.182,
+        "row_cnt": 1,
+        "warm_p50_us": 171835.391
+      },
+      "checksum_match": true,
+      "warm_p50_ratio": 80.75460918448533,
+      "tidb": {
+        "warm_p99_us": 2981.887,
+        "target": "tidb-server",
+        "checksum": "3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1",
+        "cold_us": 179261.715,
+        "warm_p50_us": 2127.871,
+        "row_cnt": 1,
+        "warm_p95_us": 2981.887,
+        "warm_count": 3,
+        "query_index": 3
+      },
+      "row_cnt_match": true,
+      "warm_p99_ratio": 63.516504481893506
+    },
+    {
+      "query_index": 4,
+      "highlight": false,
+      "checksum_match": true,
+      "anydb": {
+        "warm_p95_us": 157286.399,
+        "checksum": "dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1",
+        "warm_count": 3,
+        "cold_us": 139771.84100000001,
+        "query_index": 4,
+        "row_cnt": 1,
+        "warm_p50_us": 149815.295,
+        "target": "anydbd",
+        "warm_p99_us": 157286.399
+      },
+      "row_cnt_match": true,
+      "tidb": {
+        "warm_p95_us": 2344.959,
+        "target": "tidb-server",
+        "warm_p99_us": 2344.959,
+        "warm_count": 3,
+        "checksum": "dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1",
+        "warm_p50_us": 1544.191,
+        "query_index": 4,
+        "row_cnt": 1,
+        "cold_us": 92396.902
+      },
+      "warm_p99_ratio": 67.07426398499932,
+      "cold_ratio": 1.512732981025706,
+      "warm_p50_ratio": 97.01862981975675
+    },
+    {
+      "query_index": 5,
+      "highlight": false,
+      "checksum_match": true,
+      "warm_p50_ratio": 16.757896183136324,
+      "anydb": {
+        "row_cnt": 1,
+        "warm_p50_us": 182583.295,
+        "warm_count": 3,
+        "query_index": 5,
+        "warm_p95_us": 183238.655,
+        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
+        "target": "anydbd",
+        "cold_us": 184393.56300000002,
+        "warm_p99_us": 183238.655
+      },
+      "cold_ratio": 1.3267283578515634,
+      "warm_p99_ratio": 16.16185104827449,
+      "row_cnt_match": true,
+      "tidb": {
+        "query_index": 5,
+        "warm_p50_us": 10895.359,
+        "cold_us": 138983.66,
+        "target": "tidb-server",
+        "warm_count": 3,
+        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
+        "warm_p95_us": 11337.727,
+        "warm_p99_us": 11337.727,
+        "row_cnt": 1
+      }
+    },
+    {
+      "query_index": 6,
+      "highlight": false,
+      "checksum_match": true,
+      "row_cnt_match": true,
+      "anydb": {
+        "target": "anydbd",
+        "query_index": 6,
+        "cold_us": 267969.462,
+        "warm_p99_us": 256114.687,
+        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
+        "warm_count": 3,
+        "row_cnt": 1,
+        "warm_p95_us": 256114.687,
+        "warm_p50_us": 250478.591
+      },
+      "warm_p50_ratio": 12.655629727982767,
+      "cold_ratio": 1.205247553226064,
+      "tidb": {
+        "warm_p95_us": 26755.071,
+        "warm_count": 3,
+        "warm_p50_us": 19791.871,
+        "warm_p99_us": 26755.071,
+        "target": "tidb-server",
+        "row_cnt": 1,
+        "checksum": "cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
+        "query_index": 6,
+        "cold_us": 222335.62000000002
+      },
+      "warm_p99_ratio": 9.572566150170188
+    },
+    {
+      "row_cnt_match": true,
+      "cold_ratio": 1.6980691324359392,
+      "anydb": {
+        "warm_p99_us": 148635.647,
+        "warm_count": 3,
+        "checksum": "bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1",
+        "target": "anydbd",
+        "query_index": 7,
+        "row_cnt": 1,
+        "warm_p50_us": 136708.095,
+        "cold_us": 137532.367,
+        "warm_p95_us": 148635.647
+      },
+      "warm_p99_ratio": 67.51258835055793,
+      "query_index": 7,
+      "highlight": false,
+      "tidb": {
+        "query_index": 7,
+        "warm_p95_us": 2201.599,
+        "warm_count": 3,
+        "cold_us": 80993.385,
+        "row_cnt": 1,
+        "checksum": "bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1",
+        "warm_p99_us": 2201.599,
+        "warm_p50_us": 1579.007,
+        "target": "tidb-server"
+      },
+      "warm_p50_ratio": 86.57852371775425,
+      "checksum_match": true
+    },
+    {
+      "query_index": 8,
+      "highlight": false,
+      "checksum_match": true,
+      "anydb": {
+        "warm_p95_us": 152043.519,
+        "target": "anydbd",
+        "query_index": 8,
+        "warm_p50_us": 149422.079,
+        "row_cnt": 1094,
+        "checksum": "f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094",
+        "cold_us": 147545.424,
+        "warm_p99_us": 152043.519,
+        "warm_count": 3
+      },
+      "cold_ratio": 0.9240238284171497,
+      "warm_p99_ratio": 30.45119539805845,
+      "warm_p50_ratio": 41.501717733918866,
+      "row_cnt_match": true,
+      "tidb": {
+        "warm_count": 3,
+        "target": "tidb-server",
+        "cold_us": 159677.077,
+        "warm_p95_us": 4993.023,
+        "row_cnt": 1094,
+        "warm_p50_us": 3600.383,
+        "checksum": "f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094",
+        "query_index": 8,
+        "warm_p99_us": 4993.023
+      }
+    },
+    {
+      "cold_ratio": 0.9956465747982162,
+      "anydb": {
+        "target": "anydbd",
+        "row_cnt": 10,
+        "warm_count": 3,
+        "warm_p95_us": 257687.551,
+        "query_index": 9,
+        "warm_p50_us": 242221.055,
+        "warm_p99_us": 257687.551,
+        "cold_us": 236913.982,
+        "checksum": "3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10"
+      },
+      "warm_p50_ratio": 18.218115897609852,
+      "query_index": 9,
+      "tidb": {
+        "checksum": "3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10",
+        "warm_p50_us": 13295.615,
+        "warm_p99_us": 19283.967,
+        "warm_count": 3,
+        "target": "tidb-server",
+        "query_index": 9,
+        "cold_us": 237949.87900000002,
+        "row_cnt": 10,
+        "warm_p95_us": 19283.967
+      },
+      "warm_p99_ratio": 13.362787387055786,
+      "highlight": false,
+      "checksum_match": true,
+      "row_cnt_match": true
+    },
+    {
+      "tidb": {
+        "warm_p99_us": 33587.199,
+        "query_index": 10,
+        "warm_count": 3,
+        "checksum": "8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10",
+        "warm_p95_us": 33587.199,
+        "target": "tidb-server",
+        "row_cnt": 10,
+        "cold_us": 248031.49399999998,
+        "warm_p50_us": 27295.743
+      },
+      "anydb": {
+        "target": "anydbd",
+        "query_index": 10,
+        "warm_p99_us": 402128.895,
+        "warm_p50_us": 392691.711,
+        "warm_count": 3,
+        "cold_us": 401156.593,
+        "warm_p95_us": 402128.895,
+        "row_cnt": 10,
+        "checksum": "8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10"
+      },
+      "cold_ratio": 1.6173615153888483,
+      "highlight": false,
+      "query_index": 10,
+      "row_cnt_match": true,
+      "warm_p99_ratio": 11.972683253521677,
+      "checksum_match": true,
+      "warm_p50_ratio": 14.3865551122752
+    },
+    {
+      "warm_p50_ratio": 34.42911171938652,
+      "cold_ratio": 1.8051356278329322,
+      "query_index": 11,
+      "checksum_match": true,
+      "highlight": false,
+      "anydb": {
+        "warm_p50_us": 449576.959,
+        "checksum": "7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
+        "warm_count": 3,
+        "row_cnt": 10,
+        "query_index": 11,
+        "warm_p95_us": 485752.831,
+        "cold_us": 455943.37899999996,
+        "warm_p99_us": 485752.831,
+        "target": "anydbd"
+      },
+      "warm_p99_ratio": 30.963970578439298,
+      "tidb": {
+        "checksum": "7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
+        "warm_p99_us": 15687.679,
+        "target": "tidb-server",
+        "row_cnt": 10,
+        "cold_us": 252581.23100000003,
+        "warm_count": 3,
+        "query_index": 11,
+        "warm_p50_us": 13058.047,
+        "warm_p95_us": 15687.679
+      },
+      "row_cnt_match": true
+    },
+    {
+      "anydb": {
+        "warm_p95_us": 546832.383,
+        "checksum": "5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10",
+        "warm_p99_us": 546832.383,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "query_index": 12,
+        "warm_p50_us": 544735.231,
+        "target": "anydbd",
+        "cold_us": 503534.90499999997
+      },
+      "row_cnt_match": true,
+      "highlight": false,
+      "warm_p50_ratio": 23.430585883759207,
+      "checksum_match": true,
+      "tidb": {
+        "warm_p50_us": 23248.895,
+        "checksum": "5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10",
+        "row_cnt": 10,
+        "target": "tidb-server",
+        "warm_p95_us": 23265.279,
+        "warm_p99_us": 23265.279,
+        "cold_us": 294622.05000000005,
+        "query_index": 12,
+        "warm_count": 3
+      },
+      "cold_ratio": 1.709087642964944,
+      "warm_p99_ratio": 23.504226319400686,
+      "query_index": 12
+    },
+    {
+      "warm_p50_ratio": 61.71067539259497,
+      "anydb": {
+        "checksum": "ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10",
+        "target": "anydbd",
+        "warm_p50_us": 158990.335,
+        "warm_count": 3,
+        "warm_p95_us": 182845.439,
+        "row_cnt": 10,
+        "cold_us": 162913.337,
+        "query_index": 13,
+        "warm_p99_us": 182845.439
+      },
+      "tidb": {
+        "cold_us": 189009.35499999998,
+        "checksum": "ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10",
+        "warm_count": 3,
+        "target": "tidb-server",
+        "query_index": 13,
+        "warm_p95_us": 3457.023,
+        "row_cnt": 10,
+        "warm_p99_us": 3457.023,
+        "warm_p50_us": 2576.383
+      },
+      "query_index": 13,
+      "checksum_match": true,
+      "row_cnt_match": true,
+      "cold_ratio": 0.8619326646556729,
+      "highlight": false,
+      "warm_p99_ratio": 52.891010270975926
+    },
+    {
+      "highlight": false,
+      "cold_ratio": 1.6883907584715465,
+      "anydb": {
+        "warm_p50_us": 468189.183,
+        "warm_p95_us": 494141.439,
+        "query_index": 14,
+        "warm_p99_us": 494141.439,
+        "checksum": "20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10",
+        "warm_count": 3,
+        "target": "anydbd",
+        "cold_us": 475297.73600000003,
+        "row_cnt": 10
+      },
+      "tidb": {
+        "warm_p99_us": 21659.647,
+        "checksum": "20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10",
+        "warm_count": 3,
+        "warm_p95_us": 21659.647,
+        "query_index": 14,
+        "cold_us": 281509.321,
+        "row_cnt": 10,
+        "target": "tidb-server",
+        "warm_p50_us": 15777.791
+      },
+      "checksum_match": true,
+      "warm_p50_ratio": 29.673937435221447,
+      "row_cnt_match": true,
+      "query_index": 14,
+      "warm_p99_ratio": 22.813919312720103
+    },
+    {
+      "query_index": 15,
+      "highlight": false,
+      "tidb": {
+        "warm_p50_us": 2910.207,
+        "warm_p95_us": 3796.991,
+        "checksum": "aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10",
+        "cold_us": 197687.185,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "target": "tidb-server",
+        "warm_p99_us": 3796.991,
+        "query_index": 15
+      },
+      "row_cnt_match": true,
+      "checksum_match": true,
+      "warm_p99_ratio": 55.991384493668804,
+      "warm_p50_ratio": 64.00002164794464,
+      "anydb": {
+        "query_index": 15,
+        "warm_p99_us": 212598.783,
+        "warm_p95_us": 212598.783,
+        "target": "anydbd",
+        "warm_count": 3,
+        "row_cnt": 10,
+        "checksum": "aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10",
+        "cold_us": 189954.11800000002,
+        "warm_p50_us": 186253.311
+      },
+      "cold_ratio": 0.9608823050416749
+    },
+    {
+      "tidb": {
+        "row_cnt": 10,
+        "checksum": "7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
+        "target": "tidb-server",
+        "warm_count": 3,
+        "query_index": 16,
+        "warm_p50_us": 3184.639,
+        "warm_p95_us": 3352.575,
+        "cold_us": 95114.536,
+        "warm_p99_us": 3352.575
+      },
+      "cold_ratio": 1.794125242854573,
+      "row_cnt_match": true,
+      "warm_p50_ratio": 44.1620714310162,
+      "warm_p99_ratio": 44.882114494082906,
+      "query_index": 16,
+      "highlight": false,
+      "checksum_match": true,
+      "anydb": {
+        "checksum": "7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
+        "warm_p99_us": 150470.655,
+        "query_index": 16,
+        "target": "anydbd",
+        "warm_count": 3,
+        "row_cnt": 10,
+        "cold_us": 170647.39,
+        "warm_p95_us": 150470.655,
+        "warm_p50_us": 140640.255
+      }
+    },
+    {
+      "warm_p99_ratio": 50.269382632488515,
+      "checksum_match": true,
+      "warm_p50_ratio": 79.72277108955461,
+      "cold_ratio": 0.8719882532701352,
+      "query_index": 17,
+      "anydb": {
+        "checksum": "7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10",
+        "warm_count": 3,
+        "target": "anydbd",
+        "warm_p50_us": 160169.983,
+        "row_cnt": 10,
+        "warm_p99_us": 172752.895,
+        "query_index": 17,
+        "cold_us": 166250.34699999998,
+        "warm_p95_us": 172752.895
+      },
+      "highlight": false,
+      "tidb": {
+        "warm_p50_us": 2009.087,
+        "warm_p99_us": 3436.543,
+        "warm_count": 3,
+        "checksum": "7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10",
+        "warm_p95_us": 3436.543,
+        "query_index": 17,
+        "row_cnt": 10,
+        "target": "tidb-server",
+        "cold_us": 190656.636
+      },
+      "row_cnt_match": true
+    },
+    {
+      "checksum_match": false,
+      "highlight": false,
+      "warm_p50_ratio": 65.50191634752183,
+      "row_cnt_match": true,
+      "anydb": {
+        "checksum": "3ae8f9f42d54a61d241976cb1a13d8b0c1b24f5699e09a005cc07d2578a098c0/10",
+        "query_index": 18,
+        "warm_p50_us": 177209.343,
+        "warm_p95_us": 191627.263,
+        "cold_us": 232782.959,
+        "target": "anydbd",
+        "row_cnt": 10,
+        "warm_p99_us": 191627.263,
+        "warm_count": 3
+      },
+      "cold_ratio": 64.41982189161291,
+      "query_index": 18,
+      "tidb": {
+        "cold_us": 3613.53,
+        "target": "tidb-server",
+        "query_index": 18,
+        "checksum": "1e6ce9b243cf734619df93196ee0ae5517e418b790c79d46e38c3042c92fa2ab/10",
+        "row_cnt": 10,
+        "warm_p50_us": 2705.407,
+        "warm_p95_us": 2961.407,
+        "warm_count": 3,
+        "warm_p99_us": 2961.407
+      },
+      "warm_p99_ratio": 64.7081819554016
+    },
+    {
+      "highlight": false,
+      "row_cnt_match": true,
+      "checksum_match": false,
+      "cold_ratio": 3.0121073256942044,
+      "anydb": {
+        "row_cnt": 10,
+        "cold_us": 811083.676,
+        "warm_p99_us": 870318.079,
+        "warm_count": 3,
+        "query_index": 19,
+        "warm_p95_us": 870318.079,
+        "warm_p50_us": 857210.879,
+        "checksum": "cac1792ed9ae5f82e98462ed6ebdb0b6d60ef84d23cff7feefcce7fe9b60139c/10",
+        "target": "anydbd"
+      },
+      "warm_p99_ratio": 27.297020352026077,
+      "tidb": {
+        "row_cnt": 10,
+        "warm_p99_us": 31883.263,
+        "query_index": 19,
+        "cold_us": 269274.49399999995,
+        "warm_p50_us": 30752.767,
+        "warm_p95_us": 31883.263,
+        "checksum": "c5b01b5161184b0d88bf9f1e12db5aa573cd260088cc6a713d008bdd7d248331/10",
+        "target": "tidb-server",
+        "warm_count": 3
+      },
+      "query_index": 19,
+      "warm_p50_ratio": 27.87426832193669
+    },
+    {
+      "cold_ratio": 1.5898992354286396,
+      "anydb": {
+        "row_cnt": 1,
+        "target": "anydbd",
+        "warm_p99_us": 190185.471,
+        "query_index": 20,
+        "warm_p50_us": 163839.999,
+        "warm_count": 3,
+        "cold_us": 161439.874,
+        "warm_p95_us": 190185.471,
+        "checksum": "cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1"
+      },
+      "warm_p50_ratio": 162.35429484784737,
+      "row_cnt_match": true,
+      "query_index": 20,
+      "warm_p99_ratio": 120.83807223771466,
+      "tidb": {
+        "warm_p95_us": 1573.887,
+        "row_cnt": 1,
+        "warm_p99_us": 1573.887,
+        "warm_count": 3,
+        "target": "tidb-server",
+        "query_index": 20,
+        "cold_us": 101540.947,
+        "warm_p50_us": 1009.151,
+        "checksum": "cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1"
+      },
+      "highlight": false,
+      "checksum_match": true
+    },
+    {
+      "cold_ratio": 0.9906504860556941,
+      "query_index": 21,
+      "highlight": false,
+      "anydb": {
+        "target": "anydbd",
+        "row_cnt": 1,
+        "warm_p50_us": 176160.767,
+        "warm_p95_us": 181796.863,
+        "cold_us": 222963.045,
+        "warm_p99_us": 181796.863,
+        "warm_count": 3,
+        "query_index": 21,
+        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1"
+      },
+      "tidb": {
+        "warm_p50_us": 2072.575,
+        "cold_us": 225067.315,
+        "target": "tidb-server",
+        "query_index": 21,
+        "warm_p95_us": 3264.511,
+        "warm_p99_us": 3264.511,
+        "warm_count": 3,
+        "row_cnt": 1,
+        "checksum": "805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1"
+      },
+      "checksum_match": true,
+      "row_cnt_match": true,
+      "warm_p50_ratio": 84.99608795821624,
+      "warm_p99_ratio": 55.688849876750304
+    },
+    {
+      "anydb": {
+        "row_cnt": 10,
+        "warm_count": 3,
+        "warm_p95_us": 240648.191,
+        "warm_p99_us": 240648.191,
+        "warm_p50_us": 233570.303,
+        "query_index": 22,
+        "target": "anydbd",
+        "cold_us": 218870.99099999998,
+        "checksum": "f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10"
+      },
+      "checksum_match": true,
+      "tidb": {
+        "checksum": "f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10",
+        "query_index": 22,
+        "target": "tidb-server",
+        "warm_p99_us": 4984.831,
+        "row_cnt": 10,
+        "warm_p50_us": 2842.623,
+        "warm_count": 3,
+        "cold_us": 224597.79799999998,
+        "warm_p95_us": 4984.831
+      },
+      "query_index": 22,
+      "cold_ratio": 0.9745019450279739,
+      "warm_p50_ratio": 82.16717552767287,
+      "highlight": false,
+      "row_cnt_match": true,
+      "warm_p99_ratio": 48.276098226800464
+    },
+    {
+      "cold_ratio": 2.100672446980231,
+      "checksum_match": true,
+      "warm_p50_ratio": 31.4168579016687,
+      "anydb": {
+        "query_index": 23,
+        "cold_us": 664755.775,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "target": "anydbd",
+        "warm_p50_us": 677904.383,
+        "warm_p95_us": 692584.447,
+        "warm_p99_us": 692584.447,
+        "checksum": "9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10"
+      },
+      "row_cnt_match": true,
+      "highlight": false,
+      "warm_p99_ratio": 24.533953242251023,
+      "tidb": {
+        "query_index": 23,
+        "checksum": "9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10",
+        "warm_p50_us": 21577.727,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "warm_p95_us": 28229.631,
+        "cold_us": 316449.038,
+        "warm_p99_us": 28229.631,
+        "target": "tidb-server"
+      },
+      "query_index": 23
+    },
+    {
+      "highlight": true,
+      "query_index": 24,
+      "checksum_match": true,
+      "anydb": {
+        "warm_p50_us": 619184.127,
+        "warm_p95_us": 646971.391,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "query_index": 24,
+        "target": "anydbd",
+        "checksum": "4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10",
+        "warm_p99_us": 646971.391,
+        "cold_us": 703634.486
+      },
+      "row_cnt_match": true,
+      "tidb": {
+        "warm_p50_us": 2543.615,
+        "cold_us": 660483.2880000001,
+        "target": "tidb-server",
+        "warm_p95_us": 2766.847,
+        "warm_count": 3,
+        "query_index": 24,
+        "checksum": "4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10",
+        "row_cnt": 10,
+        "warm_p99_us": 2766.847
+      },
+      "cold_ratio": 1.0653327628177627,
+      "warm_p99_ratio": 233.8298398863399,
+      "warm_p50_ratio": 243.42682638685494
+    },
+    {
+      "query_index": 25,
+      "cold_ratio": 0.774473757739547,
+      "tidb": {
+        "warm_p50_us": 1716.223,
+        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+        "row_cnt": 10,
+        "cold_us": 268698.061,
+        "warm_p95_us": 2332.671,
+        "query_index": 25,
+        "warm_p99_us": 2332.671,
+        "warm_count": 3,
+        "target": "tidb-server"
+      },
+      "highlight": false,
+      "anydb": {
+        "warm_p99_us": 186646.527,
+        "row_cnt": 10,
+        "query_index": 25,
+        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+        "cold_us": 208099.597,
+        "warm_count": 3,
+        "target": "anydbd",
+        "warm_p50_us": 183631.871,
+        "warm_p95_us": 186646.527
+      },
+      "warm_p99_ratio": 80.01408128278699,
+      "warm_p50_ratio": 106.9976751272999,
+      "row_cnt_match": true,
+      "checksum_match": true
+    },
+    {
+      "checksum_match": true,
+      "tidb": {
+        "warm_p99_us": 2073.599,
+        "checksum": "7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10",
+        "row_cnt": 10,
+        "warm_p50_us": 1787.903,
+        "cold_us": 213541.88700000002,
+        "query_index": 26,
+        "target": "tidb-server",
+        "warm_p95_us": 2073.599,
+        "warm_count": 3
+      },
+      "highlight": false,
+      "anydb": {
+        "warm_count": 3,
+        "row_cnt": 10,
+        "warm_p50_us": 186908.671,
+        "warm_p95_us": 223477.759,
+        "target": "anydbd",
+        "query_index": 26,
+        "cold_us": 194195.83200000002,
+        "checksum": "7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10",
+        "warm_p99_us": 223477.759
+      },
+      "cold_ratio": 0.9094039334774634,
+      "warm_p50_ratio": 104.54072228750665,
+      "warm_p99_ratio": 107.77289099772905,
+      "query_index": 26,
+      "row_cnt_match": true
+    },
+    {
+      "anydb": {
+        "warm_p99_us": 224788.479,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "query_index": 27,
+        "warm_p50_us": 180879.359,
+        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+        "cold_us": 171950.307,
+        "warm_p95_us": 224788.479,
+        "target": "anydbd"
+      },
+      "warm_p99_ratio": 100.32911197490215,
+      "query_index": 27,
+      "checksum_match": true,
+      "cold_ratio": 0.7559009060389245,
+      "tidb": {
+        "query_index": 27,
+        "warm_p95_us": 2240.511,
+        "cold_us": 227477.313,
+        "warm_p99_us": 2240.511,
+        "checksum": "d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+        "target": "tidb-server",
+        "row_cnt": 10,
+        "warm_p50_us": 2016.255,
+        "warm_count": 3
+      },
+      "row_cnt_match": true,
+      "highlight": false,
+      "warm_p50_ratio": 89.71055694840186
+    },
+    {
+      "highlight": false,
+      "tidb": {
+        "warm_p95_us": 2742.271,
+        "target": "tidb-server",
+        "warm_count": 3,
+        "checksum": "e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1",
+        "warm_p50_us": 2205.695,
+        "cold_us": 189134.697,
+        "warm_p99_us": 2742.271,
+        "query_index": 28,
+        "row_cnt": 1
+      },
+      "warm_p50_ratio": 82.59985129403657,
+      "cold_ratio": 1.1239154230913009,
+      "query_index": 28,
+      "warm_p99_ratio": 74.65872738325278,
+      "row_cnt_match": true,
+      "anydb": {
+        "warm_p99_us": 204734.463,
+        "warm_count": 3,
+        "query_index": 28,
+        "target": "anydbd",
+        "warm_p50_us": 182190.079,
+        "row_cnt": 1,
+        "checksum": "e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1",
+        "cold_us": 212571.403,
+        "warm_p95_us": 204734.463
+      },
+      "checksum_match": true
+    },
+    {
+      "highlight": true,
+      "checksum_match": true,
+      "cold_ratio": 14.787125551383806,
+      "query_index": 29,
+      "warm_p50_ratio": 1853.2132483564446,
+      "tidb": {
+        "row_cnt": 1,
+        "query_index": 29,
+        "warm_p95_us": 3694.591,
+        "checksum": "61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1",
+        "target": "tidb-server",
+        "warm_p99_us": 3694.591,
+        "cold_us": 286674.18,
+        "warm_p50_us": 2303.999,
+        "warm_count": 3
+      },
+      "row_cnt_match": true,
+      "anydb": {
+        "row_cnt": 1,
+        "warm_p95_us": 4320133.119,
+        "target": "anydbd",
+        "warm_p50_us": 4269801.471,
+        "warm_count": 3,
+        "query_index": 29,
+        "warm_p99_us": 4320133.119,
+        "checksum": "61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1",
+        "cold_us": 4239087.092
+      },
+      "warm_p99_ratio": 1169.312954803387
+    },
+    {
+      "query_index": 30,
+      "highlight": false,
+      "checksum_match": true,
+      "warm_p99_ratio": 248.20224261316267,
+      "tidb": {
+        "target": "tidb-server",
+        "warm_count": 3,
+        "warm_p99_us": 6320.127,
+        "warm_p95_us": 6320.127,
+        "checksum": "5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
+        "warm_p50_us": 4845.567,
+        "query_index": 30,
+        "cold_us": 1631241.358,
+        "row_cnt": 1
+      },
+      "row_cnt_match": true,
+      "anydb": {
+        "checksum": "5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
+        "cold_us": 1379923.084,
+        "row_cnt": 1,
+        "warm_p50_us": 1382023.167,
+        "query_index": 30,
+        "target": "anydbd",
+        "warm_p95_us": 1568669.695,
+        "warm_count": 3,
+        "warm_p99_us": 1568669.695
+      },
+      "cold_ratio": 0.8459343414955275,
+      "warm_p50_ratio": 285.2139217144247
+    },
+    {
+      "highlight": false,
+      "query_index": 31,
+      "cold_ratio": 1.0227950061378182,
+      "tidb": {
+        "warm_p99_us": 4141.055,
+        "query_index": 31,
+        "cold_us": 256450.249,
+        "warm_p50_us": 3651.583,
+        "warm_p95_us": 4141.055,
+        "warm_count": 3,
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "row_cnt": 10,
+        "target": "tidb-server"
+      },
+      "warm_p99_ratio": 67.22850264002773,
+      "row_cnt_match": true,
+      "anydb": {
+        "cold_us": 262296.034,
+        "query_index": 31,
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "warm_p99_us": 278396.927,
+        "row_cnt": 10,
+        "warm_p50_us": 266338.303,
+        "warm_p95_us": 278396.927,
+        "warm_count": 3,
+        "target": "anydbd"
+      },
+      "warm_p50_ratio": 72.9377650733942,
+      "checksum_match": true
+    },
+    {
+      "anydb": {
+        "warm_p50_us": 241303.551,
+        "warm_count": 3,
+        "query_index": 32,
+        "cold_us": 241304.488,
+        "target": "anydbd",
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "warm_p95_us": 264765.439,
+        "warm_p99_us": 264765.439,
+        "row_cnt": 10
+      },
+      "warm_p50_ratio": 71.14977913817744,
+      "tidb": {
+        "warm_p99_us": 3979.263,
+        "query_index": 32,
+        "warm_count": 3,
+        "target": "tidb-server",
+        "warm_p95_us": 3979.263,
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "warm_p50_us": 3391.487,
+        "row_cnt": 10,
+        "cold_us": 252698.60700000002
+      },
+      "checksum_match": true,
+      "highlight": false,
+      "query_index": 32,
+      "cold_ratio": 0.9549102421447064,
+      "warm_p99_ratio": 66.53630056621039,
+      "row_cnt_match": true
+    },
+    {
+      "anydb": {
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "row_cnt": 10,
+        "warm_p95_us": 235143.167,
+        "target": "anydbd",
+        "warm_count": 3,
+        "cold_us": 213523.168,
+        "warm_p50_us": 192151.551,
+        "warm_p99_us": 235143.167,
+        "query_index": 33
+      },
+      "checksum_match": true,
+      "cold_ratio": 1.0242830930633924,
+      "query_index": 33,
+      "warm_p50_ratio": 53.33941191378822,
+      "row_cnt_match": true,
+      "highlight": false,
+      "tidb": {
+        "checksum": "a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+        "cold_us": 208461.088,
+        "query_index": 33,
+        "warm_p50_us": 3602.431,
+        "warm_p99_us": 4190.207,
+        "warm_p95_us": 4190.207,
+        "warm_count": 3,
+        "row_cnt": 10,
+        "target": "tidb-server"
+      },
+      "warm_p99_ratio": 56.11731520662344
+    },
+    {
+      "highlight": false,
+      "anydb": {
+        "cold_us": 162132.782,
+        "query_index": 34,
+        "warm_count": 3,
+        "warm_p99_us": 188612.607,
+        "warm_p95_us": 188612.607,
+        "warm_p50_us": 171311.103,
+        "row_cnt": 10,
+        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+        "target": "anydbd"
+      },
+      "query_index": 34,
+      "cold_ratio": 0.9555544890661553,
+      "row_cnt_match": true,
+      "checksum_match": true,
+      "warm_p50_ratio": 57.058681700138585,
+      "warm_p99_ratio": 47.76764669904823,
+      "tidb": {
+        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+        "cold_us": 169674.03100000002,
+        "query_index": 34,
+        "warm_p99_us": 3948.543,
+        "target": "tidb-server",
+        "warm_p50_us": 3002.367,
+        "warm_p95_us": 3948.543,
+        "warm_count": 3,
+        "row_cnt": 10
+      }
+    },
+    {
+      "highlight": false,
+      "anydb": {
+        "warm_p50_us": 173932.543,
+        "cold_us": 203663.15099999998,
+        "row_cnt": 10,
+        "target": "anydbd",
+        "checksum": "5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
+        "warm_p99_us": 180092.927,
+        "warm_count": 3,
+        "query_index": 35,
+        "warm_p95_us": 180092.927
+      },
+      "checksum_match": true,
+      "warm_p99_ratio": 53.42407387466119,
+      "tidb": {
+        "warm_p99_us": 3371.007,
+        "checksum": "5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
+        "warm_p95_us": 3371.007,
+        "warm_count": 3,
+        "cold_us": 3842.26,
+        "warm_p50_us": 2770.943,
+        "target": "tidb-server",
+        "row_cnt": 10,
+        "query_index": 35
+      },
+      "cold_ratio": 53.0060826180425,
+      "row_cnt_match": true,
+      "warm_p50_ratio": 62.770162720777726,
+      "query_index": 35
+    },
+    {
+      "query_index": 36,
+      "highlight": false,
+      "tidb": {
+        "warm_p50_us": 3115.007,
+        "row_cnt": 10,
+        "cold_us": 220594.014,
+        "warm_p95_us": 4227.071,
+        "query_index": 36,
+        "target": "tidb-server",
+        "warm_p99_us": 4227.071,
+        "warm_count": 3,
+        "checksum": "2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10"
+      },
+      "anydb": {
+        "checksum": "2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10",
+        "warm_p95_us": 547880.959,
+        "warm_p50_us": 520093.695,
+        "row_cnt": 10,
+        "cold_us": 523005.90400000004,
+        "warm_count": 3,
+        "target": "anydbd",
+        "warm_p99_us": 547880.959,
+        "query_index": 36
+      },
+      "row_cnt_match": true,
+      "cold_ratio": 2.3708979881929166,
+      "checksum_match": true,
+      "warm_p50_ratio": 166.96389285802567,
+      "warm_p99_ratio": 129.6124335266666
+    },
+    {
+      "highlight": false,
+      "row_cnt_match": true,
+      "warm_p99_ratio": 51.9822695385344,
+      "query_index": 37,
+      "checksum_match": true,
+      "anydb": {
+        "warm_count": 3,
+        "warm_p99_us": 216006.655,
+        "warm_p50_us": 212598.783,
+        "warm_p95_us": 216006.655,
+        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+        "query_index": 37,
+        "target": "anydbd",
+        "cold_us": 197785.31,
+        "row_cnt": 10
+      },
+      "cold_ratio": 0.8283515469453981,
+      "tidb": {
+        "checksum": "b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+        "cold_us": 238769.772,
+        "row_cnt": 10,
+        "target": "tidb-server",
+        "query_index": 37,
+        "warm_count": 3,
+        "warm_p50_us": 3317.759,
+        "warm_p99_us": 4155.391,
+        "warm_p95_us": 4155.391
+      },
+      "warm_p50_ratio": 64.07903135821499
+    },
+    {
+      "highlight": false,
+      "warm_p99_ratio": 54.428585986705784,
+      "anydb": {
+        "cold_us": 233447.194,
+        "warm_p95_us": 199753.727,
+        "query_index": 38,
+        "warm_p50_us": 194772.991,
+        "warm_count": 3,
+        "target": "anydbd",
+        "row_cnt": 10,
+        "warm_p99_us": 199753.727,
+        "checksum": "7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10"
+      },
+      "row_cnt_match": true,
+      "cold_ratio": 1.1170039023881977,
+      "checksum_match": true,
+      "tidb": {
+        "target": "tidb-server",
+        "query_index": 38,
+        "row_cnt": 10,
+        "warm_count": 3,
+        "warm_p50_us": 3387.391,
+        "checksum": "7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10",
+        "warm_p95_us": 3670.015,
+        "warm_p99_us": 3670.015,
+        "cold_us": 208994.07200000001
+      },
+      "warm_p50_ratio": 57.4994120844036,
+      "query_index": 38
+    },
+    {
+      "warm_p99_ratio": 74.84954670434855,
+      "cold_ratio": 1.170565455390463,
+      "row_cnt_match": true,
+      "anydb": {
+        "query_index": 39,
+        "warm_p99_us": 241434.623,
+        "warm_p50_us": 240648.191,
+        "warm_count": 3,
+        "target": "anydbd",
+        "cold_us": 246016.563,
+        "warm_p95_us": 241434.623,
+        "row_cnt": 10,
+        "checksum": "2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10"
+      },
+      "query_index": 39,
+      "highlight": false,
+      "checksum_match": true,
+      "tidb": {
+        "warm_count": 3,
+        "target": "tidb-server",
+        "query_index": 39,
+        "row_cnt": 10,
+        "checksum": "2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10",
+        "warm_p95_us": 3225.599,
+        "warm_p99_us": 3225.599,
+        "cold_us": 210168.993,
+        "warm_p50_us": 2842.623
+      },
+      "warm_p50_ratio": 84.65708994826257
+    },
+    {
+      "warm_p99_ratio": 50.083671652184904,
+      "warm_p50_ratio": 62.95618259533246,
+      "query_index": 40,
+      "highlight": false,
+      "checksum_match": true,
+      "row_cnt_match": true,
+      "tidb": {
+        "checksum": "eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10",
+        "cold_us": 241943.124,
+        "query_index": 40,
+        "warm_p50_us": 4018.175,
+        "warm_p95_us": 5189.631,
+        "warm_count": 3,
+        "target": "tidb-server",
+        "row_cnt": 10,
+        "warm_p99_us": 5189.631
+      },
+      "cold_ratio": 1.0625514738744963,
+      "anydb": {
+        "row_cnt": 10,
+        "checksum": "eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10",
+        "query_index": 40,
+        "target": "anydbd",
+        "warm_p50_us": 252968.959,
+        "warm_p99_us": 259915.775,
+        "warm_count": 3,
+        "cold_us": 257077.02300000002,
+        "warm_p95_us": 259915.775
+      }
+    },
+    {
+      "warm_p99_ratio": 52.77799238912199,
+      "checksum_match": false,
+      "row_cnt_match": true,
+      "query_index": 41,
+      "tidb": {
+        "target": "tidb-server",
+        "warm_count": 3,
+        "warm_p50_us": 2222.079,
+        "checksum": "eff53ad031f78c450da334f4a27804e13d9c895dd67aba8ebcea27a315ba37a8/10",
+        "query_index": 41,
+        "cold_us": 190528.369,
+        "warm_p95_us": 3422.207,
+        "warm_p99_us": 3422.207,
+        "row_cnt": 10
+      },
+      "warm_p50_ratio": 80.92906822844732,
+      "highlight": false,
+      "anydb": {
+        "warm_p50_us": 179830.783,
+        "query_index": 41,
+        "warm_p95_us": 180617.215,
+        "row_cnt": 10,
+        "warm_p99_us": 180617.215,
+        "checksum": "543087135dfc1ee5592a5ba9ea473db804e82b770c48c2f87e9e59a5eae26926/10",
+        "warm_count": 3,
+        "cold_us": 197210.747,
+        "target": "anydbd"
+      },
+      "cold_ratio": 1.0350728767325983
+    },
+    {
+      "query_index": 42,
+      "warm_p50_ratio": 66.23870497588231,
+      "warm_p99_ratio": 47.41500121735595,
+      "checksum_match": true,
+      "highlight": false,
+      "row_cnt_match": true,
+      "anydb": {
+        "warm_p50_us": 197787.647,
+        "query_index": 42,
+        "row_cnt": 0,
+        "warm_p95_us": 212467.711,
+        "warm_count": 3,
+        "cold_us": 183747.192,
+        "warm_p99_us": 212467.711,
+        "target": "anydbd",
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000/0"
+      },
+      "tidb": {
+        "checksum": "0000000000000000000000000000000000000000000000000000000000000000/0",
+        "warm_count": 3,
+        "warm_p50_us": 2985.983,
+        "query_index": 42,
+        "cold_us": 196497.19199999998,
+        "target": "tidb-server",
+        "warm_p95_us": 4481.023,
+        "warm_p99_us": 4481.023,
+        "row_cnt": 0
+      },
+      "cold_ratio": 0.9351135765848503
+    },
+    {
+      "checksum_match": true,
+      "cold_ratio": 2.9594172418134135,
+      "anydb": {
+        "target": "anydbd",
+        "warm_count": 3,
+        "query_index": 43,
+        "cold_us": 1152360.318,
+        "row_cnt": 10,
+        "warm_p99_us": 1239416.831,
+        "warm_p95_us": 1239416.831,
+        "checksum": "36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10",
+        "warm_p50_us": 1203765.247
+      },
+      "query_index": 43,
+      "highlight": false,
+      "tidb": {
+        "cold_us": 389387.58,
+        "checksum": "36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10",
+        "query_index": 43,
+        "warm_p99_us": 12992.511,
+        "target": "tidb-server",
+        "warm_p50_us": 12943.359,
+        "warm_p95_us": 12992.511,
+        "row_cnt": 10,
+        "warm_count": 3
+      },
+      "row_cnt_match": true,
+      "warm_p50_ratio": 93.00253875365738,
+      "warm_p99_ratio": 95.39471092231517
     }
-  }
+  ],
+  "chunk_row_cnt": 1000,
+  "check_li": [
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q1: anydbd 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1, tidb-server 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1"
+    },
+    {
+      "detail": "Q1: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q2: anydbd 1 rows 90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1, tidb-server 1 rows 90dff51f664f3b5509505e1156d1fb53a932c63c46110cbd7573d4bcf7f136fc/1",
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q2: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q3: anydbd 1 rows 3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1, tidb-server 1 rows 3393d0953d8b1107146b1a17fd5b00de1103fa9e816986995efb3ee0b86b52c9/1"
+    },
+    {
+      "detail": "Q3: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "detail": "Q4: anydbd 1 rows dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1, tidb-server 1 rows dae60a60970bdcd309fb15c5740dfbc1660d210b0522ac29e6b76581d8d82724/1",
+      "passed": true,
+      "name": "result_checksum"
+    },
+    {
+      "detail": "Q4: anydbd 3 and tidb-server 3 of 3",
+      "passed": true,
+      "name": "warm_samples"
+    },
+    {
+      "detail": "Q5: anydbd 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1, tidb-server 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1",
+      "passed": true,
+      "name": "result_checksum"
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q5: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q6: anydbd 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1, tidb-server 1 rows cfad3b00ca11dc2c93e616b93fe6563725f7714dc03deacea6645e093394f022/1"
+    },
+    {
+      "detail": "Q6: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "detail": "Q7: anydbd 1 rows bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1, tidb-server 1 rows bc1e999be7e0adbbf4937e0d886cecc878bf871ae29e8c576e7cefb3a88048a1/1",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q7: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q8: anydbd 1094 rows f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094, tidb-server 1094 rows f89f0cfee45e00ea9abc6c633519a48ecc7de849f248f338f5b5c742ecc0bd32/1094"
+    },
+    {
+      "passed": true,
+      "detail": "Q8: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "detail": "Q9: anydbd 10 rows 3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10, tidb-server 10 rows 3d6da325d126d521e34bda290005fd734c0b014464f5d3c2fe60a3113eb57432/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "detail": "Q9: anydbd 3 and tidb-server 3 of 3",
+      "passed": true,
+      "name": "warm_samples"
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q10: anydbd 10 rows 8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10, tidb-server 10 rows 8e98666eaf2ad8a9759e7dc3c6126f7d119ca3259eb6e701bf1f7d533eed33e9/10",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q10: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "detail": "Q11: anydbd 10 rows 7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10, tidb-server 10 rows 7a8e251adfe6155abce772962e6e5de9c1abc4e1a9e50a3962a085a317df1cc4/10",
+      "passed": true,
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q11: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "passed": true,
+      "detail": "Q12: anydbd 10 rows 5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10, tidb-server 10 rows 5539f4e2cd95dc51060d6601169d971484cb759275061bd1f6a44596e9e7082d/10",
+      "name": "result_checksum"
+    },
+    {
+      "detail": "Q12: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "detail": "Q13: anydbd 10 rows ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10, tidb-server 10 rows ae9b404b48c056627a54422b85cd39dbe45d7d8c09eb29a6959f3aee61f8c1ec/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q13: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q14: anydbd 10 rows 20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10, tidb-server 10 rows 20b7e8121402fa5856f140efdf5cd92f713018c062569614ebf824bb234ff608/10"
+    },
+    {
+      "detail": "Q14: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q15: anydbd 10 rows aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10, tidb-server 10 rows aad73c43ab1deecb17bbea61d6dfaf98d9f4694c4080f7c6c76e37e814aae817/10",
+      "name": "result_checksum"
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q15: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q16: anydbd 10 rows 7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10, tidb-server 10 rows 7218722d0aefb8d51be168227d707862bff1e6839ab4b5d30f2be8898f5fed15/10",
+      "passed": true
+    },
+    {
+      "detail": "Q16: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "detail": "Q17: anydbd 10 rows 7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10, tidb-server 10 rows 7f95f73eba5cb2aaf2478b9ffce8ba5ef2975fbd19ccf60dcddb954acdfaaeaa/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q17: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q18 (row count only): anydbd 10 rows 3ae8f9f42d54a61d241976cb1a13d8b0c1b24f5699e09a005cc07d2578a098c0/10, tidb-server 10 rows 1e6ce9b243cf734619df93196ee0ae5517e418b790c79d46e38c3042c92fa2ab/10"
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q18: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "passed": true,
+      "detail": "Q19 (row count only): anydbd 10 rows cac1792ed9ae5f82e98462ed6ebdb0b6d60ef84d23cff7feefcce7fe9b60139c/10, tidb-server 10 rows c5b01b5161184b0d88bf9f1e12db5aa573cd260088cc6a713d008bdd7d248331/10",
+      "name": "result_checksum"
+    },
+    {
+      "detail": "Q19: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q20: anydbd 1 rows cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1, tidb-server 1 rows cc0647197223899687bf6e9182aff586afe0b0a75c675f3d6875961018fd37ab/1",
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q20: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "passed": true,
+      "detail": "Q21: anydbd 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1, tidb-server 1 rows 805aaadc7de407c976807bc76f5e3d49fa83b8366dde0d491b45d420abcd01e6/1",
+      "name": "result_checksum"
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q21: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q22: anydbd 10 rows f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10, tidb-server 10 rows f4cb276e0f98b8a944722c3b0126b0c5ab1cab9828b92e7acc46c26129ce5f2e/10",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q22: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "detail": "Q23: anydbd 10 rows 9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10, tidb-server 10 rows 9c053fc4d2f33479c942fe4b7a4d0f20e39569abd110b8e37d37f530f4086313/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q23: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q24: anydbd 10 rows 4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10, tidb-server 10 rows 4ed685e405b045a5e6aaefad384616690e8840483f95ed9ed7217f95333e6359/10",
+      "passed": true
+    },
+    {
+      "detail": "Q24: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "detail": "Q25: anydbd 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10, tidb-server 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q25: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "detail": "Q26 (row count only): anydbd 10 rows 7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10, tidb-server 10 rows 7a851cb7b264f5ad3664853ccf5044ad9283212658a499c4226b1802a6266d2f/10",
+      "passed": true,
+      "name": "result_checksum"
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q26: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "Q27: anydbd 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10, tidb-server 10 rows d0f4ee533a72938f8c99b904a161c938270c6681d1f7b8c112116614161625af/10",
+      "name": "result_checksum"
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q27: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "detail": "Q28: anydbd 1 rows e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1, tidb-server 1 rows e4b782af28376b2139a66a7592be45e15d6f387b0d0990a89b59b44370ac6deb/1",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q28: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q29: anydbd 1 rows 61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1, tidb-server 1 rows 61ab0f6d7bb78f45f112b44ba25a81b0628abcc3af610a65ccc997d771385114/1"
+    },
+    {
+      "detail": "Q29: anydbd 3 and tidb-server 3 of 3",
+      "passed": true,
+      "name": "warm_samples"
+    },
+    {
+      "detail": "Q30: anydbd 1 rows 5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1, tidb-server 1 rows 5bfcd01aa05ae90fbdb0ac8fb55f277c86c4479aa59c1858a830f97f657f45f7/1",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q30: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q31: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
+    },
+    {
+      "name": "warm_samples",
+      "detail": "Q31: anydbd 3 and tidb-server 3 of 3",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q32: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10"
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q32: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "detail": "Q33: anydbd 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10, tidb-server 10 rows a42c90edaf96f33bd1a2321803fca9ec44cd96192e3481879d1b96e4fbed5270/10",
+      "passed": true,
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "detail": "Q33: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "passed": true,
+      "detail": "Q34: anydbd 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10, tidb-server 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q34: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "detail": "Q35: anydbd 10 rows 5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10, tidb-server 10 rows 5c84ce127a6ec5b9d54f621d71716c6d7fd749f2113c9c00e008618b63edf49a/10",
+      "name": "result_checksum",
+      "passed": true
+    },
+    {
+      "detail": "Q35: anydbd 3 and tidb-server 3 of 3",
+      "passed": true,
+      "name": "warm_samples"
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q36: anydbd 10 rows 2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10, tidb-server 10 rows 2d10358c574b9a6c0b7eba81f269e66efbf1e7a6368e613b215da53a7e44351d/10"
+    },
+    {
+      "passed": true,
+      "detail": "Q36: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples"
+    },
+    {
+      "passed": true,
+      "detail": "Q37: anydbd 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10, tidb-server 10 rows b84130f8a887c01489e6e5edce80cecb85d62149a81686d5d7ccb3422b2bf9ed/10",
+      "name": "result_checksum"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q37: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q38: anydbd 10 rows 7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10, tidb-server 10 rows 7411606e3914c5df1ea96d242bb3ad35a2a3a34a567fbec9d07f4e01d93ef960/10",
+      "passed": true
+    },
+    {
+      "detail": "Q38: anydbd 3 and tidb-server 3 of 3",
+      "passed": true,
+      "name": "warm_samples"
+    },
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q39: anydbd 10 rows 2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10, tidb-server 10 rows 2da0ba4376600be20b7980699af745147d8ae273aa330b3050f6eae71f402024/10"
+    },
+    {
+      "detail": "Q39: anydbd 3 and tidb-server 3 of 3",
+      "name": "warm_samples",
+      "passed": true
+    },
+    {
+      "name": "result_checksum",
+      "passed": true,
+      "detail": "Q40: anydbd 10 rows eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10, tidb-server 10 rows eda2193d3313066732afd01effb5cb55aeddc45e5e7e3d8b3e3757d32bf4b8e2/10"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q40: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q41 (row count only): anydbd 10 rows 543087135dfc1ee5592a5ba9ea473db804e82b770c48c2f87e9e59a5eae26926/10, tidb-server 10 rows eff53ad031f78c450da334f4a27804e13d9c895dd67aba8ebcea27a315ba37a8/10"
+    },
+    {
+      "passed": true,
+      "name": "warm_samples",
+      "detail": "Q41: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "passed": true,
+      "name": "result_checksum",
+      "detail": "Q42 (row count only): anydbd 0 rows 0000000000000000000000000000000000000000000000000000000000000000/0, tidb-server 0 rows 0000000000000000000000000000000000000000000000000000000000000000/0"
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q42: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "result_checksum",
+      "detail": "Q43: anydbd 10 rows 36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10, tidb-server 10 rows 36ebff7c47e8ec2a74c258c45f4f8e12ff171e9d411c015526fd22013277294b/10",
+      "passed": true
+    },
+    {
+      "name": "warm_samples",
+      "passed": true,
+      "detail": "Q43: anydbd 3 and tidb-server 3 of 3"
+    },
+    {
+      "name": "query_coverage",
+      "detail": "43 of 43 queries",
+      "passed": true
+    },
+    {
+      "name": "checksum_coverage",
+      "passed": true,
+      "detail": "38 of 38 strict checksums"
+    },
+    {
+      "detail": "2 highlighted queries",
+      "passed": true,
+      "name": "highlight_coverage"
+    }
+  ]
 }
