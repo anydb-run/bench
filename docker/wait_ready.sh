@@ -47,4 +47,36 @@ until ready; do
   sleep 1
 done
 
+check_native_no_qemu() {
+  local name=$1
+  local expected_arch
+  case "$(uname -m)" in
+    x86_64|amd64) expected_arch=amd64 ;;
+    aarch64|arm64) expected_arch=arm64 ;;
+    *) echo "wait_ready: unsupported host arch $(uname -m)" >&2; exit 1 ;;
+  esac
+  local img
+  img=$(docker inspect -f '{{.Config.Image}}' "$name" 2>/dev/null) || {
+    echo "wait_ready: container $name not found" >&2
+    exit 1
+  }
+  local img_arch
+  img_arch=$(docker image inspect -f '{{.Architecture}}' "$img" 2>/dev/null || true)
+  if [ "$img_arch" != "$expected_arch" ]; then
+    echo "wait_ready: $name ($img) arch=$img_arch does not match host arch=$expected_arch" >&2
+    exit 1
+  fi
+  local pid
+  pid=$(docker inspect -f '{{.State.Pid}}' "$name" 2>/dev/null || echo 0)
+  if [ "$pid" -gt 0 ] 2>/dev/null && [ -r "/proc/$pid/cmdline" ]; then
+    if tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'qemu-'; then
+      echo "wait_ready: $name (pid=$pid) is running under QEMU emulation" >&2
+      exit 1
+    fi
+  fi
+}
+
 echo 'wait_ready: PD, TiKV and TiDB are ready'
+for svc in anydb-bench-pd anydb-bench-tikv anydb-bench-tidb; do
+  check_native_no_qemu "$svc"
+done
