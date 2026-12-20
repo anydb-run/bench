@@ -100,6 +100,45 @@ pub(crate) fn float_value(value: f64) -> Value {
   Value::new_f64(value).unwrap_or_else(Value::new_null)
 }
 
+/// Encodes an optional finite float as JSON (`null` when absent or non-finite).
+pub(crate) fn opt_float_value(value: Option<f64>) -> Value {
+  value.map_or_else(Value::new_null, float_value)
+}
+
+/// Computes the geometric mean of all finite strictly positive samples.
+#[must_use]
+pub fn geomean_positive(iter: impl IntoIterator<Item = f64>) -> Option<f64> {
+  let mut log_sum = 0.0_f64;
+  let mut count = 0_u64;
+  for value in iter {
+    if value.is_finite() && value > 0.0 {
+      log_sum += value.ln();
+      count += 1;
+    }
+  }
+  if count == 0 {
+    return None;
+  }
+  let mean = (log_sum / count as f64).exp();
+  mean.is_finite().then_some(mean)
+}
+
+/// Returns `1.0 / value` when `value` is finite and strictly positive.
+#[must_use]
+pub fn inverse_positive(value: f64) -> Option<f64> {
+  (value.is_finite() && value > 0.0).then_some(1.0 / value)
+}
+
+/// Formats an optional geometric-mean value with fixed 3-decimal precision.
+pub(crate) fn fmt_geomean(value: Option<f64>) -> String {
+  value.map_or_else(|| String::from("n/a"), |v| format!("{v:.3}"))
+}
+
+/// Formats an optional geometric-mean multiplier (`1.234x`).
+pub(crate) fn fmt_geomean_x(value: Option<f64>) -> String {
+  value.map_or_else(|| String::from("n/a"), |v| format!("{v:.3}x"))
+}
+
 /// Formats an optional float, or `n/a` when the sample is absent.
 pub(crate) fn fmt_opt(fmt: &mut FloatBuffer, value: Option<f64>) -> String {
   value.map_or_else(|| String::from("n/a"), |value| fmt.format(value).to_owned())

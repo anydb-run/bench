@@ -15,7 +15,10 @@ use zmij::Buffer as FloatBuffer;
 use crate::{
   env_check::EnvInfo,
   error::{Error, Result},
-  report::{CheckRow, check_value_li, float_value, write_check_li},
+  report::{
+    CheckRow, check_value_li, float_value, fmt_geomean, fmt_geomean_x, geomean_positive,
+    inverse_positive, opt_float_value, write_check_li,
+  },
   target::Target,
   tpch::{
     measure::TpchMeasurement,
@@ -68,6 +71,97 @@ pub struct TpchPairRow {
   pub tidb_warm_ms: f64,
   /// `anydbd / tidb-server` warm ratio.
   pub warm_ratio: f64,
+}
+
+/// Geometric-mean summary across all completed TPC-H queries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TpchSummary {
+  /// Number of completed queries.
+  pub query_cnt: usize,
+  /// Geometric mean of `anydbd / tidb-server` cold latency ratio (lower is better).
+  pub cold_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd / tidb-server` warm latency ratio (lower is better).
+  pub warm_ratio_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server / anydbd` cold speedup (higher is better).
+  pub cold_speedup_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server / anydbd` warm speedup (higher is better; `score_vs_tidb`).
+  pub warm_speedup_geomean: Option<f64>,
+  /// Geometric mean of warm latency ratio on multi-way join queries.
+  pub multi_way_warm_ratio_geomean: Option<f64>,
+  /// Geometric mean of warm speedup on multi-way join queries.
+  pub multi_way_warm_speedup_geomean: Option<f64>,
+  /// Geometric mean of `anydbd` cold latency in milliseconds.
+  pub anydb_cold_geomean_ms: Option<f64>,
+  /// Geometric mean of `anydbd` warm latency in milliseconds.
+  pub anydb_warm_geomean_ms: Option<f64>,
+  /// Geometric mean of `tidb-server` warm latency in milliseconds.
+  pub tidb_warm_geomean_ms: Option<f64>,
+  /// Queries where `anydbd` cold latency is faster than `tidb-server`.
+  pub cold_win_cnt: usize,
+  /// Queries where `anydbd` warm latency is faster than `tidb-server`.
+  pub warm_win_cnt: usize,
+}
+
+impl TpchSummary {
+  /// Builds the JSON object of the summary.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("query_cnt", u64::try_from(self.query_cnt).unwrap_or(0));
+    obj.insert("score_vs_tidb", opt_float_value(self.warm_speedup_geomean));
+    obj.insert(
+      "cold_ratio_geomean",
+      opt_float_value(self.cold_ratio_geomean),
+    );
+    obj.insert(
+      "warm_ratio_geomean",
+      opt_float_value(self.warm_ratio_geomean),
+    );
+    obj.insert(
+      "cold_speedup_geomean",
+      opt_float_value(self.cold_speedup_geomean),
+    );
+    obj.insert(
+      "warm_speedup_geomean",
+      opt_float_value(self.warm_speedup_geomean),
+    );
+    obj.insert(
+      "multi_way_warm_ratio_geomean",
+      opt_float_value(self.multi_way_warm_ratio_geomean),
+    );
+    obj.insert(
+      "multi_way_warm_speedup_geomean",
+      opt_float_value(self.multi_way_warm_speedup_geomean),
+    );
+    obj.insert(
+      "anydb_cold_geomean_ms",
+      opt_float_value(self.anydb_cold_geomean_ms),
+    );
+    obj.insert(
+      "anydb_warm_geomean_ms",
+      opt_float_value(self.anydb_warm_geomean_ms),
+    );
+    obj.insert(
+      "tidb_warm_geomean_ms",
+      opt_float_value(self.tidb_warm_geomean_ms),
+    );
+    obj.insert("cold_win_cnt", u64::try_from(self.cold_win_cnt).unwrap_or(0));
+    obj.insert("warm_win_cnt", u64::try_from(self.warm_win_cnt).unwrap_or(0));
+    obj.into_value()
+  }
+
+  /// Formats a concise single-line summary for CLI logs.
+  #[must_use]
+  pub fn one_line(&self) -> String {
+    format!(
+      "geomean score_vs_tidb={} (cold_ratio={}, warm_ratio={}, multi_way_warm_ratio={}, wins={}/{})",
+      fmt_geomean_x(self.warm_speedup_geomean),
+      fmt_geomean_x(self.cold_ratio_geomean),
+      fmt_geomean_x(self.warm_ratio_geomean),
+      fmt_geomean_x(self.multi_way_warm_ratio_geomean),
+      self.warm_win_cnt,
+      self.query_cnt
+    )
+  }
 }
 
 /// Complete TPC-H comparison report.
@@ -220,6 +314,58 @@ impl TpchReport {
     );
   }
 
+  /// Computes the geometric-mean summary across all completed queries.
+  #[must_use]
+  pub fn summary(&self) -> TpchSummary {
+    let cold_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.cold_ratio));
+    let warm_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_ratio));
+    let cold_speedup_geomean =
+      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.cold_ratio)));
+    let warm_speedup_geomean =
+      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.warm_ratio)));
+    let multi_way_warm_ratio_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter(|row| row.multi_way_join)
+        .map(|row| row.warm_ratio),
+    );
+    let multi_way_warm_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter(|row| row.multi_way_join)
+        .filter_map(|row| inverse_positive(row.warm_ratio)),
+    );
+    let anydb_cold_geomean_ms = geomean_positive(self.row_li.iter().map(|row| row.anydb_cold_ms));
+    let anydb_warm_geomean_ms = geomean_positive(self.row_li.iter().map(|row| row.anydb_warm_ms));
+    let tidb_warm_geomean_ms = geomean_positive(self.row_li.iter().map(|row| row.tidb_warm_ms));
+    let cold_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb_cold_ms < row.tidb_cold_ms)
+      .count();
+    let warm_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb_warm_ms < row.tidb_warm_ms)
+      .count();
+    TpchSummary {
+      query_cnt: self.row_li.len(),
+      cold_ratio_geomean,
+      warm_ratio_geomean,
+      cold_speedup_geomean,
+      warm_speedup_geomean,
+      multi_way_warm_ratio_geomean,
+      multi_way_warm_speedup_geomean,
+      anydb_cold_geomean_ms,
+      anydb_warm_geomean_ms,
+      tidb_warm_geomean_ms,
+      cold_win_cnt,
+      warm_win_cnt,
+    }
+  }
+
   /// Whether every assertion passed.
   #[must_use]
   pub fn passed(&self) -> bool {
@@ -245,6 +391,52 @@ impl TpchReport {
     if let Some(env) = &self.env {
       env.write_markdown(&mut out);
     }
+    let summary = self.summary();
+    let _ = writeln!(out, "## Summary (Geometric Mean)");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "| metric | value | direction |");
+    let _ = writeln!(out, "|---|---:|---|");
+    let _ = writeln!(
+      out,
+      "| score_vs_tidb (warm speedup geomean) | {} | higher is better (> 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.warm_speedup_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| cold ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.cold_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| warm ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.warm_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| multi-way join warm ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.multi_way_warm_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd cold geomean ms | {} | lower is better |",
+      fmt_geomean(summary.anydb_cold_geomean_ms)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd warm geomean ms | {} | lower is better |",
+      fmt_geomean(summary.anydb_warm_geomean_ms)
+    );
+    let _ = writeln!(
+      out,
+      "| tidb warm geomean ms | {} | baseline |",
+      fmt_geomean(summary.tidb_warm_geomean_ms)
+    );
+    let _ = writeln!(
+      out,
+      "| wins (cold / warm) | {}/{} / {}/{} | higher is better |",
+      summary.cold_win_cnt, summary.query_cnt, summary.warm_win_cnt, summary.query_cnt
+    );
+    let _ = writeln!(out);
     let _ = writeln!(
       out,
       "| query | multi-way join | anydbd cold ms | tidb cold ms | ratio | anydbd warm ms | tidb warm ms | ratio |"
@@ -288,6 +480,7 @@ impl TpchReport {
     obj.insert("warm_repeat_cnt", u64::from(self.param.warm_repeat_cnt));
     obj.insert("cold_count", self.param.cold_count);
     obj.insert("warm_count", self.param.warm_count);
+    obj.insert("summary", self.summary().to_value());
     let mut row_li = Array::new();
     for row in &self.row_li {
       row_li.push(row.to_value());

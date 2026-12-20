@@ -562,6 +562,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   server_stop(rt, &server_li).await;
   let report = result?.with_env(env_info);
   write_report(&base, &report)?;
+  progress(&report.summary().one_line());
 
   let mut out = io::stdout().lock();
   write!(out, "{}", report.to_markdown()).map_err(|err| format!("stdout: {err}"))?;

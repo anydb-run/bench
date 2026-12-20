@@ -16,7 +16,7 @@ use zmij::Buffer as FloatBuffer;
 use crate::{
   env_check::EnvInfo,
   error::{Error, Result},
-  report::CheckRow,
+  report::{CheckRow, fmt_geomean, fmt_geomean_x, geomean_positive, inverse_positive, opt_float_value},
   ycsb::{GO_YCSB_VERSION, Measurement, OpLatency, Target, Workload},
 };
 
@@ -126,6 +126,82 @@ pub struct ProfileRow {
   pub hotspot_path: String,
   /// Ranked self-time hotspots.
   pub hotspot_li: Vec<Hotspot>,
+}
+
+/// Geometric-mean summary across all completed YCSB pairs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct YcsbSummary {
+  /// Number of completed workload/thread pairs.
+  pub pair_cnt: usize,
+  /// Geometric mean of `anydbd OPS / tidb-server OPS` (higher is better; `> 1.0` beats TiDB).
+  pub ops_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd p50 / tidb-server p50` (lower is better; `< 1.0` beats TiDB).
+  pub p50_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd p95 / tidb-server p95` (lower is better).
+  pub p95_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd p99 / tidb-server p99` (lower is better).
+  pub p99_ratio_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server p50 / anydbd p50` (higher is better).
+  pub p50_speedup_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server p99 / anydbd p99` (higher is better).
+  pub p99_speedup_geomean: Option<f64>,
+  /// Geometric mean of `anydbd OPS`.
+  pub anydb_ops_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server OPS`.
+  pub tidb_ops_geomean: Option<f64>,
+  /// Geometric mean of `anydbd p50` latency in microseconds.
+  pub anydb_p50_geomean_us: Option<f64>,
+  /// Geometric mean of `anydbd p99` latency in microseconds.
+  pub anydb_p99_geomean_us: Option<f64>,
+  /// Pairs where `anydbd OPS > tidb-server OPS`.
+  pub ops_win_cnt: usize,
+}
+
+impl YcsbSummary {
+  /// Builds the JSON object of the summary.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("pair_cnt", u64::try_from(self.pair_cnt).unwrap_or(0));
+    obj.insert("score_vs_tidb", opt_float_value(self.ops_ratio_geomean));
+    obj.insert("ops_ratio_geomean", opt_float_value(self.ops_ratio_geomean));
+    obj.insert("p50_ratio_geomean", opt_float_value(self.p50_ratio_geomean));
+    obj.insert("p95_ratio_geomean", opt_float_value(self.p95_ratio_geomean));
+    obj.insert("p99_ratio_geomean", opt_float_value(self.p99_ratio_geomean));
+    obj.insert(
+      "p50_speedup_geomean",
+      opt_float_value(self.p50_speedup_geomean),
+    );
+    obj.insert(
+      "p99_speedup_geomean",
+      opt_float_value(self.p99_speedup_geomean),
+    );
+    obj.insert("anydb_ops_geomean", opt_float_value(self.anydb_ops_geomean));
+    obj.insert("tidb_ops_geomean", opt_float_value(self.tidb_ops_geomean));
+    obj.insert(
+      "anydb_p50_geomean_us",
+      opt_float_value(self.anydb_p50_geomean_us),
+    );
+    obj.insert(
+      "anydb_p99_geomean_us",
+      opt_float_value(self.anydb_p99_geomean_us),
+    );
+    obj.insert("ops_win_cnt", u64::try_from(self.ops_win_cnt).unwrap_or(0));
+    obj.into_value()
+  }
+
+  /// Formats a concise single-line summary for CLI logs.
+  #[must_use]
+  pub fn one_line(&self) -> String {
+    format!(
+      "geomean score_vs_tidb={} (ops_ratio={}, p50_ratio={}, p99_ratio={}, wins={}/{})",
+      fmt_geomean_x(self.ops_ratio_geomean),
+      fmt_geomean_x(self.ops_ratio_geomean),
+      fmt_geomean_x(self.p50_ratio_geomean),
+      fmt_geomean_x(self.p99_ratio_geomean),
+      self.ops_win_cnt,
+      self.pair_cnt
+    )
+  }
 }
 
 /// Complete comparison report.
@@ -291,6 +367,44 @@ impl YcsbReport {
     self.check_li.iter().all(|check| check.passed)
   }
 
+  /// Computes the geometric-mean summary across all completed rows.
+  #[must_use]
+  pub fn summary(&self) -> YcsbSummary {
+    let ops_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.ops_ratio));
+    let p50_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.p50_ratio));
+    let p95_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.p95_ratio));
+    let p99_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.p99_ratio));
+    let p50_speedup_geomean =
+      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.p50_ratio)));
+    let p99_speedup_geomean =
+      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.p99_ratio)));
+    let anydb_ops_geomean = geomean_positive(self.row_li.iter().map(|row| row.anydb.total.ops));
+    let tidb_ops_geomean = geomean_positive(self.row_li.iter().map(|row| row.tidb.total.ops));
+    let anydb_p50_geomean_us =
+      geomean_positive(self.row_li.iter().map(|row| row.anydb.total.p50_us));
+    let anydb_p99_geomean_us =
+      geomean_positive(self.row_li.iter().map(|row| row.anydb.total.p99_us));
+    let ops_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb.total.ops > row.tidb.total.ops)
+      .count();
+    YcsbSummary {
+      pair_cnt: self.row_li.len(),
+      ops_ratio_geomean,
+      p50_ratio_geomean,
+      p95_ratio_geomean,
+      p99_ratio_geomean,
+      p50_speedup_geomean,
+      p99_speedup_geomean,
+      anydb_ops_geomean,
+      tidb_ops_geomean,
+      anydb_p50_geomean_us,
+      anydb_p99_geomean_us,
+      ops_win_cnt,
+    }
+  }
+
   /// Renders the report as pretty JSON.
   ///
   /// # Errors
@@ -308,6 +422,7 @@ impl YcsbReport {
     obj.insert("record_cnt", self.record_cnt);
     obj.insert("op_cnt", self.op_cnt);
     obj.insert("warmup_s", self.warmup_s);
+    obj.insert("summary", self.summary().to_value());
     let mut row_li = Array::new();
     for row in &self.row_li {
       row_li.push(row.to_value());
@@ -353,12 +468,68 @@ impl YcsbReport {
     if let Some(env) = &self.env {
       env.write_markdown(&mut out);
     }
+    self.write_summary(&mut out);
     self.write_throughput(&mut out);
     self.write_latency(&mut out);
     self.write_ratio(&mut out);
     self.write_assertions(&mut out);
     self.write_profile(&mut out);
     out
+  }
+
+  /// Renders the geometric-mean summary table.
+  fn write_summary(&self, out: &mut String) {
+    let summary = self.summary();
+    let _ = writeln!(out, "## Summary (Geometric Mean)");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "| metric | value | direction |");
+    let _ = writeln!(out, "|---|---:|---|");
+    let _ = writeln!(
+      out,
+      "| score_vs_tidb (ops ratio geomean) | {} | higher is better (> 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.ops_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| p50 ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.p50_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| p95 ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.p95_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| p99 ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.p99_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd OPS geomean | {} | higher is better |",
+      fmt_geomean(summary.anydb_ops_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| tidb-server OPS geomean | {} | baseline |",
+      fmt_geomean(summary.tidb_ops_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd p50 geomean us | {} | lower is better |",
+      fmt_geomean(summary.anydb_p50_geomean_us)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd p99 geomean us | {} | lower is better |",
+      fmt_geomean(summary.anydb_p99_geomean_us)
+    );
+    let _ = writeln!(
+      out,
+      "| OPS wins | {}/{} | higher is better |",
+      summary.ops_win_cnt, summary.pair_cnt
+    );
+    let _ = writeln!(out);
   }
 
   /// Renders the throughput table.

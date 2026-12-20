@@ -20,7 +20,10 @@ use crate::{
   },
   env_check::EnvInfo,
   error::{Error, Result},
-  report::{CheckRow, check_value_li, float_value, write_check_li},
+  report::{
+    CheckRow, check_value_li, float_value, fmt_geomean, fmt_geomean_x, geomean_positive,
+    inverse_positive, opt_float_value, write_check_li,
+  },
   target::Target,
 };
 
@@ -65,6 +68,115 @@ pub struct ClickBenchPairRow {
   pub warm_p50_ratio: f64,
   /// `anydbd / tidb-server` warm p99 ratio.
   pub warm_p99_ratio: f64,
+}
+
+/// Geometric-mean summary across all completed ClickBench queries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClickBenchSummary {
+  /// Number of completed queries.
+  pub query_cnt: usize,
+  /// Geometric mean of `anydbd / tidb-server` cold latency ratio (lower is better).
+  pub cold_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd / tidb-server` warm p50 ratio (lower is better).
+  pub warm_p50_ratio_geomean: Option<f64>,
+  /// Geometric mean of `anydbd / tidb-server` warm p99 ratio (lower is better).
+  pub warm_p99_ratio_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server / anydbd` cold speedup (higher is better).
+  pub cold_speedup_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server / anydbd` warm p50 speedup (higher is better; `score_vs_tidb`).
+  pub warm_p50_speedup_geomean: Option<f64>,
+  /// Geometric mean of `tidb-server / anydbd` warm p99 speedup (higher is better).
+  pub warm_p99_speedup_geomean: Option<f64>,
+  /// Geometric mean of `anydbd` cold latency in microseconds.
+  pub anydb_cold_geomean_us: Option<f64>,
+  /// Geometric mean of `anydbd` warm p50 latency in microseconds.
+  pub anydb_warm_p50_geomean_us: Option<f64>,
+  /// Geometric mean of `anydbd` warm p99 latency in microseconds.
+  pub anydb_warm_p99_geomean_us: Option<f64>,
+  /// Geometric mean of `tidb-server` warm p50 latency in microseconds.
+  pub tidb_warm_p50_geomean_us: Option<f64>,
+  /// Queries where `anydbd` cold latency is faster than `tidb-server`.
+  pub cold_win_cnt: usize,
+  /// Queries where `anydbd` warm p50 latency is faster than `tidb-server`.
+  pub warm_p50_win_cnt: usize,
+  /// Queries where `anydbd` warm p99 latency is faster than `tidb-server`.
+  pub warm_p99_win_cnt: usize,
+}
+
+impl ClickBenchSummary {
+  /// Builds the JSON object of the summary.
+  fn to_value(&self) -> Value {
+    let mut obj = Object::new();
+    obj.insert("query_cnt", u64::try_from(self.query_cnt).unwrap_or(0));
+    obj.insert(
+      "score_vs_tidb",
+      opt_float_value(self.warm_p50_speedup_geomean),
+    );
+    obj.insert(
+      "cold_ratio_geomean",
+      opt_float_value(self.cold_ratio_geomean),
+    );
+    obj.insert(
+      "warm_p50_ratio_geomean",
+      opt_float_value(self.warm_p50_ratio_geomean),
+    );
+    obj.insert(
+      "warm_p99_ratio_geomean",
+      opt_float_value(self.warm_p99_ratio_geomean),
+    );
+    obj.insert(
+      "cold_speedup_geomean",
+      opt_float_value(self.cold_speedup_geomean),
+    );
+    obj.insert(
+      "warm_p50_speedup_geomean",
+      opt_float_value(self.warm_p50_speedup_geomean),
+    );
+    obj.insert(
+      "warm_p99_speedup_geomean",
+      opt_float_value(self.warm_p99_speedup_geomean),
+    );
+    obj.insert(
+      "anydb_cold_geomean_us",
+      opt_float_value(self.anydb_cold_geomean_us),
+    );
+    obj.insert(
+      "anydb_warm_p50_geomean_us",
+      opt_float_value(self.anydb_warm_p50_geomean_us),
+    );
+    obj.insert(
+      "anydb_warm_p99_geomean_us",
+      opt_float_value(self.anydb_warm_p99_geomean_us),
+    );
+    obj.insert(
+      "tidb_warm_p50_geomean_us",
+      opt_float_value(self.tidb_warm_p50_geomean_us),
+    );
+    obj.insert("cold_win_cnt", u64::try_from(self.cold_win_cnt).unwrap_or(0));
+    obj.insert(
+      "warm_p50_win_cnt",
+      u64::try_from(self.warm_p50_win_cnt).unwrap_or(0),
+    );
+    obj.insert(
+      "warm_p99_win_cnt",
+      u64::try_from(self.warm_p99_win_cnt).unwrap_or(0),
+    );
+    obj.into_value()
+  }
+
+  /// Formats a concise single-line summary for CLI logs.
+  #[must_use]
+  pub fn one_line(&self) -> String {
+    format!(
+      "geomean score_vs_tidb={} (cold_speedup={}, p50_ratio={}, p99_ratio={}, p50_wins={}/{})",
+      fmt_geomean_x(self.warm_p50_speedup_geomean),
+      fmt_geomean_x(self.cold_speedup_geomean),
+      fmt_geomean_x(self.warm_p50_ratio_geomean),
+      fmt_geomean_x(self.warm_p99_ratio_geomean),
+      self.warm_p50_win_cnt,
+      self.query_cnt
+    )
+  }
 }
 
 /// Complete `ClickBench` comparison report.
@@ -248,6 +360,66 @@ impl ClickBenchReport {
     );
   }
 
+  /// Computes the geometric-mean summary across all completed queries.
+  #[must_use]
+  pub fn summary(&self) -> ClickBenchSummary {
+    let cold_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.cold_ratio));
+    let warm_p50_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_p50_ratio));
+    let warm_p99_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_p99_ratio));
+    let cold_speedup_geomean =
+      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.cold_ratio)));
+    let warm_p50_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter_map(|row| inverse_positive(row.warm_p50_ratio)),
+    );
+    let warm_p99_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter_map(|row| inverse_positive(row.warm_p99_ratio)),
+    );
+    let anydb_cold_geomean_us = geomean_positive(self.row_li.iter().map(|row| row.anydb.cold_us));
+    let anydb_warm_p50_geomean_us =
+      geomean_positive(self.row_li.iter().map(|row| row.anydb.warm.p50_us));
+    let anydb_warm_p99_geomean_us =
+      geomean_positive(self.row_li.iter().map(|row| row.anydb.warm.p99_us));
+    let tidb_warm_p50_geomean_us =
+      geomean_positive(self.row_li.iter().map(|row| row.tidb.warm.p50_us));
+    let cold_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb.cold_us < row.tidb.cold_us)
+      .count();
+    let warm_p50_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb.warm.p50_us < row.tidb.warm.p50_us)
+      .count();
+    let warm_p99_win_cnt = self
+      .row_li
+      .iter()
+      .filter(|row| row.anydb.warm.p99_us < row.tidb.warm.p99_us)
+      .count();
+    ClickBenchSummary {
+      query_cnt: self.row_li.len(),
+      cold_ratio_geomean,
+      warm_p50_ratio_geomean,
+      warm_p99_ratio_geomean,
+      cold_speedup_geomean,
+      warm_p50_speedup_geomean,
+      warm_p99_speedup_geomean,
+      anydb_cold_geomean_us,
+      anydb_warm_p50_geomean_us,
+      anydb_warm_p99_geomean_us,
+      tidb_warm_p50_geomean_us,
+      cold_win_cnt,
+      warm_p50_win_cnt,
+      warm_p99_win_cnt,
+    }
+  }
+
   /// Whether every assertion passed.
   #[must_use]
   pub fn passed(&self) -> bool {
@@ -273,6 +445,58 @@ impl ClickBenchReport {
     if let Some(env) = &self.env {
       env.write_markdown(&mut out);
     }
+
+    let summary = self.summary();
+    let _ = writeln!(out, "## Summary (Geometric Mean)");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "| metric | value | direction |");
+    let _ = writeln!(out, "|---|---:|---|");
+    let _ = writeln!(
+      out,
+      "| score_vs_tidb (warm p50 speedup geomean) | {} | higher is better (> 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.warm_p50_speedup_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| cold ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.cold_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| warm p50 ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.warm_p50_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| warm p99 ratio geomean | {} | lower is better (< 1.0x beats TiDB) |",
+      fmt_geomean_x(summary.warm_p99_ratio_geomean)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd warm p50 geomean us | {} | lower is better |",
+      fmt_geomean(summary.anydb_warm_p50_geomean_us)
+    );
+    let _ = writeln!(
+      out,
+      "| anydbd warm p99 geomean us | {} | lower is better |",
+      fmt_geomean(summary.anydb_warm_p99_geomean_us)
+    );
+    let _ = writeln!(
+      out,
+      "| tidb warm p50 geomean us | {} | baseline |",
+      fmt_geomean(summary.tidb_warm_p50_geomean_us)
+    );
+    let _ = writeln!(
+      out,
+      "| wins (cold / warm p50 / warm p99) | {}/{} / {}/{} / {}/{} | higher is better |",
+      summary.cold_win_cnt,
+      summary.query_cnt,
+      summary.warm_p50_win_cnt,
+      summary.query_cnt,
+      summary.warm_p99_win_cnt,
+      summary.query_cnt
+    );
+    let _ = writeln!(out);
 
     let _ = writeln!(out, "## Latency");
     let _ = writeln!(out);
@@ -377,6 +601,7 @@ impl ClickBenchReport {
     obj.insert("row_cnt", self.param.row_cnt);
     obj.insert("chunk_row_cnt", self.param.chunk_row_cnt);
     obj.insert("warm_cnt", u64::from(self.param.warm_cnt));
+    obj.insert("summary", self.summary().to_value());
     let mut row_li = Array::new();
     for row in &self.row_li {
       row_li.push(row.to_value());

@@ -27,6 +27,7 @@ use std::{
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig, Client, ClientCfg},
   env_check::EnvInfo,
+  report::geomean_positive,
   target::Target,
   tpcc::check::failure_line_li,
   tpch::{
@@ -600,14 +601,19 @@ fn real_main() -> Result<(), String> {
   let mut stdout = BufWriter::new(io::stdout().lock());
   let mut json_li = Vec::with_capacity(report_li.len());
   let mut failed = false;
+  let mut tpch_score = None;
+  let mut clickbench_score = None;
   for report in &report_li {
     match report {
       Report::Tpch(report) => {
+        let summary = report.summary();
+        tpch_score = summary.warm_speedup_geomean;
         let json = report.to_json().map_err(|err| err.to_string())?;
         let markdown = report.to_markdown();
         let (json_path, md_path) = persist(&cli.out, "tpch", &json, &markdown)
           .map_err(|err| format!("write {}: {err}", cli.out))?;
         progress(&format!("wrote {json_path} and {md_path}"));
+        progress(&format!("tpch {}", summary.one_line()));
         if cli.json {
           json_li.push(("tpch", json));
         } else {
@@ -616,11 +622,14 @@ fn real_main() -> Result<(), String> {
         failed |= !report.passed();
       }
       Report::ClickBench(report) => {
+        let summary = report.summary();
+        clickbench_score = summary.warm_p50_speedup_geomean;
         let json = report.to_json().map_err(|err| err.to_string())?;
         let markdown = report.to_markdown();
         let (json_path, md_path) = persist(&cli.out, "clickbench", &json, &markdown)
           .map_err(|err| format!("write {}: {err}", cli.out))?;
         progress(&format!("wrote {json_path} and {md_path}"));
+        progress(&format!("clickbench {}", summary.one_line()));
         if cli.json {
           json_li.push(("clickbench", json));
         } else {
@@ -629,6 +638,13 @@ fn real_main() -> Result<(), String> {
         failed |= !report.passed();
       }
     }
+  }
+  if let (Some(tpch), Some(cb)) = (tpch_score, clickbench_score)
+    && let Some(overall) = geomean_positive([tpch, cb])
+  {
+    progress(&format!(
+      "olap combined geomean score_vs_tidb={overall:.3}x (tpch={tpch:.3}x, clickbench={cb:.3}x)"
+    ));
   }
   if cli.json {
     write_json_object(&mut stdout, &json_li).map_err(|err| format!("stdout: {err}"))?;
