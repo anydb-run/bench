@@ -14,6 +14,7 @@ use sonic_rs::{Array, Object, Value, to_string_pretty};
 use zmij::Buffer as FloatBuffer;
 
 use crate::{
+  env_check::EnvInfo,
   error::{Error, Result},
   report::CheckRow,
   ycsb::{GO_YCSB_VERSION, Measurement, OpLatency, Target, Workload},
@@ -146,6 +147,8 @@ pub struct YcsbReport {
   pub check_li: Vec<CheckRow>,
   /// Recorded CPU profiles, one per profiled run.
   pub profile_li: Vec<ProfileRow>,
+  /// Optional preflight environment metadata.
+  pub env: Option<EnvInfo>,
 }
 
 impl YcsbReport {
@@ -165,7 +168,15 @@ impl YcsbReport {
       row_li: Vec::new(),
       check_li: Vec::new(),
       profile_li: Vec::new(),
+      env: None,
     }
+  }
+
+  /// Attaches preflight environment metadata to the report.
+  #[must_use]
+  pub fn with_env(mut self, env: EnvInfo) -> Self {
+    self.env = Some(env);
+    self
   }
 
   /// Appends one completed pair and its assertions.
@@ -316,6 +327,9 @@ impl YcsbReport {
       profile_li.push(profile.to_value());
     }
     obj.insert("profile_li", profile_li);
+    if let Some(env) = &self.env {
+      obj.insert("env", env.to_value());
+    }
     obj.into_value()
   }
 
@@ -336,6 +350,9 @@ impl YcsbReport {
       self.check_li.len()
     );
     let _ = writeln!(out);
+    if let Some(env) = &self.env {
+      env.write_markdown(&mut out);
+    }
     self.write_throughput(&mut out);
     self.write_latency(&mut out);
     self.write_ratio(&mut out);

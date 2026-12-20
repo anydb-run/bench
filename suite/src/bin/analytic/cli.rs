@@ -24,6 +24,7 @@ Options:
       --keep                         Keep the temporary transcript directory
       --out <base>                   Output path base (default target/analytic-report)
       --work-dir <dir>               Explicit non-existent transcript directory
+      --build-profile <name>         Recorded build profile (perf, release, or debug)
       --skip-tpch                    Skip the TPC-H section
       --skip-clickbench              Skip the ClickBench section
       --build-go-tpc                 Build ../ref/bench/go_tpc into --go-tpc
@@ -79,6 +80,8 @@ pub(super) struct Cli {
   pub(super) out: String,
   /// Explicit work directory.
   pub(super) work_dir: Option<PathBuf>,
+  /// Optional explicit build profile recorded in report metadata.
+  pub(super) build_profile: Option<String>,
   /// Whether the TPC-H section runs.
   pub(super) run_tpch: bool,
   /// Whether the ClickBench section runs.
@@ -109,6 +112,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     keep: raw_li.iter().any(|arg| arg == "--keep"),
     out: String::from(DEFAULT_OUT),
     work_dir: None,
+    build_profile: None,
     run_tpch: !raw_li.iter().any(|arg| arg == "--skip-tpch"),
     run_clickbench: !raw_li.iter().any(|arg| arg == "--skip-clickbench"),
     tpch: if smoke {
@@ -155,6 +159,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       | "--clickbench-reuse-data" => {}
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
+      "--build-profile" => cli.build_profile = Some(take_value(&raw_li, &mut idx, arg)?),
       "--go-tpc" => cli.tpch.go_tpc = PathBuf::from(take_value(&raw_li, &mut idx, arg)?),
       "--tpch-sf" => cli.tpch.scale_factor = parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
       "--tpch-warm-reps" => {

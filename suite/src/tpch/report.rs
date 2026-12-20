@@ -13,6 +13,7 @@ use sonic_rs::{Array, Object, Value, to_string_pretty};
 use zmij::Buffer as FloatBuffer;
 
 use crate::{
+  env_check::EnvInfo,
   error::{Error, Result},
   report::{CheckRow, check_value_li, float_value, write_check_li},
   target::Target,
@@ -82,6 +83,8 @@ pub struct TpchReport {
   pub row_li: Vec<TpchPairRow>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
+  /// Optional preflight environment metadata.
+  pub env: Option<EnvInfo>,
   /// Expected TPC-H query indices in execution order.
   expected_query_li: Vec<u8>,
 }
@@ -100,8 +103,16 @@ impl TpchReport {
       param,
       row_li: Vec::with_capacity(QUERY_CNT),
       check_li: Vec::new(),
+      env: None,
       expected_query_li: QUERY_LI.iter().map(|q| q.index).collect(),
     }
+  }
+
+  /// Attaches preflight environment metadata to the report.
+  #[must_use]
+  pub fn with_env(mut self, env: EnvInfo) -> Self {
+    self.env = Some(env);
+    self
   }
 
   /// Overrides the expected query subset reported and asserted by `finish`.
@@ -231,6 +242,9 @@ impl TpchReport {
       self.check_li.len()
     );
     let _ = writeln!(out);
+    if let Some(env) = &self.env {
+      env.write_markdown(&mut out);
+    }
     let _ = writeln!(
       out,
       "| query | multi-way join | anydbd cold ms | tidb cold ms | ratio | anydbd warm ms | tidb warm ms | ratio |"
@@ -280,6 +294,9 @@ impl TpchReport {
     }
     obj.insert("row_li", row_li);
     obj.insert("check_li", check_value_li(&self.check_li));
+    if let Some(env) = &self.env {
+      obj.insert("env", env.to_value());
+    }
     obj.into_value()
   }
 }

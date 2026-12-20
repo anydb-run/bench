@@ -18,6 +18,7 @@ use crate::{
     measure::ClickBenchSample,
     query::{HIGHLIGHT_LI, QUERY_CNT},
   },
+  env_check::EnvInfo,
   error::{Error, Result},
   report::{CheckRow, check_value_li, float_value, write_check_li},
   target::Target,
@@ -81,6 +82,8 @@ pub struct ClickBenchReport {
   pub diag_li: Vec<QueryDiag>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
+  /// Optional preflight environment metadata.
+  pub env: Option<EnvInfo>,
   /// Expected query indices in execution order.
   expected_query_li: Vec<u8>,
   /// Whether TiDB samples were loaded from an offline baseline JSON report.
@@ -106,9 +109,17 @@ impl ClickBenchReport {
       row_li: Vec::with_capacity(QUERY_CNT),
       diag_li: Vec::new(),
       check_li: Vec::new(),
+      env: None,
       expected_query_li: config.selected_query_li(),
       offline_tidb: config.tidb_baseline.is_some(),
     }
+  }
+
+  /// Attaches preflight environment metadata to the report.
+  #[must_use]
+  pub fn with_env(mut self, env: EnvInfo) -> Self {
+    self.env = Some(env);
+    self
   }
 
   /// Appends one named assertion.
@@ -259,6 +270,9 @@ impl ClickBenchReport {
       self.check_li.len()
     );
     let _ = writeln!(out);
+    if let Some(env) = &self.env {
+      env.write_markdown(&mut out);
+    }
 
     let _ = writeln!(out, "## Latency");
     let _ = writeln!(out);
@@ -370,6 +384,9 @@ impl ClickBenchReport {
     obj.insert("row_li", row_li);
     obj.insert("diag_li", diag_value_li(&self.diag_li));
     obj.insert("check_li", check_value_li(&self.check_li));
+    if let Some(env) = &self.env {
+      obj.insert("env", env.to_value());
+    }
     obj.into_value()
   }
 }

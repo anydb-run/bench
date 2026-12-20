@@ -26,6 +26,7 @@ use std::{
 
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig, Client, ClientCfg},
+  env_check::EnvInfo,
   target::Target,
   tpcc::check::failure_line_li,
   tpch::{
@@ -563,6 +564,15 @@ fn real_main() -> Result<(), String> {
   if !cli.run_tpch && !cli.run_clickbench {
     return Err(String::from("both sections are disabled"));
   }
+  let rt = RuntimeBuilder::new()
+    .build()
+    .map_err(|err| format!("runtime: {err}"))?;
+  let env_info = rt.block_on(EnvInfo::run_preflight(&rt, cli.build_profile.as_deref(), None));
+  progress(&env_info.summary_line());
+  for warn in &env_info.warning_li {
+    progress(&format!("WARN {warn}"));
+  }
+  env_info.ensure_no_qemu().map_err(|err| err.to_string())?;
   validate_endpoint(&cli.tpch.host, cli.tpch.anydb_port)?;
   if cli.needs_live_tidb() {
     validate_endpoint(&cli.tpch.host, cli.tpch.tidb_port)?;
@@ -577,18 +587,15 @@ fn real_main() -> Result<(), String> {
   let mut report_li = Vec::new();
   if cli.run_tpch {
     let plan = TpchPlan::new(cli.tpch.clone()).map_err(|err| err.to_string())?;
-    let rt = RuntimeBuilder::new()
-      .build()
-      .map_err(|err| format!("runtime: {err}"))?;
     let result = rt.block_on(run_tpch(&rt, &plan, &work_dir));
     if result.is_err() {
       rt.block_on(cleanup_tpch(&rt, &plan, &work_dir));
     }
-    report_li.push(Report::Tpch(result?));
+    report_li.push(Report::Tpch(result?.with_env(env_info.clone())));
   }
   if cli.run_clickbench {
     let report = run_clickbench(&cli.clickbench)?;
-    report_li.push(Report::ClickBench(report));
+    report_li.push(Report::ClickBench(report.with_env(env_info.clone())));
   }
   let mut stdout = BufWriter::new(io::stdout().lock());
   let mut json_li = Vec::with_capacity(report_li.len());

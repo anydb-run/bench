@@ -22,6 +22,7 @@ Options:
       --keep                 Keep the temporary measurement directory on exit
       --out <base>           Output path base for <base>.json and <base>.md (default target/ycsb-report)
       --work-dir <dir>       Explicit non-existent directory for raw go-ycsb outputs
+      --build-profile <name> Recorded build profile (perf, release, or debug)
       --go-ycsb <path>       go-ycsb binary path (default bin/go-ycsb)
       --workload-dir <dir>   Workload directory (default ../ref/bench/go_ycsb/workloads)
       --workloads <list>     Comma-separated subset of A,B,C,F (default A,B,C,F)
@@ -132,6 +133,8 @@ pub(super) struct Cli {
   pub(super) out: String,
   /// Explicit work directory instead of a random temporary one.
   pub(super) work_dir: Option<PathBuf>,
+  /// Optional explicit build profile recorded in report metadata.
+  pub(super) build_profile: Option<String>,
   /// Shared workload configuration.
   pub(super) config: YcsbConfig,
   /// Compared workloads.
@@ -156,6 +159,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     keep: false,
     out: String::from("target/ycsb-report"),
     work_dir: None,
+    build_profile: None,
     workload_li: Workload::LIST.to_vec(),
     server_cmd_li: Vec::new(),
     server_pid_li: Vec::new(),
@@ -174,6 +178,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       "--keep" => cli.keep = true,
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
+      "--build-profile" => cli.build_profile = Some(take_value(&raw_li, &mut idx, arg)?),
       "--go-ycsb" => cli.config.go_ycsb = PathBuf::from(take_value(&raw_li, &mut idx, arg)?),
       "--workload-dir" => {
         cli.config.workload_dir = PathBuf::from(take_value(&raw_li, &mut idx, arg)?);

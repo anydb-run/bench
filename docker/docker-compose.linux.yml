@@ -1,0 +1,42 @@
+# Linux host-networking override for docker-compose.yml.
+# Every service binds directly on 127.0.0.1 without Docker NAT overhead.
+
+services:
+  pd:
+    network_mode: host
+    ports: !reset []
+    command:
+      - --name=pd
+      - --data-dir=/pd-data
+      - --client-urls=http://127.0.0.1:${PD_PORT}
+      - --peer-urls=http://127.0.0.1:${PD_PEER_PORT}
+      - --advertise-client-urls=http://127.0.0.1:${PD_PORT}
+      - --advertise-peer-urls=http://127.0.0.1:${PD_PEER_PORT}
+      - --initial-cluster=pd=http://127.0.0.1:${PD_PEER_PORT}
+      - --config=/pd.toml
+
+  tikv:
+    network_mode: host
+    ports: !reset []
+    command:
+      - --config=/tikv.toml
+      - --data-dir=/tikv-data
+      - --addr=127.0.0.1:${TIKV_PORT}
+      - --advertise-addr=127.0.0.1:${TIKV_PORT}
+      - --status-addr=127.0.0.1:${TIKV_STATUS_PORT}
+      - --pd-endpoints=127.0.0.1:${PD_PORT}
+
+  tidb:
+    network_mode: host
+    ports: !reset []
+    command:
+      - --store=tikv
+      - --keyspace-name=SYSTEM
+      - --path=127.0.0.1:${PD_PORT}
+      - --host=127.0.0.1
+      - --advertise-address=127.0.0.1
+      - -P
+      - '${TIDB_PORT}'
+      - --status=${TIDB_STATUS_PORT}
+      - --status-host=127.0.0.1
+      - --config=/tidb.toml

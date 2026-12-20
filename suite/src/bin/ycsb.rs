@@ -33,9 +33,12 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_bench::ycsb::{
-  Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir, YcsbReport,
-  build_go_ycsb_arg_li, load_tidb_baseline,
+use anydb_bench::{
+  env_check::EnvInfo,
+  ycsb::{
+    Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir, YcsbReport,
+    build_go_ycsb_arg_li, load_tidb_baseline,
+  },
 };
 use cli::{Cli, CliAction, FlameMode, ServerCmd, ServerProc, parse_cli};
 use hio::{
@@ -126,7 +129,7 @@ impl RunCtx<'_> {
       fs::create_dir_all(self.perf_dir)
         .map_err(|err| format!("perf dir {}: {err}", self.perf_dir.display()))?;
       let data_path = self.perf_dir.join(perf_file_name(inv));
-      Some((perf_start(self.rt, server_pid, &data_path)?, data_path))
+      perf_start(self.rt, server_pid, &data_path)?.map(|pid| (pid, data_path))
     } else {
       None
     };
@@ -522,6 +525,18 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     ));
   }
   validate_input(&plan)?;
+  let server_cmd_hint = cli
+    .server_cmd_li
+    .iter()
+    .find(|cmd| cmd.target.is_anydb())
+    .map(|cmd| cmd.cmd.as_str());
+  let env_info =
+    EnvInfo::run_preflight(rt, cli.build_profile.as_deref(), server_cmd_hint).await;
+  progress(&env_info.summary_line());
+  for warn in &env_info.warning_li {
+    progress(&format!("WARN {warn}"));
+  }
+  env_info.ensure_no_qemu().map_err(|err| err.to_string())?;
   let mut work_dir = match &cli.work_dir {
     Some(path) => WorkDir::at(path.clone()),
     None => WorkDir::create(&env::temp_dir(), "anydb-ycsb"),
@@ -545,7 +560,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   let perf_dir = PathBuf::from(format!("{base}.perf"));
   let result = run_all(rt, &plan, &work_dir, cli.flame, &perf_dir, &server_pid_li).await;
   server_stop(rt, &server_li).await;
-  let report = result?;
+  let report = result?.with_env(env_info);
   write_report(&base, &report)?;
 
   let mut out = io::stdout().lock();

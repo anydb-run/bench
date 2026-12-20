@@ -35,6 +35,7 @@ pub mod billing;
 pub mod cdc;
 pub mod clickbench;
 pub mod datatype;
+pub mod env_check;
 pub mod error;
 pub mod gzip;
 pub mod hist;

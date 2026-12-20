@@ -9,11 +9,14 @@
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib.sh
+. "$DIR/lib.sh"
+
 BENCH_DIR=$(cd "$DIR/.." && pwd)
 SRC_DIR=${SYSBENCH_SRC:-$(cd "$BENCH_DIR/../ref/bench/sysbench" && pwd)}
 OUT_BIN=${SYSBENCH_BIN:-$BENCH_DIR/bin/sysbench}
 BUILD_SRC=${SYSBENCH_BUILD_SRC:-$BENCH_DIR/target/sysbench-src}
-JOBS=${SYSBENCH_JOBS:-$(nproc 2>/dev/null || echo 4)}
+JOBS=${SYSBENCH_JOBS:-$ANYDB_CPU_CORES}
 CONFIGURE_ARGS=${SYSBENCH_CONFIGURE_ARGS:---with-pgsql --with-mysql}
 
 rm -rf "$BUILD_SRC"
