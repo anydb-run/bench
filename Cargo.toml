@@ -216,19 +216,19 @@ path = "../anydb/app/cli"
 version = "0.1.0"
 
 [workspace.dependencies.hio]
-version = "0.2.0"
+version = "0.2.2"
 
 [workspace.dependencies.hio_buf]
 version = "0.2.1"
 
 [workspace.dependencies.hio_mock]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_req]
-version = "0.2.0"
+version = "0.2.2"
 
 [workspace.dependencies.hio_slab]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_sync]
 version = "0.2.0"
@@ -240,10 +240,10 @@ version = "0.2.0"
 version = "0.2.1"
 
 [workspace.dependencies.hio_tcp]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_chan]
-version = "0.2.0"
+version = "0.2.2"
 
 [workspace.dependencies.hio_uds]
 version = "0.2.0"
@@ -252,7 +252,7 @@ version = "0.2.0"
 version = "0.2.0"
 
 [workspace.dependencies.hio_mesh]
-version = "0.2.0"
+version = "0.2.1"
 
 [profile.release]
 opt-level = 3
