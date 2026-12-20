@@ -81,6 +81,10 @@ pub struct ClickBenchReport {
   pub diag_li: Vec<QueryDiag>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
+  /// Expected query indices in execution order.
+  expected_query_li: Vec<u8>,
+  /// Whether TiDB samples were loaded from an offline baseline JSON report.
+  offline_tidb: bool,
 }
 
 impl ClickBenchReport {
@@ -102,6 +106,8 @@ impl ClickBenchReport {
       row_li: Vec::with_capacity(QUERY_CNT),
       diag_li: Vec::new(),
       check_li: Vec::new(),
+      expected_query_li: config.selected_query_li(),
+      offline_tidb: config.tidb_baseline.is_some(),
     }
   }
 
@@ -153,9 +159,14 @@ impl ClickBenchReport {
       ),
     );
     let warm_cnt = u64::from(self.param.warm_cnt);
+    let tidb_warm_ok = if self.offline_tidb {
+      tidb.warm.count > 0
+    } else {
+      tidb.warm.count == warm_cnt
+    };
     self.check(
       "warm_samples",
-      anydb.warm.count == warm_cnt && tidb.warm.count == warm_cnt,
+      anydb.warm.count == warm_cnt && tidb_warm_ok,
       format!(
         "Q{query_index}: anydbd {} and tidb-server {} of {warm_cnt}",
         anydb.warm.count, tidb.warm.count
@@ -202,10 +213,16 @@ impl ClickBenchReport {
       .iter()
       .filter(|row| !UNSTABLE_QUERY_LI.contains(&row.query_index) && row.checksum_match)
       .count();
+    let expected_cnt = self.expected_query_li.len();
+    let expected_highlight_cnt = self
+      .expected_query_li
+      .iter()
+      .filter(|idx| HIGHLIGHT_LI.contains(idx))
+      .count();
     self.check(
       "query_coverage",
-      self.row_li.len() == QUERY_CNT,
-      format!("{} of {QUERY_CNT} queries", self.row_li.len()),
+      self.row_li.len() == expected_cnt,
+      format!("{} of {expected_cnt} queries", self.row_li.len()),
     );
     self.check(
       "checksum_coverage",
@@ -215,7 +232,7 @@ impl ClickBenchReport {
     let highlight_cnt = self.row_li.iter().filter(|row| row.highlight).count();
     self.check(
       "highlight_coverage",
-      highlight_cnt == HIGHLIGHT_LI.len(),
+      highlight_cnt == expected_highlight_cnt,
       format!("{highlight_cnt} highlighted queries"),
     );
   }

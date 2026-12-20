@@ -96,3 +96,42 @@ pub fn query(target: Target, index: u8) -> Result<ClickBenchQuery> {
     .find(|query| query.index == index)
     .ok_or_else(|| Error::Input(format!("{} has no Q{index}", target.name())))
 }
+
+/// Parses a comma-separated `ClickBench` query list such as `Q29,Q24,Q30` or `29,24,30`.
+///
+/// Duplicates are removed and valid indices are checked against `1..=43`.
+///
+/// # Errors
+///
+/// Returns an input error for an empty list or an invalid query identifier.
+pub fn parse_query_li(csv: &str) -> Result<Vec<u8>> {
+  let max = QUERY_CNT as u8;
+  let mut out_li = Vec::new();
+  for raw in csv.split(',') {
+    let token = raw.trim();
+    if token.is_empty() {
+      continue;
+    }
+    let num = token
+      .strip_prefix('q')
+      .or_else(|| token.strip_prefix('Q'))
+      .unwrap_or(token);
+    let idx = num
+      .parse::<u8>()
+      .map_err(|err| Error::Input(format!("invalid ClickBench query `{token}`: {err}")))?;
+    if !(1..=max).contains(&idx) {
+      return Err(Error::Input(format!(
+        "ClickBench query Q{idx} is outside 1..={max}"
+      )));
+    }
+    if !out_li.contains(&idx) {
+      out_li.push(idx);
+    }
+  }
+  if out_li.is_empty() {
+    return Err(Error::Input(String::from(
+      "--clickbench-queries must name at least one query",
+    )));
+  }
+  Ok(out_li)
+}

@@ -15,6 +15,7 @@
 //! Failed queries retain the first ten raw rows and their column types for
 //! per-column mismatch evidence.
 
+pub mod baseline;
 pub mod checksum;
 pub mod client;
 pub mod config;
@@ -25,11 +26,12 @@ pub mod report;
 pub mod run;
 pub mod schema;
 
+pub use baseline::{ClickBenchTiDbBaseline, load_tidb_baseline};
 pub use checksum::Checksum;
 pub use client::{Client, ClientCfg, ColumnDesc, QueryOut};
 pub use config::ClickBenchConfig;
 pub use diagnose::{CellDiag, ColumnDiag, DIAG_ROW_CNT, QueryDiag, ResultDiag, TargetDiag};
 pub use measure::ClickBenchSample;
-pub use query::{ClickBenchQuery, HIGHLIGHT_LI, QUERY_CNT, catalog, query};
+pub use query::{ClickBenchQuery, HIGHLIGHT_LI, QUERY_CNT, catalog, parse_query_li, query};
 pub use report::{ClickBenchPairRow, ClickBenchParam, ClickBenchReport};
 pub use run::run;

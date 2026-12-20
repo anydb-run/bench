@@ -11,7 +11,7 @@ pub use crate::tpcc::config::{DEFAULT_GO_TPC, DEFAULT_GO_TPC_SRC};
 use crate::{
   error::{Error, Result},
   target::Target,
-  tpch::query::{QUERY_CNT, measured_query_csv},
+  tpch::query::{QUERY_CNT, QUERY_LI, csv_for_indices, query},
 };
 
 /// Default scale factor.
@@ -77,6 +77,10 @@ pub struct TpchConfig {
   pub cleanup: bool,
   /// Whether existing seeded tables are reused without cleanup or prepare.
   pub reuse_data: bool,
+  /// Optional prior paired JSON report supplying offline TiDB timings.
+  pub tidb_baseline: Option<PathBuf>,
+  /// Optional subset of TPC-H query indices (`1..=22`); empty means all 22.
+  pub query_li: Vec<u8>,
 }
 
 impl TpchConfig {
@@ -103,6 +107,8 @@ impl TpchConfig {
       check_output: true,
       cleanup: true,
       reuse_data: false,
+      tidb_baseline: None,
+      query_li: Vec::new(),
     }
   }
 
@@ -155,28 +161,59 @@ impl TpchConfig {
     }
   }
 
-  /// Cold execution count: one execution of every query.
-  #[inline]
-  pub const fn cold_count(&self) -> u64 {
-    QUERY_CNT as u64
+  /// Selected TPC-H query indices in execution order.
+  #[must_use]
+  pub fn selected_query_li(&self) -> Vec<u8> {
+    if self.query_li.is_empty() {
+      QUERY_LI.iter().map(|q| q.index).collect()
+    } else {
+      self.query_li.clone()
+    }
   }
 
-  /// Warm execution count: `warm_repeat_cnt` executions of every query.
+  /// Whether Q1 is part of the selected query set.
+  #[must_use]
+  pub fn includes_q1(&self) -> bool {
+    self.query_li.is_empty() || self.query_li.contains(&1)
+  }
+
+  /// Selected query indices executed via `go-tpc` (excluding Q1).
+  #[must_use]
+  pub fn go_tpc_query_li(&self) -> Vec<u8> {
+    self
+      .selected_query_li()
+      .into_iter()
+      .filter(|&idx| idx != 1)
+      .collect()
+  }
+
+  /// Cold execution count: one execution of every selected query.
   #[inline]
-  pub const fn warm_count(&self) -> u64 {
-    QUERY_CNT as u64 * self.warm_repeat_cnt as u64
+  pub fn cold_count(&self) -> u64 {
+    let cnt = if self.query_li.is_empty() {
+      QUERY_CNT
+    } else {
+      self.query_li.len()
+    };
+    cnt as u64
+  }
+
+  /// Warm execution count: `warm_repeat_cnt` executions of every selected query.
+  #[inline]
+  pub fn warm_count(&self) -> u64 {
+    self.cold_count() * u64::from(self.warm_repeat_cnt)
   }
 
   /// Query count passed to one `go-tpc` cold invocation.
   #[inline]
-  pub const fn go_tpc_cold_count(&self) -> u64 {
-    (QUERY_CNT - 1) as u64
+  pub fn go_tpc_cold_count(&self) -> u64 {
+    self.go_tpc_query_li().len() as u64
   }
 
   /// Query count passed to one `go-tpc` warm invocation.
   #[inline]
-  pub const fn go_tpc_warm_count(&self) -> u64 {
-    (QUERY_CNT - 1) as u64 * self.warm_repeat_cnt as u64
+  pub fn go_tpc_warm_count(&self) -> u64 {
+    self.go_tpc_cold_count() * u64::from(self.warm_repeat_cnt)
   }
 
   /// Whether the measured runs can use the SF1 answer files.
@@ -209,6 +246,9 @@ impl TpchConfig {
       return Err(Error::Input(String::from(
         "scale_factor and warm_repeat_cnt must be positive",
       )));
+    }
+    for &idx in &self.query_li {
+      query(idx)?;
     }
     Ok(())
   }
@@ -353,21 +393,29 @@ impl TpchPlan {
   /// Every process in execution order.
   #[must_use]
   pub fn invocation_li(&self) -> Vec<TpchInvocation> {
-    let mut out_li = Vec::with_capacity(Target::LIST.len() * 5);
+    let target_li: &[Target] = if self.config.tidb_baseline.is_some() {
+      &[Target::AnyDb]
+    } else {
+      &Target::LIST
+    };
+    let has_go_tpc_query = !self.config.go_tpc_query_li().is_empty();
+    let mut out_li = Vec::with_capacity(target_li.len() * 5);
     if !self.config.reuse_data {
       for phase in [Phase::CleanupBefore, Phase::Prepare] {
-        for target in Target::LIST {
+        for &target in target_li {
           out_li.push(self.invocation(target, phase));
         }
       }
     }
-    for phase in [Phase::ColdRun, Phase::WarmRun] {
-      for target in Target::LIST {
-        out_li.push(self.invocation(target, phase));
+    if has_go_tpc_query {
+      for phase in [Phase::ColdRun, Phase::WarmRun] {
+        for &target in target_li {
+          out_li.push(self.invocation(target, phase));
+        }
       }
     }
     if self.config.cleanup && !self.config.reuse_data {
-      for target in Target::LIST {
+      for &target in target_li {
         out_li.push(self.invocation(target, Phase::CleanupAfter));
       }
     }
@@ -375,13 +423,41 @@ impl TpchPlan {
   }
 
   /// Verifies that every paired invocation shares identical workload
-  /// parameters across both targets.
+  /// parameters across both targets, or validates single-target flags when an
+  /// offline TiDB baseline is supplied.
   ///
   /// # Errors
   ///
   /// Returns an input error when a pair differs beyond connection flags.
   pub fn verify_pair_parity(&self) -> Result<()> {
     let inv_li = self.invocation_li();
+    if self.config.tidb_baseline.is_some() {
+      for inv in &inv_li {
+        if inv.target != Target::AnyDb {
+          return Err(Error::Input(String::from(
+            "baseline plan must target anydbd only",
+          )));
+        }
+        let fingerprint = inv.workload_fingerprint();
+        let expected_count = format!("--count={}", inv.count);
+        if !fingerprint.contains(&expected_count) {
+          return Err(Error::Input(format!(
+            "plan missing execution count on {}",
+            inv.phase.name()
+          )));
+        }
+        if inv.phase.is_timed()
+          && self.config.verifies_output()
+          && !fingerprint.contains("--check=true")
+        {
+          return Err(Error::Input(format!(
+            "plan missing output check on {}",
+            inv.phase.name()
+          )));
+        }
+      }
+      return Ok(());
+    }
     let (pair_li, rem) = inv_li.as_chunks::<2>();
     if !rem.is_empty() {
       return Err(Error::Input(String::from("unpaired plan invocation")));
@@ -444,8 +520,14 @@ impl TpchPlan {
   fn arg_li(&self, target: Target, phase: Phase, count: u64) -> Vec<String> {
     let config = &self.config;
     let mut arg_li = Vec::with_capacity(28);
+    let go_tpc_q_li = config.go_tpc_query_li();
+    let queries_csv = if go_tpc_q_li.is_empty() {
+      csv_for_indices(&QUERY_LI.iter().map(|q| q.index).collect::<Vec<_>>())
+    } else {
+      csv_for_indices(&go_tpc_q_li)
+    };
     arg_li.push(String::from("tpch"));
-    push_pair(&mut arg_li, "--queries", &measured_query_csv());
+    push_pair(&mut arg_li, "--queries", &queries_csv);
     push_pair(&mut arg_li, "--sf", &config.scale_factor.to_string());
     arg_li.push(String::from(phase.action()));
     if phase == Phase::Prepare {

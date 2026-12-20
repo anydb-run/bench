@@ -35,7 +35,7 @@ use std::{
 
 use anydb_bench::ycsb::{
   Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir, YcsbReport,
-  build_go_ycsb_arg_li,
+  build_go_ycsb_arg_li, load_tidb_baseline,
 };
 use cli::{Cli, CliAction, FlameMode, ServerCmd, ServerProc, parse_cli};
 use hio::{
@@ -363,6 +363,28 @@ async fn run_all(
     server_pid_li,
   };
   let config = plan.config();
+  let mut baseline = match &config.tidb_baseline {
+    Some(path) => {
+      let loaded = load_tidb_baseline(path).map_err(|err| err.to_string())?;
+      if loaded.record_cnt != config.record_cnt
+        || loaded.op_cnt != config.op_cnt
+        || loaded.warmup_s != config.warmup_s
+      {
+        return Err(format!(
+          "ycsb baseline {} sizing ({}/{}/{}s) does not match run ({}/{}/{}s)",
+          path.display(),
+          loaded.record_cnt,
+          loaded.op_cnt,
+          loaded.warmup_s,
+          config.record_cnt,
+          config.op_cnt,
+          config.warmup_s
+        ));
+      }
+      Some(loaded)
+    }
+    None => None,
+  };
   let mut report = YcsbReport::new(config.record_cnt, config.op_cnt, config.warmup_s);
   let parity_err = plan.verify_pair_parity(work_dir.path()).err();
   report.check(
@@ -387,7 +409,21 @@ async fn run_all(
         if let Some(profile) = profile {
           report.push_profile(profile);
         }
-        if inv.target.is_anydb() {
+        if let Some(loaded) = baseline.as_mut() {
+          let tidb = loaded
+            .sample_map
+            .remove(&(inv.workload, inv.thread_cnt))
+            .ok_or_else(|| {
+              format!(
+                "ycsb baseline lacks TiDB sample for {} {}T",
+                inv.workload.name(),
+                inv.thread_cnt
+              )
+            })?;
+          report
+            .push_pair(sample, tidb)
+            .map_err(|err| err.to_string())?;
+        } else if inv.target.is_anydb() {
           pending = Some(sample);
         } else {
           let anydb = pending
@@ -474,6 +510,17 @@ fn real_main() -> Result<(), String> {
 async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   let plan =
     Plan::new(cli.config.clone(), cli.workload_li.clone()).map_err(|err| err.to_string())?;
+  if cli.config.tidb_baseline.is_some()
+    && (cli
+      .server_cmd_li
+      .iter()
+      .any(|cmd| cmd.target == Target::TiDb)
+      || cli.flame.covers(Target::TiDb))
+  {
+    return Err(String::from(
+      "--tidb-baseline cannot be combined with --tidb-cmd or --flamegraph tidb/both",
+    ));
+  }
   validate_input(&plan)?;
   let mut work_dir = match &cli.work_dir {
     Some(path) => WorkDir::at(path.clone()),

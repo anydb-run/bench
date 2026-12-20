@@ -10,6 +10,8 @@ use core::str::from_utf8;
 
 use itoa::Buffer;
 
+use crate::error::{Error, Result};
+
 /// Number of 64-bit lanes of one multiset checksum.
 const LANE_CNT: usize = 4;
 
@@ -68,6 +70,33 @@ impl Checksum {
   #[must_use]
   pub fn matches(&self, other: &Self) -> bool {
     self.row_cnt == other.row_cnt && self.lane_li == other.lane_li
+  }
+
+  /// Parses a hexadecimal rendering emitted by [`Self::hex`].
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error when the format does not match `<64 hex>/<rows>`.
+  pub fn from_hex(text: &str) -> Result<Self> {
+    let (digest_hex, rows_str) = text
+      .split_once('/')
+      .ok_or_else(|| Error::Input(format!("invalid checksum `{text}`: missing `/`")))?;
+    if digest_hex.len() != LANE_CNT * 16 {
+      return Err(Error::Input(format!(
+        "invalid checksum `{text}`: expected {} hex digits",
+        LANE_CNT * 16
+      )));
+    }
+    let mut lane_li = [0_u64; LANE_CNT];
+    for (idx, lane) in lane_li.iter_mut().enumerate() {
+      let part = &digest_hex[idx * 16..(idx + 1) * 16];
+      *lane = u64::from_str_radix(part, 16)
+        .map_err(|err| Error::Input(format!("invalid checksum lane `{part}`: {err}")))?;
+    }
+    let row_cnt = rows_str
+      .parse::<u64>()
+      .map_err(|err| Error::Input(format!("invalid checksum row count `{rows_str}`: {err}")))?;
+    Ok(Self { row_cnt, lane_li })
   }
 
   /// Stable hexadecimal rendering used by the reports.

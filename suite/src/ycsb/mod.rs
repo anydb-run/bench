@@ -15,10 +15,13 @@
 //! [`WorkDir`] owns the per-run temporary directory so no `/tmp` artifact
 //! survives a failed run.
 
+pub mod baseline;
 pub mod measurement;
 pub mod plan;
 pub mod report;
 pub mod workload;
+
+pub use baseline::{YcsbTiDbBaseline, load_tidb_baseline};
 
 pub use measurement::{Measurement, OpLatency};
 pub use plan::{Invocation, Phase, Plan, YcsbConfig, build_go_ycsb_arg_li};

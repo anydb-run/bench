@@ -7,6 +7,7 @@
 //! AnyDB side is selected by `primary` and may be the PostgreSQL or MariaDB
 //! listener.
 
+use core::slice::from_ref;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -117,6 +118,8 @@ pub struct YcsbConfig {
   pub request_distribution: String,
   /// Open-loop rate per second; zero keeps the closed-loop default.
   pub target_ops_per_s: u64,
+  /// Optional prior paired JSON report supplying offline TiDB samples.
+  pub tidb_baseline: Option<PathBuf>,
 }
 
 impl YcsbConfig {
@@ -150,6 +153,7 @@ impl YcsbConfig {
       field_len: DEFAULT_FIELD_LEN,
       request_distribution: String::from(DEFAULT_REQUEST_DISTRIBUTION),
       target_ops_per_s: 0,
+      tidb_baseline: None,
     }
   }
 
@@ -444,15 +448,20 @@ impl Plan {
   #[must_use]
   pub fn invocation_li(&self, out_dir: &Path) -> Vec<Invocation> {
     let pair = self.config.pair();
+    let target_li: &[Target] = if self.config.tidb_baseline.is_some() {
+      from_ref(&self.config.primary)
+    } else {
+      &pair
+    };
     let thread_cnt = self.config.thread_li.len();
     let mut out_li =
-      Vec::with_capacity(self.workload_li.len() * (pair.len() + thread_cnt * pair.len()));
+      Vec::with_capacity(self.workload_li.len() * (target_li.len() + thread_cnt * target_li.len()));
     for &workload in &self.workload_li {
-      for target in pair {
+      for &target in target_li {
         out_li.push(self.load_invocation(target, workload, out_dir));
       }
       for &thread_cnt in &self.config.thread_li {
-        for target in pair {
+        for &target in target_li {
           out_li.push(self.run_invocation(target, workload, thread_cnt, out_dir));
         }
       }
@@ -461,7 +470,8 @@ impl Plan {
   }
 
   /// Verifies that every paired invocation shares identical workload, thread,
-  /// record, operation and warm-up parameters across both targets.
+  /// record, operation and warm-up parameters across both targets, or validates
+  /// single-target flags when an offline TiDB baseline is supplied.
   ///
   /// # Errors
   ///
@@ -471,6 +481,33 @@ impl Plan {
     let expected_record = format!("recordcount={}", self.config.record_cnt);
     let expected_op = format!("operationcount={}", self.config.op_cnt);
     let expected_warmup = format!("warmuptime={}", self.config.warmup_s);
+    if self.config.tidb_baseline.is_some() {
+      for inv in &inv_li {
+        if inv.target != self.config.primary {
+          return Err(Error::Input(String::from(
+            "baseline plan must target the configured primary only",
+          )));
+        }
+        let fp = inv.workload_fingerprint();
+        let expected_thread = format!("threadcount={}", inv.thread_cnt);
+        if !fp.contains(&expected_record)
+          || !fp.contains(&expected_op)
+          || !fp.contains(&expected_thread)
+        {
+          return Err(Error::Input(format!(
+            "plan missing record, operation or thread count on {}",
+            inv.workload.name()
+          )));
+        }
+        if inv.phase == Phase::Run && !fp.contains(&expected_warmup) {
+          return Err(Error::Input(format!(
+            "plan missing warm-up window on {}",
+            inv.workload.name()
+          )));
+        }
+      }
+      return Ok(());
+    }
     let (pair_li, rem) = inv_li.as_chunks::<2>();
     if !rem.is_empty() {
       return Err(Error::Input(String::from("unpaired plan invocation")));

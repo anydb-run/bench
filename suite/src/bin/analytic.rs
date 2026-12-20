@@ -6,11 +6,14 @@
 //! cargo run -p anydb_bench --bin analytic -- --build-go-tpc
 //! ```
 //!
-//! The runner expects both servers to accept connections on their configured
-//! ports. It drives `go-tpc tpch` for the 22 TPC-H queries and its own
-//! PostgreSQL/MySQL text-protocol clients for the 43 `ClickBench` queries.
-//! Files `<out>-tpch.{json,md}` and `<out>-clickbench.{json,md}` are written
-//! next to the standard-output report.
+//! The runner drives `go-tpc tpch` for the TPC-H queries and its own
+//! PostgreSQL/MySQL text-protocol clients for the `ClickBench` queries.
+//! Either section may reuse an offline TiDB baseline JSON report so iterative
+//! runs only hit `anydbd`. Files `<out>-tpch.{json,md}` and
+//! `<out>-clickbench.{json,md}` are written next to the standard-output report.
+
+#[path = "analytic/cli.rs"]
+mod cli;
 
 use std::{
   env, fs,
@@ -26,11 +29,12 @@ use anydb_bench::{
   target::Target,
   tpcc::check::failure_line_li,
   tpch::{
-    DEFAULT_GO_TPC_SRC, Phase as TpchPhase, TpchConfig, TpchInvocation, TpchMeasurement, TpchOp,
-    TpchParam, TpchPlan, TpchReport, TpchRun, build_go_tpc_arg_li, measure_q1,
+    Phase as TpchPhase, TpchConfig, TpchInvocation, TpchMeasurement, TpchOp, TpchParam, TpchPlan,
+    TpchReport, TpchRun, build_go_tpc_arg_li, load_tidb_baseline, measure_q1,
   },
   work_dir::WorkDir,
 };
+use cli::{CliAction, USAGE, parse_cli};
 use hio::{
   Runtime, RuntimeBuilder,
   proc::{ProcSpawnDriver, SpawnOpt, StdioMode},
@@ -38,84 +42,21 @@ use hio::{
 };
 use hio_trait::PathView;
 
-/// Default report base path.
-const DEFAULT_OUT: &str = "target/analytic-report";
 /// Shell wrapper that captures both standard streams of one child.
 const CAPTURE_SCRIPT: &str = "out=$1; shift; exec \"$@\" >\"$out\" 2>&1";
-
-/// Usage message printed on `-h` / `--help`.
-const USAGE: &str = "\
-Usage: analytic [OPTIONS]
-
-Compare live anydbd (PostgreSQL wire, 5432) against tidb-server (MySQL wire, 14000)
-on go-tpc TPC-H (22 queries) and ClickBench (43 queries).
-
-Options:
-  -h, --help                    Show this help message and exit
-      --smoke                   Use fast smoke sizing
-      --json                    Print JSON instead of Markdown
-      --keep                    Keep the temporary transcript directory
-      --out <base>              Output path base (default target/analytic-report)
-      --work-dir <dir>          Explicit non-existent transcript directory
-      --skip-tpch               Skip the TPC-H section
-      --skip-clickbench         Skip the ClickBench section
-      --build-go-tpc            Build ../ref/bench/go_tpc into --go-tpc
-      --go-tpc <path>           go-tpc binary (default bin/go-tpc)
-      --tpch-sf <n>             TPC-H scale factor (default 1)
-      --tpch-warm-reps <n>      Warm executions per TPC-H query (default 3)
-      --tpch-no-check           Disable the SF1 answer check
-      --tpch-keep-data          Do not drop the TPC-H tables
-      --tpch-reuse-data         Reuse existing TPC-H tables without prepare
-      --clickbench-rows <n>     Deterministic hits rows per target
-      --clickbench-chunk <n>    Rows per ClickBench INSERT
-      --clickbench-warm <n>     Warm executions per ClickBench query
-      --clickbench-keep-data    Do not drop the ClickBench table
-      --timeout <sec>           Connect and query timeout
-      --host <host>             Shared server host (default 127.0.0.1)
-      --anydb-port <port>       anydbd wire port (default 5432)
-      --tidb-port <port>        tidb-server wire port (default 14000)
-      --anydb-db <name>         anydbd database (default anydb)
-      --anydb-user <name>       anydbd login user (default anydb)
-      --anydb-password <pw>     anydbd login password (default secret)
-      --tidb-db <name>          tidb-server database (default test)
-      --tidb-user <name>        tidb-server login user (default root)
-      --tidb-password <pw>      tidb-server login password (default empty)
-";
-
-/// Top-level command action parsed from CLI flags.
-enum CliAction {
-  /// Print usage and exit zero.
-  Help,
-  /// Compile `go-tpc` and exit.
-  BuildGoTpc {
-    /// Upstream source directory.
-    src_dir: PathBuf,
-    /// Output binary path.
-    out_bin: PathBuf,
-  },
-  /// Execute the live comparison.
-  Run(Box<Cli>),
-}
-
-/// Parsed command line.
-struct Cli {
-  /// Print JSON instead of Markdown.
-  json: bool,
-  /// Keep the temporary directory.
-  keep: bool,
-  /// Report base path.
-  out: String,
-  /// Explicit work directory.
-  work_dir: Option<PathBuf>,
-  /// Whether the TPC-H section runs.
-  run_tpch: bool,
-  /// Whether the ClickBench section runs.
-  run_clickbench: bool,
-  /// TPC-H configuration.
-  tpch: TpchConfig,
-  /// ClickBench configuration.
-  clickbench: ClickBenchConfig,
-}
+/// Timeout of the TPC-H compatibility shim connection.
+const SHIM_TIMEOUT_S: u64 = 600;
+/// Upstream `go-tpc` builds `revenue0` with MySQL `date_add` even when the
+/// driver is PostgreSQL, so the runner installs an equivalent function before
+/// the measured runs.
+const PG_DATE_ADD_SHIM: &str = "\
+CREATE OR REPLACE FUNCTION date_add(timestamp, interval) RETURNS timestamp \
+AS $$ SELECT $1 + $2 $$ LANGUAGE sql";
+/// Statements that remove the shim and the view that depends on it.
+const PG_SHIM_CLEANUP_LI: [&str; 2] = [
+  "DROP VIEW IF EXISTS revenue0",
+  "DROP FUNCTION IF EXISTS date_add(timestamp, interval)",
+];
 
 /// Result of one spawned process.
 struct ProcOutcome {
@@ -126,13 +67,11 @@ struct ProcOutcome {
 }
 
 impl ProcOutcome {
-  /// Whether the process exited with code zero.
   #[inline]
   fn clean(&self) -> bool {
     matches!(self.status, ProcExitStatus::Exited(0))
   }
 
-  /// Human-readable termination reason.
   fn status_text(&self) -> String {
     match self.status {
       ProcExitStatus::Exited(code) => format!("exited with {code}"),
@@ -141,169 +80,20 @@ impl ProcOutcome {
   }
 }
 
-/// Parses the command line.
-fn parse_cli() -> Result<CliAction, String> {
-  let raw_li: Vec<String> = env::args().skip(1).collect();
-  if raw_li.iter().any(|arg| arg == "-h" || arg == "--help") {
-    return Ok(CliAction::Help);
-  }
-  let smoke = raw_li.iter().any(|arg| arg == "--smoke");
-  let mut cli = Cli {
-    json: raw_li.iter().any(|arg| arg == "--json"),
-    keep: raw_li.iter().any(|arg| arg == "--keep"),
-    out: String::from(DEFAULT_OUT),
-    work_dir: None,
-    run_tpch: !raw_li.iter().any(|arg| arg == "--skip-tpch"),
-    run_clickbench: !raw_li.iter().any(|arg| arg == "--skip-clickbench"),
-    tpch: if smoke {
-      TpchConfig::smoke()
-    } else {
-      TpchConfig::full()
-    },
-    clickbench: if smoke {
-      ClickBenchConfig::smoke()
-    } else {
-      ClickBenchConfig::full()
-    },
-  };
-  if raw_li.iter().any(|arg| arg == "--tpch-no-check") {
-    cli.tpch.check_output = false;
-  }
-  if raw_li.iter().any(|arg| arg == "--tpch-keep-data") {
-    cli.tpch.cleanup = false;
-  }
-  if raw_li.iter().any(|arg| arg == "--tpch-reuse-data") {
-    cli.tpch.reuse_data = true;
-  }
-  if raw_li.iter().any(|arg| arg == "--clickbench-keep-data") {
-    cli.clickbench.cleanup = false;
-  }
-  let mut idx = 0;
-  while idx < raw_li.len() {
-    let arg = raw_li[idx].as_str();
-    match arg {
-      "--smoke"
-      | "--json"
-      | "--keep"
-      | "--skip-tpch"
-      | "--skip-clickbench"
-      | "--build-go-tpc"
-      | "--tpch-no-check"
-      | "--tpch-keep-data"
-      | "--tpch-reuse-data"
-      | "--clickbench-keep-data" => {}
-      "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
-      "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
-      "--go-tpc" => cli.tpch.go_tpc = PathBuf::from(take_value(&raw_li, &mut idx, arg)?),
-      "--tpch-sf" => cli.tpch.scale_factor = parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      "--tpch-warm-reps" => {
-        cli.tpch.warm_repeat_cnt = parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--clickbench-rows" => {
-        cli.clickbench.row_cnt = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--clickbench-chunk" => {
-        cli.clickbench.chunk_row_cnt = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--clickbench-warm" => {
-        cli.clickbench.warm_cnt = parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--timeout" => {
-        let timeout_s = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-        cli.clickbench.timeout_s = timeout_s;
-      }
-      "--host" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.host = value.clone();
-        cli.clickbench.host = value;
-      }
-      "--anydb-port" => {
-        let port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-        cli.tpch.anydb_port = port;
-        cli.clickbench.anydb_port = port;
-      }
-      "--tidb-port" => {
-        let port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-        cli.tpch.tidb_port = port;
-        cli.clickbench.tidb_port = port;
-      }
-      "--anydb-db" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.anydb_db = value.clone();
-        cli.clickbench.anydb_db = value;
-      }
-      "--anydb-user" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.anydb_user = value.clone();
-        cli.clickbench.anydb_user = value;
-      }
-      "--anydb-password" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.anydb_password = value.clone();
-        cli.clickbench.anydb_password = value;
-      }
-      "--tidb-db" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.tidb_db = value.clone();
-        cli.clickbench.tidb_db = value;
-      }
-      "--tidb-user" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.tidb_user = value.clone();
-        cli.clickbench.tidb_user = value;
-      }
-      "--tidb-password" => {
-        let value = take_value(&raw_li, &mut idx, arg)?;
-        cli.tpch.tidb_password = value.clone();
-        cli.clickbench.tidb_password = value;
-      }
-      // An unknown flag or a stray value would silently change the measured
-      // workload, so the parser rejects it instead of ignoring it.
-      _ => return Err(format!("unknown argument: {arg}")),
-    }
-    idx += 1;
-  }
-  if raw_li.iter().any(|arg| arg == "--build-go-tpc") {
-    return Ok(CliAction::BuildGoTpc {
-      src_dir: PathBuf::from(DEFAULT_GO_TPC_SRC),
-      out_bin: cli.tpch.go_tpc,
-    });
-  }
-  Ok(CliAction::Run(Box::new(cli)))
+/// One section report.
+enum Report {
+  /// TPC-H report.
+  Tpch(TpchReport),
+  /// ClickBench report.
+  ClickBench(clickbench::ClickBenchReport),
 }
 
-/// Consumes the value of `flag`.
-fn take_value(raw_li: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
-  *idx += 1;
-  raw_li
-    .get(*idx)
-    .cloned()
-    .ok_or_else(|| format!("missing value for {flag}"))
-}
-
-/// Parses one unsigned 64-bit value.
-fn parse_u64(text: &str, flag: &str) -> Result<u64, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
-}
-
-/// Parses one unsigned 32-bit value.
-fn parse_u32(text: &str, flag: &str) -> Result<u32, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
-}
-
-/// Parses one unsigned 16-bit value.
-fn parse_u16(text: &str, flag: &str) -> Result<u16, String> {
-  text.parse().map_err(|err| format!("{flag}: {err}"))
-}
-
-/// Writes one progress line to standard error.
 fn progress(message: &str) {
   let mut out = BufWriter::new(io::stderr());
   let _ = writeln!(out, "{message}");
   let _ = out.flush();
 }
 
-/// Resolves a possibly relative path against the current directory.
 fn absolute_path(path: &Path) -> Result<PathBuf, String> {
   if path.is_absolute() {
     return Ok(path.to_path_buf());
@@ -313,7 +103,6 @@ fn absolute_path(path: &Path) -> Result<PathBuf, String> {
     .map_err(|err| format!("cwd: {err}"))
 }
 
-/// Spawns one child through the `hio` process contract.
 fn spawn(
   rt: &Runtime,
   program: &Path,
@@ -336,7 +125,6 @@ fn spawn(
     .map_err(|err| format!("spawn {}: {err}", program.display()))
 }
 
-/// Runs one process and reads its combined transcript.
 async fn run_capture(
   rt: &Runtime,
   program: &Path,
@@ -370,7 +158,6 @@ async fn run_capture(
   Ok(ProcOutcome { status, text })
 }
 
-/// Compiles `go-tpc` from `src_dir` into `out_bin`.
 async fn build_go_tpc(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
   let abs_out = absolute_path(out_bin)?;
   if let Some(parent) = abs_out.parent()
@@ -404,7 +191,6 @@ async fn build_go_tpc(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<()
   }
 }
 
-/// Requires a clean process exit.
 fn require_clean(outcome: &ProcOutcome, inv: &TpchInvocation) -> Result<(), String> {
   if outcome.clean() {
     Ok(())
@@ -418,21 +204,6 @@ fn require_clean(outcome: &ProcOutcome, inv: &TpchInvocation) -> Result<(), Stri
   }
 }
 
-/// Timeout of the TPC-H compatibility shim connection.
-const SHIM_TIMEOUT_S: u64 = 600;
-/// Upstream `go-tpc` builds `revenue0` with MySQL `date_add` even when the
-/// driver is PostgreSQL, so the runner installs an equivalent function before
-/// the measured runs.
-const PG_DATE_ADD_SHIM: &str = "\
-CREATE OR REPLACE FUNCTION date_add(timestamp, interval) RETURNS timestamp \
-AS $$ SELECT $1 + $2 $$ LANGUAGE sql";
-/// Statements that remove the shim and the view that depends on it.
-const PG_SHIM_CLEANUP_LI: [&str; 2] = [
-  "DROP VIEW IF EXISTS revenue0",
-  "DROP FUNCTION IF EXISTS date_add(timestamp, interval)",
-];
-
-/// Client settings of one TPC-H connection.
 fn tpch_client_cfg(config: &TpchConfig, target: Target) -> ClientCfg {
   ClientCfg {
     target,
@@ -445,15 +216,10 @@ fn tpch_client_cfg(config: &TpchConfig, target: Target) -> ClientCfg {
   }
 }
 
-/// Client settings of the anydbd TPC-H connection.
 fn pg_client_cfg(config: &TpchConfig) -> ClientCfg {
   tpch_client_cfg(config, Target::AnyDb)
 }
 
-/// Drops the upstream `revenue0` view before the table cleanup.
-///
-/// PostgreSQL refuses to drop a table while a view depends on it, and
-/// `go-tpc tpch cleanup` only drops the eight base tables.
 fn drop_tpch_view(config: &TpchConfig, target: Target) {
   let Ok(mut client) = Client::connect(&tpch_client_cfg(config, target)) else {
     return;
@@ -464,7 +230,6 @@ fn drop_tpch_view(config: &TpchConfig, target: Target) {
   client.close();
 }
 
-/// Installs the `date_add` compatibility function on anydbd.
 fn install_tpch_shim(config: &TpchConfig) -> Result<(), String> {
   let mut client = Client::connect(&pg_client_cfg(config)).map_err(|err| err.to_string())?;
   let result = client
@@ -475,7 +240,6 @@ fn install_tpch_shim(config: &TpchConfig) -> Result<(), String> {
   result
 }
 
-/// Best-effort removal of the shim and the upstream view.
 fn cleanup_tpch_shim(config: &TpchConfig) {
   let Ok(mut client) = Client::connect(&pg_client_cfg(config)) else {
     return;
@@ -486,16 +250,47 @@ fn cleanup_tpch_shim(config: &TpchConfig) {
   client.close();
 }
 
-/// Runs the TPC-H section and returns its report.
+type Q1Check = (Target, TpchPhase, bool, String);
+
+fn record_q1_sample(
+  config: &TpchConfig,
+  target: Target,
+  phase: TpchPhase,
+  measurement: &mut TpchMeasurement,
+  q1_check_li: &mut Vec<Q1Check>,
+) -> Result<(), String> {
+  if !config.includes_q1() {
+    return Ok(());
+  }
+  let q1_count = match phase {
+    TpchPhase::ColdRun => 1,
+    TpchPhase::WarmRun => config.warm_repeat_cnt,
+    _ => return Err(String::from("timed phase expected for Q1")),
+  };
+  let q1_sample =
+    measure_q1(config, target, q1_count).map_err(|err| format!("tpch q1 {}: {err}", target.name()))?;
+  progress(&format!("tpch q1 {}", q1_sample.detail));
+  if config.verifies_output() {
+    q1_check_li.push((target, phase, q1_sample.passed, q1_sample.detail.clone()));
+  }
+  measurement
+    .insert_op(TpchOp {
+      query_index: 1,
+      avg_s: q1_sample.avg_s,
+    })
+    .map_err(|err| format!("tpch q1 {}: {err}", target.name()))
+}
+
 async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<TpchReport, String> {
   let config = plan.config();
+  let selected_li = config.selected_query_li();
   let param = TpchParam {
     scale_factor: config.scale_factor,
     warm_repeat_cnt: config.warm_repeat_cnt,
     cold_count: config.cold_count(),
     warm_count: config.warm_count(),
   };
-  let mut report = TpchReport::new(param);
+  let mut report = TpchReport::new(param).with_query_li(selected_li);
   let parity_err = plan.verify_pair_parity().err();
   report.check(
     "plan_config_parity",
@@ -513,7 +308,8 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
       |err| err.to_string(),
     ),
   );
-  if !config.go_tpc.is_file() {
+  let has_go_tpc_query = !config.go_tpc_query_li().is_empty();
+  if (has_go_tpc_query || !config.reuse_data) && !config.go_tpc.is_file() {
     return Err(format!(
       "go-tpc {} not found; build it with docker/build_go_tpc.sh or --build-go-tpc",
       config.go_tpc.display()
@@ -523,10 +319,22 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
   let mut cold_tidb = None;
   let mut warm_anydb = None;
   let mut warm_tidb = None;
+  if let Some(baseline_path) = &config.tidb_baseline {
+    let baseline = load_tidb_baseline(baseline_path).map_err(|err| err.to_string())?;
+    if baseline.scale_factor != config.scale_factor {
+      return Err(format!(
+        "tpch baseline {} has sf={}, expected sf={}",
+        baseline_path.display(),
+        baseline.scale_factor,
+        config.scale_factor
+      ));
+    }
+    cold_tidb = Some(baseline.cold);
+    warm_tidb = Some(baseline.warm);
+  }
   let mut failure_li = Vec::new();
   let mut q1_check_li = Vec::new();
   let mut output_checked = false;
-  let mut paired = false;
   for inv in plan.invocation_li() {
     progress(&format!(
       "tpch {} {} count={}",
@@ -557,28 +365,13 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
         output_checked = true;
         let mut measurement = TpchMeasurement::parse(&outcome.text)
           .map_err(|err| format!("parse {}: {err}", path.display()))?;
-        let q1_count = match inv.phase {
-          TpchPhase::ColdRun => 1,
-          TpchPhase::WarmRun => config.warm_repeat_cnt,
-          _ => return Err(String::from("timed phase expected for Q1")),
-        };
-        let q1_sample = measure_q1(config, inv.target, q1_count)
-          .map_err(|err| format!("tpch q1 {}: {err}", inv.target.name()))?;
-        progress(&format!("tpch q1 {}", q1_sample.detail));
-        if config.verifies_output() {
-          q1_check_li.push((
-            inv.target,
-            inv.phase,
-            q1_sample.passed,
-            q1_sample.detail.clone(),
-          ));
-        }
-        measurement
-          .insert_op(TpchOp {
-            query_index: 1,
-            avg_s: q1_sample.avg_s,
-          })
-          .map_err(|err| format!("tpch q1 {}: {err}", inv.target.name()))?;
+        record_q1_sample(
+          config,
+          inv.target,
+          inv.phase,
+          &mut measurement,
+          &mut q1_check_li,
+        )?;
         match (inv.phase, inv.target) {
           (TpchPhase::ColdRun, Target::AnyDb) => cold_anydb = Some(measurement),
           (TpchPhase::ColdRun, Target::TiDb) => cold_tidb = Some(measurement),
@@ -586,48 +379,78 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
           (TpchPhase::WarmRun, Target::TiDb) => warm_tidb = Some(measurement),
           _ => {}
         }
-        if let (Some(cold_anydb), Some(cold_tidb), Some(warm_anydb), Some(warm_tidb)) = (
-          cold_anydb.as_ref(),
-          cold_tidb.as_ref(),
-          warm_anydb.as_ref(),
-          warm_tidb.as_ref(),
-        ) {
-          report
-            .push_pair(
-              TpchRun {
-                target: Target::AnyDb,
-                cold: cold_anydb,
-                warm: warm_anydb,
-              },
-              TpchRun {
-                target: Target::TiDb,
-                cold: cold_tidb,
-                warm: warm_tidb,
-              },
-            )
-            .map_err(|err| err.to_string())?;
-          paired = true;
-        }
       }
     }
   }
-  if !paired {
-    return Err(String::from("TPC-H plan produced no measured pair"));
+  if !has_go_tpc_query && config.includes_q1() {
+    let target_li: &[Target] = if config.tidb_baseline.is_some() {
+      &[Target::AnyDb]
+    } else {
+      &Target::LIST
+    };
+    for &target in target_li {
+      let mut cold = TpchMeasurement::default();
+      record_q1_sample(
+        config,
+        target,
+        TpchPhase::ColdRun,
+        &mut cold,
+        &mut q1_check_li,
+      )?;
+      let mut warm = TpchMeasurement::default();
+      record_q1_sample(
+        config,
+        target,
+        TpchPhase::WarmRun,
+        &mut warm,
+        &mut q1_check_li,
+      )?;
+      if target == Target::AnyDb {
+        cold_anydb = Some(cold);
+        warm_anydb = Some(warm);
+      } else {
+        cold_tidb = Some(cold);
+        warm_tidb = Some(warm);
+      }
+    }
+    output_checked = true;
   }
+  let (Some(cold_anydb), Some(cold_tidb), Some(warm_anydb), Some(warm_tidb)) = (
+    cold_anydb.as_ref(),
+    cold_tidb.as_ref(),
+    warm_anydb.as_ref(),
+    warm_tidb.as_ref(),
+  ) else {
+    return Err(String::from("TPC-H plan produced no measured pair"));
+  };
+  report
+    .push_pair(
+      TpchRun {
+        target: Target::AnyDb,
+        cold: cold_anydb,
+        warm: warm_anydb,
+      },
+      TpchRun {
+        target: Target::TiDb,
+        cold: cold_tidb,
+        warm: warm_tidb,
+      },
+    )
+    .map_err(|err| err.to_string())?;
   report.finish();
   let checked = config.verifies_output();
   report.check_output(
     !checked || (output_checked && failure_li.is_empty()),
     if checked {
       format!(
-        "go-tpc Q2-Q22 failure lines: {}; Q1 verified independently with 108-day filter",
+        "go-tpc Q2-Q22 failure lines: {}; Q1 verified independently when selected",
         failure_li.len()
       )
     } else {
       String::from("SF1 answer check skipped")
     },
   );
-  if checked {
+  if checked && config.includes_q1() {
     let q1_failure_li: Vec<String> = q1_check_li
       .iter()
       .filter(|(_, _, passed, _)| !passed)
@@ -643,15 +466,14 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
       },
     );
   }
-  if config.cleanup {
+  if config.cleanup && !config.reuse_data {
     cleanup_tpch_shim(config);
   }
   Ok(report)
 }
 
-/// Best-effort cleanup after a failed TPC-H section.
 async fn cleanup_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) {
-  if !plan.config().cleanup {
+  if !plan.config().cleanup || plan.config().reuse_data {
     return;
   }
   for inv in plan.invocation_li() {
@@ -665,16 +487,26 @@ async fn cleanup_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) {
   cleanup_tpch_shim(plan.config());
 }
 
-/// Runs the ClickBench section.
 fn run_clickbench(config: &ClickBenchConfig) -> Result<clickbench::ClickBenchReport, String> {
   progress(&format!(
-    "clickbench rows={} warm={}",
-    config.row_cnt, config.warm_cnt
+    "clickbench rows={} warm={} reuse={} queries={}",
+    config.row_cnt,
+    config.warm_cnt,
+    config.reuse_data,
+    if config.query_li.is_empty() {
+      String::from("all")
+    } else {
+      config
+        .query_li
+        .iter()
+        .map(|q| format!("Q{q}"))
+        .collect::<Vec<_>>()
+        .join(",")
+    }
   ));
   clickbench::run(config).map_err(|err| err.to_string())
 }
 
-/// Writes `data` to `path`.
 fn write_file(path: &str, data: &[u8]) -> io::Result<()> {
   if let Some(parent) = Path::new(path).parent()
     && !parent.as_os_str().is_empty()
@@ -687,7 +519,6 @@ fn write_file(path: &str, data: &[u8]) -> io::Result<()> {
   out.flush()
 }
 
-/// Writes one report pair and returns the two file paths.
 fn persist(base: &str, suffix: &str, json: &str, markdown: &str) -> io::Result<(String, String)> {
   let stem = base
     .strip_suffix(".json")
@@ -700,7 +531,6 @@ fn persist(base: &str, suffix: &str, json: &str, markdown: &str) -> io::Result<(
   Ok((json_path, md_path))
 }
 
-/// Writes the section reports as one JSON object.
 fn write_json_object(out: &mut impl Write, json_li: &[(&str, String)]) -> io::Result<()> {
   out.write_all(b"{")?;
   for (index, (name, json)) in json_li.iter().enumerate() {
@@ -712,7 +542,6 @@ fn write_json_object(out: &mut impl Write, json_li: &[(&str, String)]) -> io::Re
   out.write_all(b"}\n")
 }
 
-/// Runs the harness.
 fn real_main() -> Result<(), String> {
   let cli = match parse_cli()? {
     CliAction::Help => {
@@ -735,7 +564,9 @@ fn real_main() -> Result<(), String> {
     return Err(String::from("both sections are disabled"));
   }
   validate_endpoint(&cli.tpch.host, cli.tpch.anydb_port)?;
-  validate_endpoint(&cli.tpch.host, cli.tpch.tidb_port)?;
+  if cli.needs_live_tidb() {
+    validate_endpoint(&cli.tpch.host, cli.tpch.tidb_port)?;
+  }
   let mut work_dir = match cli.work_dir {
     Some(path) => WorkDir::at(path).map_err(|err| err.to_string())?,
     None => WorkDir::create(&env::temp_dir(), "analytic").map_err(|err| err.to_string())?,
@@ -802,15 +633,6 @@ fn real_main() -> Result<(), String> {
   Ok(())
 }
 
-/// One section report.
-enum Report {
-  /// TPC-H report.
-  Tpch(TpchReport),
-  /// ClickBench report.
-  ClickBench(clickbench::ClickBenchReport),
-}
-
-/// Confirms both endpoints accept a TCP connection before any process starts.
 fn validate_endpoint(host: &str, port: u16) -> Result<(), String> {
   let address_li = (host, port)
     .to_socket_addrs()

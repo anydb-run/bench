@@ -1,7 +1,9 @@
 //! Sizing and connection settings of the `ClickBench` comparator.
 
+use std::path::PathBuf;
+
 use crate::{
-  clickbench::client::ClientCfg,
+  clickbench::{client::ClientCfg, query::QUERY_CNT},
   error::{Error, Result},
   target::Target,
   tpcc::config::{
@@ -65,6 +67,12 @@ pub struct ClickBenchConfig {
   pub timeout_s: u64,
   /// Whether the seeded table is dropped after the run.
   pub cleanup: bool,
+  /// Whether an existing seeded `hits` table is reused without reseeding or dropping.
+  pub reuse_data: bool,
+  /// Optional prior paired JSON report supplying offline TiDB timings and checksums.
+  pub tidb_baseline: Option<PathBuf>,
+  /// Optional subset of `ClickBench` query indices (`1..=43`); empty means all 43.
+  pub query_li: Vec<u8>,
 }
 
 impl ClickBenchConfig {
@@ -90,6 +98,19 @@ impl ClickBenchConfig {
       warm_cnt: SMOKE_WARM_CNT,
       timeout_s: DEFAULT_TIMEOUT_S,
       cleanup: true,
+      reuse_data: false,
+      tidb_baseline: None,
+      query_li: Vec::new(),
+    }
+  }
+
+  /// Selected `ClickBench` query indices in execution order.
+  #[must_use]
+  pub fn selected_query_li(&self) -> Vec<u8> {
+    if self.query_li.is_empty() {
+      (1..=QUERY_CNT as u8).collect()
+    } else {
+      self.query_li.clone()
     }
   }
 
@@ -194,6 +215,14 @@ impl ClickBenchConfig {
         "chunk_row_cnt {} exceeds row_cnt {}",
         self.chunk_row_cnt, self.row_cnt
       )));
+    }
+    let max = QUERY_CNT as u8;
+    for &idx in &self.query_li {
+      if !(1..=max).contains(&idx) {
+        return Err(Error::Input(format!(
+          "ClickBench query Q{idx} is outside 1..={max}"
+        )));
+      }
     }
     Ok(())
   }

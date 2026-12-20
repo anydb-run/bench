@@ -46,6 +46,7 @@ Options:
       --tidb-db <name>       tidb-server database name (default test)
       --tidb-user <name>     tidb-server login user (default root)
       --tidb-password <pw>   tidb-server login password (default empty)
+      --tidb-baseline <path> Reuse TiDB samples from a paired YCSB JSON report
       --table <name>         Benchmark table name (default usertable)
       --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
       --anydb-mariadb-cmd <cmd>  Spawn and stop the MariaDB anydbd listener
@@ -221,6 +222,9 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       "--tidb-db" => cli.config.tidb_db = take_value(&raw_li, &mut idx, arg)?,
       "--tidb-user" => cli.config.tidb_user = take_value(&raw_li, &mut idx, arg)?,
       "--tidb-password" => cli.config.tidb_password = take_value(&raw_li, &mut idx, arg)?,
+      "--tidb-baseline" => {
+        cli.config.tidb_baseline = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?));
+      }
       "--table" => cli.config.table = take_value(&raw_li, &mut idx, arg)?,
       "--anydb-port" => {
         cli.config.anydb_port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?;

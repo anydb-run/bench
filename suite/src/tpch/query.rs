@@ -146,6 +146,59 @@ pub fn measured_query_csv() -> String {
   csv_for(QUERY_LI.iter().filter(|query| query.index != 1))
 }
 
+/// Formats selected `go-tpc` query indices as CSV, excluding Q1.
+#[must_use]
+pub fn csv_for_indices(index_li: &[u8]) -> String {
+  let mut out = String::with_capacity(index_li.len() * 3);
+  let mut first = true;
+  for &index in index_li {
+    if index == 1 {
+      continue;
+    }
+    if !first {
+      out.push(',');
+    }
+    first = false;
+    out.push('q');
+    out.push_str(&index.to_string());
+  }
+  out
+}
+
+/// Parses a comma-separated TPC-H query list such as `q19,q10,q9` or `19,10,9`.
+///
+/// Duplicates are removed and valid indices are checked against `1..=22`.
+///
+/// # Errors
+///
+/// Returns an input error for an empty list or an invalid query identifier.
+pub fn parse_query_li(csv: &str) -> Result<Vec<u8>> {
+  let mut out_li = Vec::new();
+  for raw in csv.split(',') {
+    let token = raw.trim();
+    if token.is_empty() {
+      continue;
+    }
+    let num = token
+      .strip_prefix('q')
+      .or_else(|| token.strip_prefix('Q'))
+      .unwrap_or(token);
+    let idx = num
+      .parse::<u8>()
+      .map_err(|err| Error::Input(format!("invalid TPC-H query `{token}`: {err}")))?;
+    query(idx)?;
+    if !out_li.contains(&idx) {
+      out_li.push(idx);
+    }
+  }
+  if out_li.is_empty() {
+    return Err(Error::Input(String::from(
+      "--tpch-queries must name at least one query",
+    )));
+  }
+  Ok(out_li)
+}
+
 /// Joins query names with commas.
 fn csv_for<'a>(iter: impl Iterator<Item = &'a TpchQuery>) -> String {
   let mut out = String::with_capacity(QUERY_CNT * 3);

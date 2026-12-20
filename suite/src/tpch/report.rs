@@ -82,6 +82,8 @@ pub struct TpchReport {
   pub row_li: Vec<TpchPairRow>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
+  /// Expected TPC-H query indices in execution order.
+  expected_query_li: Vec<u8>,
 }
 
 impl TpchReport {
@@ -98,7 +100,17 @@ impl TpchReport {
       param,
       row_li: Vec::with_capacity(QUERY_CNT),
       check_li: Vec::new(),
+      expected_query_li: QUERY_LI.iter().map(|q| q.index).collect(),
     }
+  }
+
+  /// Overrides the expected query subset reported and asserted by `finish`.
+  #[must_use]
+  pub fn with_query_li(mut self, query_li: Vec<u8>) -> Self {
+    if !query_li.is_empty() {
+      self.expected_query_li = query_li;
+    }
+    self
   }
 
   /// Appends one target pair and its assertions.
@@ -112,7 +124,11 @@ impl TpchReport {
         "pair must hold the anydbd run first and the tidb-server run second",
       )));
     }
-    for query in QUERY_LI {
+    let expected = self.expected_query_li.clone();
+    for idx in expected {
+      let Some(query) = QUERY_LI.iter().copied().find(|q| q.index == idx) else {
+        continue;
+      };
       let cold_anydb = anydb.cold.op(query.index);
       let cold_tidb = tidb.cold.op(query.index);
       let warm_anydb = anydb.warm.op(query.index);
@@ -177,10 +193,11 @@ impl TpchReport {
 
   /// Appends the run-wide coverage assertion.
   pub fn finish(&mut self) {
+    let expected_cnt = self.expected_query_li.len();
     self.check(
       "query_coverage",
-      self.row_li.len() == QUERY_CNT,
-      format!("{} of {QUERY_CNT} queries", self.row_li.len()),
+      self.row_li.len() == expected_cnt,
+      format!("{} of {expected_cnt} queries", self.row_li.len()),
     );
     self.check(
       "warm_latency_measured",

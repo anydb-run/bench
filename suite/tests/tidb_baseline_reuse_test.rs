@@ -1,0 +1,105 @@
+//! Offline TiDB baseline loading, checksum round-trip, and single-target plans.
+
+use std::path::{Path, PathBuf};
+
+use anydb_bench::{
+  clickbench::{Checksum, load_tidb_baseline as load_clickbench_baseline, parse_query_li as parse_cb_queries},
+  target::Target,
+  tpch::{
+    Phase as TpchPhase, TpchConfig, TpchPlan, load_tidb_baseline as load_tpch_baseline,
+    parse_query_li as parse_tpch_queries,
+  },
+  ycsb::{Plan as YcsbPlan, Workload, YcsbConfig, load_tidb_baseline as load_ycsb_baseline},
+};
+
+fn baseline_path(name: &str) -> PathBuf {
+  Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join("../baseline")
+    .join(name)
+}
+
+#[test]
+fn loads_repo_tidb_baselines_completely() {
+  let tpch = load_tpch_baseline(&baseline_path("analytic-pg-tpch-08c2b.json"))
+    .expect("load tpch baseline");
+  assert_eq!(tpch.scale_factor, 1);
+  assert_eq!(tpch.cold.op_li.len(), 22);
+  assert_eq!(tpch.warm.op_li.len(), 22);
+  assert!(tpch.cold.op(19).expect("q19").avg_s > 0.0);
+
+  let cb = load_clickbench_baseline(&baseline_path("analytic-pg-clickbench.json"))
+    .expect("load clickbench baseline");
+  assert_eq!(cb.row_cnt, 600_000);
+  assert_eq!(cb.sample_map.len(), 43);
+  assert!(cb.sample_map.contains_key(&29));
+  let q1 = cb.sample_map.get(&1).expect("q1");
+  assert_eq!(q1.row_cnt, 1);
+  assert_eq!(q1.checksum.row_cnt, 1);
+
+  let ycsb = load_ycsb_baseline(&baseline_path("ycsb-8core.json")).expect("load ycsb baseline");
+  assert_eq!(ycsb.record_cnt, 100_000);
+  assert_eq!(ycsb.op_cnt, 100_000);
+  assert_eq!(ycsb.warmup_s, 10);
+  assert_eq!(ycsb.sample_map.len(), 8);
+  assert!(ycsb.sample_map.contains_key(&(Workload::A, 8)));
+  assert!(ycsb.sample_map.contains_key(&(Workload::F, 32)));
+}
+
+#[test]
+fn checksum_hex_round_trip_and_rejects_malformed() {
+  let mut cs = Checksum::default();
+  cs.push_row(&[Some(b"42".to_vec()), Some(b"hello".to_vec())]);
+  cs.push_row(&[None, Some(b"world".to_vec())]);
+  let hex = cs.hex();
+  let parsed = Checksum::from_hex(&hex).expect("parse checksum");
+  assert_eq!(parsed, cs);
+  assert!(Checksum::from_hex("bad").is_err());
+  assert!(Checksum::from_hex("0123/1").is_err());
+  assert!(Checksum::from_hex(&format!("{}/not_a_num", "0".repeat(64))).is_err());
+}
+
+#[test]
+fn query_subset_parsers_normalize_and_validate() {
+  assert_eq!(parse_tpch_queries("q19, 10, Q9, q19").unwrap(), vec![19, 10, 9]);
+  assert!(parse_tpch_queries("").is_err());
+  assert!(parse_tpch_queries("q23").is_err());
+
+  assert_eq!(parse_cb_queries("Q29, 24, q29, 30").unwrap(), vec![29, 24, 30]);
+  assert!(parse_cb_queries("").is_err());
+  assert!(parse_cb_queries("Q44").is_err());
+}
+
+#[test]
+fn single_target_tpch_and_ycsb_plans_skip_tidb() {
+  let mut cfg = TpchConfig::full();
+  cfg.reuse_data = true;
+  cfg.tidb_baseline = Some(baseline_path("analytic-pg-tpch-08c2b.json"));
+  cfg.query_li = vec![19, 10];
+  let plan = TpchPlan::new(cfg).expect("tpch subset plan");
+  plan.verify_pair_parity().expect("single-target parity");
+  let inv_li = plan.invocation_li();
+  assert_eq!(inv_li.len(), 2);
+  assert!(inv_li.iter().all(|inv| inv.target == Target::AnyDb));
+  assert_eq!(inv_li[0].phase, TpchPhase::ColdRun);
+  assert_eq!(inv_li[0].count, 2);
+  assert_eq!(inv_li[1].phase, TpchPhase::WarmRun);
+  assert_eq!(inv_li[1].count, 6);
+
+  // Q1-only subset omits go-tpc subprocess invocations completely.
+  let mut q1_cfg = TpchConfig::full();
+  q1_cfg.reuse_data = true;
+  q1_cfg.tidb_baseline = Some(baseline_path("analytic-pg-tpch-08c2b.json"));
+  q1_cfg.query_li = vec![1];
+  let q1_plan = TpchPlan::new(q1_cfg).expect("tpch q1 plan");
+  q1_plan.verify_pair_parity().expect("q1 parity");
+  assert!(q1_plan.invocation_li().is_empty());
+
+  let mut ycfg = YcsbConfig::smoke();
+  ycfg.tidb_baseline = Some(baseline_path("ycsb-8core.json"));
+  let yplan = YcsbPlan::new(ycfg, vec![Workload::A, Workload::B]).expect("ycsb plan");
+  let out_dir = Path::new("/tmp/ycsb-baseline-plan-test");
+  yplan.verify_pair_parity(out_dir).expect("ycsb single-target parity");
+  let yinv_li = yplan.invocation_li(out_dir);
+  assert_eq!(yinv_li.len(), 4);
+  assert!(yinv_li.iter().all(|inv| inv.target == Target::AnyDb));
+}
