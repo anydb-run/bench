@@ -56,7 +56,7 @@ path = "../anydb/core/expr"
 version = "0.1.0"
 
 [workspace.dependencies.lz4_frame]
-version = "0.1.0"
+version = "0.1.1"
 
 [workspace.dependencies.hlc_clock]
 version = "0.2.0"
@@ -214,10 +214,10 @@ path = "../anydb/app/cli"
 version = "0.1.0"
 
 [workspace.dependencies.hio]
-version = "0.2.3"
+version = "0.2.4"
 
 [workspace.dependencies.hio_buf]
-version = "0.2.3"
+version = "0.2.4"
 
 [workspace.dependencies.hio_mock]
 version = "0.2.2"
@@ -226,7 +226,7 @@ version = "0.2.2"
 version = "0.2.3"
 
 [workspace.dependencies.hio_slab]
-version = "0.2.1"
+version = "0.2.2"
 
 [workspace.dependencies.hio_sync]
 version = "0.2.2"
