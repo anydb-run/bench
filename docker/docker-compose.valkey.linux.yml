@@ -1,30 +1,6 @@
 # Linux host-networking override for docker-compose.valkey.yml.
 
 services:
-  pd:
-    network_mode: host
-    ports: !reset []
-    command:
-      - --name=pd
-      - --data-dir=/pd-data
-      - --client-urls=http://127.0.0.1:${VALKEY_PD_PORT:-22379}
-      - --peer-urls=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
-      - --advertise-client-urls=http://127.0.0.1:${VALKEY_PD_PORT:-22379}
-      - --advertise-peer-urls=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
-      - --initial-cluster=pd=http://127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}
-      - --config=/pd.toml
-
-  tikv:
-    network_mode: host
-    ports: !reset []
-    command:
-      - --config=/tikv.toml
-      - --data-dir=/tikv-data
-      - --addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
-      - --advertise-addr=127.0.0.1:${VALKEY_TIKV_PORT:-22060}
-      - --status-addr=127.0.0.1:${VALKEY_TIKV_STATUS_PORT:-22080}
-      - --pd-endpoints=127.0.0.1:${VALKEY_PD_PORT:-22379}
-
   valkey:
     network_mode: host
     ports: !reset []

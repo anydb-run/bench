@@ -1,8 +1,0 @@
-# TiDB configuration template connected to the shared TiKV 9 / PD cluster.
-
-[log]
-level = "warn"
-
-[performance]
-# Match the anydbd worker_core_cnt of anydb.nt and the container CPU quota.
-max-procs = 8

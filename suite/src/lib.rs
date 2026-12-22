@@ -77,7 +77,7 @@ fn trace(name: &str) {
 /// Returns the first dimension failure; dimensions after it do not run.
 pub async fn run_all(scale: Scale, is_smoke: bool) -> Result<BenchReport> {
   let mode = if is_smoke { "smoke" } else { "full" };
-  let mut report = BenchReport::new("anydb TiKV 9 benchmark suite", mode, false);
+  let mut report = BenchReport::new("anydb benchmark suite", mode, false);
   trace("oltp");
   let _ = oltp::run(&mut report, scale).await?;
   trace("batch");

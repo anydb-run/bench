@@ -1,59 +1,14 @@
-# Symmetric Valkey comparison cluster (adaptive CPU quota via BENCH_CPUS).
+# Symmetric Valkey comparison targets (adaptive CPU quota via BENCH_CPUS).
 #
 # This default file uses explicit loopback port mappings for macOS Apple
 # Silicon (Docker Desktop / OrbStack / Colima) and cross-platform hosts. On
 # Linux, layer docker-compose.valkey.linux.yml for host networking:
 #
 #   ./docker/bench.sh up valkey
-#
-# Manual startup:
-#   docker compose --env-file docker/.env -f docker/docker-compose.valkey.yml -f docker/docker-compose.valkey.linux.yml up -d
-#   ./docker/wait_valkey_ready.sh
 
 name: anydb-bench-valkey
 
 services:
-  pd:
-    image: anydb/pd:${PD_TAG}
-    container_name: anydb-bench-valkey-pd
-    restart: 'no'
-    ports:
-      - '127.0.0.1:${VALKEY_PD_PORT:-22379}:${VALKEY_PD_PORT:-22379}'
-      - '127.0.0.1:${VALKEY_PD_PEER_PORT:-22380}:${VALKEY_PD_PEER_PORT:-22380}'
-    command:
-      - --name=pd
-      - --data-dir=/pd-data
-      - --client-urls=http://0.0.0.0:${VALKEY_PD_PORT:-22379}
-      - --peer-urls=http://0.0.0.0:${VALKEY_PD_PEER_PORT:-22380}
-      - --advertise-client-urls=http://pd:${VALKEY_PD_PORT:-22379}
-      - --advertise-peer-urls=http://pd:${VALKEY_PD_PEER_PORT:-22380}
-      - --initial-cluster=pd=http://pd:${VALKEY_PD_PEER_PORT:-22380}
-      - --config=/pd.toml
-    volumes:
-      - ./pd.toml:/pd.toml:ro
-      - valkey_pd_master:/pd-data
-
-  tikv:
-    image: anydb/tikv:${TIKV_TAG}
-    container_name: anydb-bench-valkey-tikv
-    restart: 'no'
-    cpus: '${BENCH_CPUS:-8.0}'
-    depends_on:
-      - pd
-    ports:
-      - '127.0.0.1:${VALKEY_TIKV_PORT:-22060}:${VALKEY_TIKV_PORT:-22060}'
-      - '127.0.0.1:${VALKEY_TIKV_STATUS_PORT:-22080}:${VALKEY_TIKV_STATUS_PORT:-22080}'
-    command:
-      - --config=/tikv.toml
-      - --data-dir=/tikv-data
-      - --addr=0.0.0.0:${VALKEY_TIKV_PORT:-22060}
-      - --advertise-addr=tikv:${VALKEY_TIKV_PORT:-22060}
-      - --status-addr=0.0.0.0:${VALKEY_TIKV_STATUS_PORT:-22080}
-      - --pd-endpoints=pd:${VALKEY_PD_PORT:-22379}
-    volumes:
-      - ./tikv.toml:/tikv.toml:ro
-      - valkey_tikv_master:/tikv-data
-
   valkey:
     image: valkey/valkey:9.2.1
     container_name: anydb-bench-valkey-server
@@ -95,7 +50,3 @@ services:
       - '${ANYDB_BENCH_CORES:-8}'
       - --requirepass
       - '${VALKEY_PASSWORD:-anydb-bench}'
-
-volumes:
-  valkey_pd_master:
-  valkey_tikv_master:

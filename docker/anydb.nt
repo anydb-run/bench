@@ -1,9 +1,7 @@
 # anydbd configuration template matching bench/docker/docker-compose.yml.
 
-keyspace_prefix: anydb
-auto_create_keyspace: true
-# Symmetric with tidb-server's max-procs = 8 and cpus: "8.0".
 worker_core_cnt: 8
+admin_listen: 127.0.0.1:9187
 
 pg:
   enabled: true
@@ -18,8 +16,3 @@ oracle:
 
 valkey:
   enabled: false
-
-tikv:
-  pd_endpoint_li: 127.0.0.1:12379
-  # Full-table scans with TopN cannot page; keep baseline decode room for 96 MiB regions.
-  grpc_max_decode_byte: 536870912

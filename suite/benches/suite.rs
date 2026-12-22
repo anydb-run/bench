@@ -36,7 +36,7 @@ struct Cli {
   smoke: bool,
   /// Run only the one-million-idle-connection dehydration dimension.
   idle_1m: bool,
-  /// Use the live TiKV endpoint instead of the mock cluster.
+  /// Use the live endpoint instead of the mock cluster.
   live: bool,
   /// Standard-output format.
   format: Format,
@@ -107,13 +107,12 @@ fn real_main() -> Result<(), String> {
     Scale::full()
   };
   let report = if cli.live {
-    let pd = env::var("ANYDB_BENCH_PD")
-      .map_err(|_| String::from("ANYDB_BENCH_PD must name a PD endpoint when --live is set"))?;
+    let endpoint = env::var("ANYDB_BENCH_ENDPOINT").unwrap_or_default();
     let rt = RuntimeBuilder::new()
       .build()
       .map_err(|err| format!("runtime: {err}"))?;
     let mut report = BenchReport::new("anydb live benchmark suite", "live", true);
-    rt.block_on(live::run(&mut report, scale, &pd))
+    rt.block_on(live::run(&mut report, scale, &endpoint))
       .map_err(|err| format!("live benchmark: {err}"))?;
     report
   } else if cli.idle_1m {

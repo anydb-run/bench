@@ -3,8 +3,8 @@
 use core::mem::size_of;
 use std::time::Instant;
 
-use anydb::OrgCatalog;
 use anydb_base::{BoundedLru, DatabaseId, OrgId};
+use anydb_pg_engine::OrgCatalog;
 
 use crate::{
   alloc::snapshot,

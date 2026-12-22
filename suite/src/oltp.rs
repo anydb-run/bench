@@ -1,17 +1,18 @@
 //! Open-loop OLTP: point get, one-phase commit and pessimistic force lock.
 
-use core::{future::Future, hint::spin_loop, slice::from_ref};
-use std::{
-  rc::Rc,
-  time::{Duration, Instant},
-};
+use core::{future::Future, hint::spin_loop};
+use std::time::{Duration, Instant};
 
-use anydb::{AnyDbConfig, AnyDbInstance, EngineCtx};
-use anydb_base::{SqlDiag, TimeoutBudget, Tso};
-use anydb_kv::{CommitKind, GetReq, KeyspaceCodec, KvClient, ReadMode, TiKvTxn, TxnCfg, TxnMode};
-use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
+use anydb_base::{SqlDiag, Tso};
+use anydb_kv_mock::spi::{MemKvStore, MockKvCluster, ScopedMemKvStore, ScopedMemKvTxn};
+use anydb_kv_spi::{
+  CommitMode, KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, WriteCond, WriteItem, WriteOp,
+};
+use anydb_pg_engine::{AnyDbInstance, EngineCtx};
 use anydb_plugin_spi::PluginSet;
+use anydb_runtime::AnyDbConfig;
 use anydb_runtime_mock::MockCdcFeed;
+use hlc_clock::HlcTs;
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -73,32 +74,38 @@ pub struct OltpOut {
   pub key_cnt: usize,
 }
 
-/// Logical key of one OLTP row.
-fn key_of(index: usize) -> Vec<u8> {
+/// Logical key of one OLTP row under a configurable shard prefix byte.
+fn key_of_prefix(prefix: u8, index: usize) -> Vec<u8> {
   let mut key = Vec::with_capacity(16);
   let mut num = IntBuffer::new();
-  key.extend_from_slice(b"oltp:");
+  key.push(prefix);
+  key.extend_from_slice(b":oltp:");
   key.extend_from_slice(num.format(index).as_bytes());
   key
 }
 
+/// Logical key of one OLTP row.
+fn key_of(index: usize) -> Vec<u8> {
+  key_of_prefix(b'a', index)
+}
+
 /// Seeds `key_cnt` committed point rows.
-fn seed(cluster: &MockCluster, codec: &KeyspaceCodec, key_cnt: usize) -> anydb_kv::KvResult<()> {
-  let start_ts = cluster.tso_one();
-  let commit_ts = cluster.tso_one();
+async fn seed(store: &ScopedMemKvStore, key_cnt: usize) -> KvResult<HlcTs> {
   let mut write_li = Vec::with_capacity(key_cnt);
   for index in 0..key_cnt {
-    let key = codec.pack_key(&key_of(index));
-    write_li.push((key, Some(b"payload".to_vec())));
+    write_li.push(WriteItem {
+      key: key_of(index),
+      op: WriteOp::Put(b"payload".to_vec()),
+      cond: WriteCond::None,
+    });
   }
-  cluster.commit_write(write_li, start_ts, commit_ts, 0);
-  Ok(())
+  store.write_batch(&write_li, None).await
 }
 
 /// Measures point gets with an open-loop schedule.
 async fn point_get(
-  client: &MockTiKvClient,
-  snapshot_ts: u64,
+  store: &ScopedMemKvStore,
+  snapshot_ts: HlcTs,
   key_cnt: usize,
   scale: Scale,
 ) -> Result<(LatSummary, f64)> {
@@ -109,18 +116,10 @@ async fn point_get(
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
     pace_until(intended);
     let key = key_of(index % key_cnt.max(1));
-    let req = GetReq {
-      key_li: vec![key],
-      ts: snapshot_ts,
-      mode: ReadMode::Leader,
-      budget: TimeoutBudget::empty(),
-      now: Instant::now(),
-      request_source: None,
-    };
     let begin = Instant::now();
-    let value_li = client.get(req).await?;
+    let value = store.get(&key, Some(snapshot_ts), None).await?;
     let end = Instant::now();
-    if value_li.first().is_none_or(Option::is_none) {
+    if value.is_none() {
       return Err(Error::Input(String::from("point get missed a seeded key")));
     }
     hist.record_observed(intended, begin, end)?;
@@ -131,15 +130,14 @@ async fn point_get(
 
 /// Measures one transaction shape.
 async fn txn_shape<F, Fut>(
-  cluster: &MockCluster,
-  codec: &KeyspaceCodec,
+  store: &ScopedMemKvStore,
   scale: Scale,
-  expect: CommitKind,
+  expect: CommitMode,
   mut op: F,
 ) -> Result<(LatSummary, f64)>
 where
-  F: FnMut(TiKvTxn<MockTiKvClient>) -> Fut,
-  Fut: Future<Output = Result<CommitKind>>,
+  F: FnMut(ScopedMemKvTxn) -> Fut,
+  Fut: Future<Output = Result<CommitMode>>,
 {
   let mut hist = Hist::new()?;
   let mut loop_ = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
@@ -147,19 +145,13 @@ where
   for _ in 0..scale.oltp_op_cnt {
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
     pace_until(intended);
-    let txn = begin_mock(
-      cluster.clone(),
-      codec.clone(),
-      TxnCfg::new(),
-      TimeoutBudget::empty(),
-    )
-    .await?;
+    let txn = store.begin(None).await?;
     let begin = Instant::now();
-    let kind = op(txn).await?;
+    let mode = op(txn).await?;
     let end = Instant::now();
-    if kind != expect {
+    if mode != expect {
       return Err(Error::Input(format!(
-        "commit shape changed: expected {expect:?}, got {kind:?}"
+        "commit shape changed: expected {expect:?}, got {mode:?}"
       )));
     }
     hist.record_observed(intended, begin, end)?;
@@ -170,13 +162,11 @@ where
 
 /// Measures one point-read request shape.
 ///
-/// The coalesced shape packs [`BATCH_WIDTH`] keys into one [`GetReq`], which is
-/// the client-side unit the live `BatchCmdMux`/`BatchGet` path multiplexes; the
-/// unary shape issues one request per key. Both shapes read the same number of
-/// keys and verify every value, so only the request count differs.
+/// The coalesced shape packs [`BATCH_WIDTH`] keys into one `batch_get`, while
+/// the unary shape issues one `get` per key.
 async fn batch_get_shape(
-  client: &MockTiKvClient,
-  snapshot_ts: u64,
+  store: &ScopedMemKvStore,
+  snapshot_ts: HlcTs,
   key_cnt: usize,
   scale: Scale,
   is_coalesced: bool,
@@ -191,20 +181,12 @@ async fn batch_get_shape(
   while done < target {
     let first = done % key_cnt;
     if is_coalesced {
-      let key_li = (0..width)
+      let key_li: Vec<Vec<u8>> = (0..width)
         .map(|offset| key_of((first + offset) % key_cnt))
         .collect();
+      let ref_li: Vec<&[u8]> = key_li.iter().map(Vec::as_slice).collect();
       let begin = Instant::now();
-      let value_li = client
-        .get(GetReq {
-          key_li,
-          ts: snapshot_ts,
-          mode: ReadMode::Leader,
-          budget: TimeoutBudget::empty(),
-          now: Instant::now(),
-          request_source: None,
-        })
-        .await?;
+      let value_li = store.batch_get(&ref_li, Some(snapshot_ts), None).await?;
       hist.record_duration(begin.elapsed())?;
       if value_li.iter().any(Option::is_none) {
         return Err(Error::Input(String::from(
@@ -213,19 +195,11 @@ async fn batch_get_shape(
       }
       done += width;
     } else {
+      let key = key_of(first);
       let begin = Instant::now();
-      let value_li = client
-        .get(GetReq {
-          key_li: vec![key_of(first)],
-          ts: snapshot_ts,
-          mode: ReadMode::Leader,
-          budget: TimeoutBudget::empty(),
-          now: Instant::now(),
-          request_source: None,
-        })
-        .await?;
+      let value = store.get(&key, Some(snapshot_ts), None).await?;
       hist.record_duration(begin.elapsed())?;
-      if value_li.first().is_none_or(Option::is_none) {
+      if value.is_none() {
         return Err(Error::Input(String::from(
           "unary point get missed a seeded key",
         )));
@@ -244,24 +218,14 @@ fn diag(error: Box<SqlDiag>) -> Error {
 }
 
 /// Measures point gets through the embedded parser, planner and executor.
-///
-/// The instance is assembled over the deterministic simulator through the
-/// static generic injection path, so the benchmark never needs a mock feature
-/// on the production crates.
 async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
-  let cluster = MockCluster::new();
-  let codec = cluster.codec("anydb")?;
-  let client = MockTiKvClient::new(cluster.clone(), codec);
-  let engine = EngineCtx::from_backend(client, &AnyDbConfig::default())?;
-  let instance: AnyDbInstance<MockTiKvClient, MockCdcFeed, MockCluster> =
-    AnyDbInstance::from_engine(
-      AnyDbConfig::default(),
-      engine,
-      &PluginSet::new(),
-      Tso::ZERO,
-      Rc::new(cluster),
-    )
-    .await?;
+  let cluster = MockKvCluster::new();
+  let codec = cluster.register_keyspace("anydb")?;
+  let client = cluster.scoped(codec.clone());
+  let engine = EngineCtx::from_backend_with_keyspace(client, codec, &AnyDbConfig::default())?;
+  let instance: AnyDbInstance<ScopedMemKvStore, MockCdcFeed> =
+    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO)
+      .await?;
   let mut session = instance.session()?;
   session
     .execute("CREATE TABLE bench_oltp (id int8, v text)")
@@ -304,14 +268,12 @@ fn rate(op_cnt: usize, elapsed_s: f64) -> f64 {
 ///
 /// Returns a mock KV or histogram failure.
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
-  let cluster = MockCluster::new();
-  let codec = cluster.codec("anydb")?;
-  seed(&cluster, &codec, scale.oltp_key_cnt)?;
-  let client = MockTiKvClient::new(cluster.clone(), codec.clone());
-  let snapshot_ts = cluster.tso_one();
+  let cluster = MockKvCluster::with_store(MemKvStore::new().with_shard_prefix_len(5));
+  let store = cluster.scoped_by_name("anydb")?;
+  let snapshot_ts = seed(&store, scale.oltp_key_cnt).await?;
 
   let (point_get, point_get_tps) =
-    point_get(&client, snapshot_ts, scale.oltp_key_cnt, scale).await?;
+    point_get(&store, snapshot_ts, scale.oltp_key_cnt, scale).await?;
   report.push(
     DIM,
     "point_get_p50",
@@ -332,15 +294,14 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   );
 
   let (one_pc, one_pc_tps) = txn_shape(
-    &cluster,
-    &codec,
+    &store,
     scale,
-    CommitKind::OnePc,
+    CommitMode::SingleShard,
     |mut txn| async move {
-      let key = key_of(txn.start_ts() as usize % scale.oltp_key_cnt.max(1));
-      txn.put(&key, b"value")?;
-      let outcome = txn.commit().await?;
-      Ok(outcome.kind)
+      let key = key_of(txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1));
+      txn.put(key, b"value".to_vec())?;
+      let outcome = txn.commit(None).await?;
+      Ok(outcome.mode)
     },
   )
   .await?;
@@ -356,21 +317,15 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   report.push(DIM, "one_pc_tps", one_pc_tps, "txn/s", String::new());
 
   let (two_pc, two_pc_tps) = txn_shape(
-    &cluster,
-    &codec,
+    &store,
     scale,
-    CommitKind::TwoPc,
+    CommitMode::CrossShard2pc,
     |mut txn| async move {
-      let key = key_of(txn.start_ts() as usize % scale.oltp_key_cnt.max(1));
-      txn.put(&key, b"value")?;
-      let flushed = txn.flush_chunk().await?;
-      if flushed == 0 {
-        return Err(Error::Input(String::from(
-          "pipelined shape flushed no mutation",
-        )));
-      }
-      let outcome = txn.commit().await?;
-      Ok(outcome.kind)
+      let idx = txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1);
+      txn.put(key_of_prefix(b'a', idx), b"value".to_vec())?;
+      txn.put(key_of_prefix(b'b', idx), b"value".to_vec())?;
+      let outcome = txn.commit(None).await?;
+      Ok(outcome.mode)
     },
   )
   .await?;
@@ -379,7 +334,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "two_pc_p50",
     two_pc.p50_us,
     "us",
-    "queue-inclusive, pipelined flush forces 2PC",
+    "multi-shard coordinated commit",
   );
   report.push(DIM, "two_pc_p95", two_pc.p95_us, "us", String::new());
   report.push(DIM, "two_pc_p99", two_pc.p99_us, "us", String::new());
@@ -392,16 +347,13 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     let (intended, _) = force_loop.next(Instant::now(), MAX_LAG);
     pace_until(intended);
     let key = key_of(index % scale.oltp_key_cnt.max(1));
-    let mut cfg = TxnCfg::new();
-    cfg.mode = TxnMode::Pessimistic;
-    let mut txn = begin_mock(cluster.clone(), codec.clone(), cfg, TimeoutBudget::empty()).await?;
-    txn.ensure_primary(&key);
-    txn.lock_key(&key)?;
-    let key_li = from_ref(&key);
+    let mut txn = store.begin(None).await?;
     let begin = Instant::now();
-    txn.lock(key_li, false).await?;
-    txn.put(&key, b"value")?;
-    txn.commit().await?;
+    txn
+      .lock_keys(&[key.as_slice()], LockMode::Exclusive, LockWaitPolicy::NoWait, None)
+      .await?;
+    txn.put(key, b"value".to_vec())?;
+    txn.commit(None).await?;
     let end = Instant::now();
     force_hist.record_observed(intended, begin, end)?;
   }
@@ -413,16 +365,16 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "force_lock_p50",
     force.p50_us,
     "us",
-    "queue-inclusive WakeUpModeForceLock single key",
+    "pessimistic single-key lock + commit",
   );
   report.push(DIM, "force_lock_p95", force.p95_us, "us", String::new());
   report.push(DIM, "force_lock_p99", force.p99_us, "us", String::new());
   report.push(DIM, "force_lock_tps", force_tps, "txn/s", String::new());
 
   let (batch_unary, batch_unary_key_per_s, batch_unary_call_cnt) =
-    batch_get_shape(&client, snapshot_ts, scale.oltp_key_cnt, scale, false).await?;
+    batch_get_shape(&store, snapshot_ts, scale.oltp_key_cnt, scale, false).await?;
   let (batch_coalesced, batch_coalesced_key_per_s, batch_coalesced_call_cnt) =
-    batch_get_shape(&client, snapshot_ts, scale.oltp_key_cnt, scale, true).await?;
+    batch_get_shape(&store, snapshot_ts, scale.oltp_key_cnt, scale, true).await?;
   report.push(
     DIM,
     "batch_unary_call_p50",

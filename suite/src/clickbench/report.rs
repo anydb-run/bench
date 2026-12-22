@@ -584,7 +584,9 @@ impl ClickBenchReport {
   ///
   /// Returns a serialization or filesystem failure.
   pub fn write_diag_file(&self, path: &Path) -> io::Result<()> {
-    let json = self.to_diag_json().map_err(io::Error::other)?;
+    let json = self
+      .to_diag_json()
+      .map_err(|err| io::Error::other(err.to_string()))?;
     if let Some(parent) = path.parent()
       && !parent.as_os_str().is_empty()
     {

@@ -11,12 +11,24 @@ pub enum Error {
   /// Histogram construction or recording failure.
   #[error("histogram: {0}")]
   Hist(String),
-  /// Mock TiKV failure.
+  /// KV storage failure.
   #[error("kv: {0}")]
-  Kv(#[from] anydb_kv::KvError),
+  Kv(#[from] anydb_kv_spi::KvErr),
+  /// CDC pipeline failure.
+  #[error("cdc: {0}")]
+  Cdc(#[from] anydb_cdc::Error),
+  /// Transactional store failure.
+  #[error("store: {0}")]
+  Store(#[from] anydb_store::Error),
+  /// Vectorized executor failure.
+  #[error("exec: {0}")]
+  Exec(#[from] anydb_exec::Error),
+  /// DDL / safe-point queue failure.
+  #[error("ddl: {0}")]
+  Ddl(#[from] anydb_ddl::Error),
   /// Embedded engine failure on the live endpoint path.
   #[error("embed: {0}")]
-  Embed(#[from] anydb::Error),
+  Embed(#[from] anydb_runtime::Error),
   /// Catalog failure.
   #[error("catalog: {0}")]
   Catalog(#[from] anydb_catalog::Error),

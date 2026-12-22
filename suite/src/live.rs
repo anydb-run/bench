@@ -1,14 +1,14 @@
-//! Optional live TiKV endpoint path selected by `ANYDB_BENCH_LIVE=1`.
+//! Optional live endpoint path selected by `ANYDB_BENCH_LIVE=1`.
 //!
 //! The deterministic mock cluster is the default because it isolates client
-//! CPU from storage noise. When an operator points the harness at a real PD
-//! endpoint, this module runs the SQL hot path through the real parser, planner,
-//! executor and TiKV client instead, and records the same latency shape.
+//! CPU from storage noise. When an operator points the harness at a live peer
+//! endpoint, this module exercises the full embedded SQL path instead.
 
 use std::time::Instant;
 
-use anydb::{AnyDbConfig, AnyDbInstance};
 use anydb_base::SqlDiag;
+use anydb_pg_engine::AnyDbInstance;
+use anydb_runtime::AnyDbConfig;
 
 use crate::{
   error::{Error, Result},
@@ -38,14 +38,18 @@ fn diag(error: Box<SqlDiag>) -> Error {
   Error::Input(format!("{} ({})", error.message, error.sqlstate))
 }
 
-/// Runs the live SQL path against the PD endpoint.
+/// Runs the live SQL path against a configured peer endpoint.
 ///
 /// # Errors
 ///
 /// Returns a connection, catalog, planning, execution or histogram failure.
-pub async fn run(report: &mut BenchReport, scale: Scale, pd_endpoint: &str) -> Result<LiveOut> {
+pub async fn run(report: &mut BenchReport, scale: Scale, peer_endpoint: &str) -> Result<LiveOut> {
   let cfg = AnyDbConfig {
-    pd_endpoint_li: vec![pd_endpoint.to_owned()],
+    peer_endpoint_li: if peer_endpoint.is_empty() {
+      Vec::new()
+    } else {
+      vec![peer_endpoint.to_owned()]
+    },
     ..AnyDbConfig::default()
   };
   let instance = AnyDbInstance::new(cfg).await?;

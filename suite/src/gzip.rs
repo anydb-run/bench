@@ -1,11 +1,8 @@
-//! gRPC frame compression: `none` versus gzip level 2 with a 1 KiB threshold.
+//! Wire frame compression: `none` versus gzip level 2 with a 1 KiB threshold.
 //!
-//! The workspace already owns gzip on the wire through `anydb_grpc`, but that
-//! crate is not a direct dependency of the benchmark. This module therefore
-//! provides an RFC 1952 surrogate with a fixed-Huffman DEFLATE encoder and a
-//! level-2-sized hash chain. It measures the threshold policy and the envelope
-//! cost honestly, but its ratio is not the production zlib encoder's ratio; the
-//! report note says so.
+//! The benchmark provides an RFC 1952 surrogate with a fixed-Huffman DEFLATE
+//! encoder and a level-2-sized hash chain. It measures the threshold policy
+//! and the envelope cost honestly, keeping the framing ablation self-contained.
 
 use std::time::{Duration, Instant};
 

@@ -3,15 +3,17 @@
 use std::time::{Duration, Instant};
 
 use anydb_base::{
-  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, OrgId, RoleId, RoleScope,
-  SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT, SQLSTATE_INSUFFICIENT_PRIVILEGE,
-  SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED, SQLSTATE_TRANSACTION_TIMEOUT,
-  TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
+  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, KeyspaceCodec, KeyspaceSlot, OrgId,
+  RoleId, RoleScope, SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT,
+  SQLSTATE_INSUFFICIENT_PRIVILEGE, SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED,
+  SQLSTATE_TRANSACTION_TIMEOUT, TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
 };
-use anydb_catalog::{Catalog, DatabaseMeta, OrgPolicy};
-use anydb_kv::{DestroyReq, GcCoordinator, GcPd, KeyspaceCodec, KvClient, KvError, TxnCfg};
-use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
-use anydb_org::{OrgMeta, OrgRole, TiKvOrgStore};
+use anydb_catalog::{Catalog, DatabaseMeta, FIRST_USER_PHYS_TABLE_ID, OrgPolicy};
+use anydb_cdc::SafePointRegistration;
+use anydb_ddl::{SafePointPlane, SafePointSet, validate_range};
+use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_kv_spi::{KeyRange, KvStore, KvTxn};
+use anydb_org::{OrgMeta, OrgRole, OrgStore};
 use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64, sql_range_end};
 use hio::sync::AbortSource;
 use hipstr::LocalHipStr;
@@ -194,37 +196,32 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
   case_li
 }
 
-/// Seeds rows under one physical table so a destroy range can remove them.
-fn table_destroy_range(codec: &KeyspaceCodec, table: i64) -> (Vec<u8>, Vec<u8>) {
+/// Logical half-open bounds of one physical table.
+fn logical_table_range(table: i64) -> (Vec<u8>, Vec<u8>) {
   let mut logical = Vec::with_capacity(1 + ID_LEN);
   logical.push(TABLE_PREFIX);
   logical.extend_from_slice(&encode_i64(table));
   let logical_end = sql_range_end(&logical).expect("valid table key");
+  (logical, logical_end)
+}
+
+/// Physical bounds packed with `codec`.
+fn table_destroy_range(codec: &KeyspaceCodec, table: i64) -> (Vec<u8>, Vec<u8>) {
+  let (logical, logical_end) = logical_table_range(table);
   (codec.pack_key(&logical), codec.pack_key(&logical_end))
 }
 
-async fn seed_table_row(
-  cluster: &MockCluster,
-  codec: &KeyspaceCodec,
-  table: i64,
-  row_cnt: usize,
-) -> Result<()> {
-  let mut txn = begin_mock(
-    cluster.clone(),
-    codec.clone(),
-    TxnCfg::new(),
-    TimeoutBudget::empty(),
-  )
-  .await?;
+async fn seed_table_row(store: &ScopedMemKvStore, table: i64, row_cnt: usize) -> Result<()> {
+  let mut txn = store.begin(None).await?;
   let mut logical = Vec::with_capacity(1 + ID_LEN + 8);
   for index in 0..row_cnt {
     logical.clear();
     logical.push(TABLE_PREFIX);
     logical.extend_from_slice(&encode_i64(table));
     logical.extend_from_slice(&encode_i64(index as i64));
-    txn.put(&logical, b"payload")?;
+    txn.put(logical.clone(), b"payload".to_vec())?;
   }
-  txn.commit().await?;
+  txn.commit(None).await?;
   Ok(())
 }
 
@@ -256,25 +253,18 @@ fn role_of(org: OrgId, role_id: u64, name: &str, db: DatabaseId, statement_ms: u
 
 /// Seeds one keyspace and returns its logical key list.
 async fn seed_keyspace(
-  cluster: &MockCluster,
-  codec: &KeyspaceCodec,
+  store: &ScopedMemKvStore,
   tag: &str,
   key_cnt: usize,
 ) -> Result<Vec<Vec<u8>>> {
-  let mut txn = begin_mock(
-    cluster.clone(),
-    codec.clone(),
-    TxnCfg::new(),
-    TimeoutBudget::empty(),
-  )
-  .await?;
+  let mut txn = store.begin(None).await?;
   let mut key_li = Vec::with_capacity(key_cnt);
   for index in 0..key_cnt {
     let key = format!("{tag}:{index:06}").into_bytes();
-    txn.put(&key, tag.as_bytes())?;
+    txn.put(key.clone(), tag.as_bytes().to_vec())?;
     key_li.push(key);
   }
-  txn.commit().await?;
+  txn.commit(None).await?;
   Ok(key_li)
 }
 
@@ -333,13 +323,14 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     aborted += usize::from(hit);
   }
 
-  let cluster = MockCluster::new();
-  let codec_a = cluster.codec("anydb")?;
-  cluster.add_keyspace("org_b");
-  let codec_b = cluster.codec("org_b")?;
+  let cluster = MockKvCluster::new();
+  let store_a = cluster.scoped_by_name("anydb")?;
+  let store_b = cluster.scoped_by_name("org_b")?;
+  let codec_a = store_a.codec().clone();
+  let codec_b = store_b.codec().clone();
   let key_cnt = scale.oltp_key_cnt.max(64);
-  let key_a_li = seed_keyspace(&cluster, &codec_a, "iso-a", key_cnt).await?;
-  let key_b_li = seed_keyspace(&cluster, &codec_b, "iso-b", key_cnt).await?;
+  let key_a_li = seed_keyspace(&store_a, "iso-a", key_cnt).await?;
+  let key_b_li = seed_keyspace(&store_b, "iso-b", key_cnt).await?;
 
   let prefix_a = *codec_a.prefix();
   let prefix_b = *codec_b.prefix();
@@ -356,40 +347,32 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let mut key_a_cnt = 0_usize;
   let mut key_b_cnt = 0_usize;
   let round_cnt = 16_usize;
+  let range_a = KeyRange::forward(b"iso-a:".to_vec(), b"iso-a;".to_vec(), 10_000);
+  let range_b = KeyRange::forward(b"iso-b:".to_vec(), b"iso-b;".to_vec(), 10_000);
   for _ in 0..round_cnt {
-    let txn = begin_mock(
-      cluster.clone(),
-      codec_a.clone(),
-      TxnCfg::new(),
-      TimeoutBudget::empty(),
-    )
-    .await?;
+    let txn = store_a.begin(None).await?;
     let begin = Instant::now();
-    let pair_li = txn.scan(b"iso-a:", b"iso-a;", 10_000).await?;
+    let pair_li = txn.scan(&range_a, None).await?;
     scan_hist.record_duration(begin.elapsed())?;
     key_a_cnt = pair_li.len();
-    if pair_li.iter().any(|(key, _)| !key.starts_with(b"iso-a:")) {
+    if pair_li.iter().any(|pair| !pair.key.starts_with(b"iso-a:")) {
       return Err(Error::Input(String::from(
         "keyspace A scan returned a foreign key",
       )));
     }
+    txn.rollback().await?;
 
-    let txn_b = begin_mock(
-      cluster.clone(),
-      codec_b.clone(),
-      TxnCfg::new(),
-      TimeoutBudget::empty(),
-    )
-    .await?;
+    let txn_b = store_b.begin(None).await?;
     let begin = Instant::now();
-    let pair_b = txn_b.scan(b"iso-b:", b"iso-b;", 10_000).await?;
+    let pair_b = txn_b.scan(&range_b, None).await?;
     scan_hist.record_duration(begin.elapsed())?;
     key_b_cnt = pair_b.len();
-    if pair_b.iter().any(|(key, _)| !key.starts_with(b"iso-b:")) {
+    if pair_b.iter().any(|pair| !pair.key.starts_with(b"iso-b:")) {
       return Err(Error::Input(String::from(
         "keyspace B scan returned a foreign key",
       )));
     }
+    txn_b.rollback().await?;
   }
 
   let timeout_sqlstate_cnt = TIMEOUT_SQLSTATE
@@ -399,11 +382,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     })
     .count();
 
-  let catalog_cluster = MockCluster::new();
-  let catalog_codec = catalog_cluster.codec("anydb")?;
-  let catalog_client = MockTiKvClient::new(catalog_cluster.clone(), catalog_codec);
+  let catalog_cluster = MockKvCluster::new();
+  let catalog_client = catalog_cluster.scoped_by_name("anydb")?;
   let catalog = Catalog::new(catalog_client.clone())?;
-  let org_store = TiKvOrgStore::new(catalog_client);
+  let org_store = OrgStore::new(catalog_client);
   let org_id = OrgId::new(7);
   let db_id = DatabaseId::new(7);
   let org_meta = OrgMeta {
@@ -473,65 +455,45 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let ceiling_reject_cnt = usize::from(db_reject) + usize::from(role_reject);
   let ceiling_ok = db_ok && role_ok;
 
-  let destroy_cluster = MockCluster::new();
-  destroy_cluster.add_keyspace("destroy_a");
-  destroy_cluster.add_keyspace("destroy_b");
-  let destroy_codec_a = destroy_cluster.codec("destroy_a")?;
-  let destroy_codec_b = destroy_cluster.codec("destroy_b")?;
-  seed_table_row(&destroy_cluster, &destroy_codec_a, 1_024, DESTROY_ROW_CNT).await?;
-  seed_table_row(&destroy_cluster, &destroy_codec_b, 1_024, DESTROY_ROW_CNT).await?;
-  let destroy_client_a = MockTiKvClient::new(destroy_cluster.clone(), destroy_codec_a.clone());
-  let destroy_prefix_a = *destroy_codec_a.prefix();
-  let destroy_prefix_b = *destroy_codec_b.prefix();
+  let destroy_cluster = MockKvCluster::new();
+  let destroy_store_a = destroy_cluster.scoped_by_name("destroy_a")?;
+  let destroy_store_b = destroy_cluster.scoped_by_name("destroy_b")?;
+  let destroy_codec_a = destroy_store_a.codec().clone();
+  let destroy_codec_b = destroy_store_b.codec().clone();
+  seed_table_row(&destroy_store_a, 1_024, DESTROY_ROW_CNT).await?;
+  seed_table_row(&destroy_store_b, 1_024, DESTROY_ROW_CNT).await?;
   let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, 1_024);
-  let cross_req = DestroyReq::new(
-    cross_start,
-    cross_end,
-    TimeoutBudget::empty(),
-    Instant::now(),
-  )?;
-  let cross_rejected = destroy_client_a
-    .destroy_range(cross_req)
-    .await
-    .is_err_and(|err| matches!(err, KvError::UnsafeDestroyRejected(_)));
-  let (valid_start, valid_end) = table_destroy_range(&destroy_codec_a, 1_024);
-  let valid_req = DestroyReq::new(
-    valid_start,
-    valid_end,
-    TimeoutBudget::empty(),
-    Instant::now(),
-  )?;
-  destroy_client_a.destroy_range(valid_req).await?;
-  let destroy_key_li = destroy_cluster.key_li();
-  let a_left = destroy_key_li
-    .iter()
-    .filter(|key| key.starts_with(&destroy_prefix_a))
-    .count();
-  let b_left = destroy_key_li
-    .iter()
-    .filter(|key| key.starts_with(&destroy_prefix_b))
-    .count();
+  let cross_rejected = destroy_codec_a
+    .validate_physical_range(&cross_start, &cross_end)
+    .is_err();
+  let (valid_start, valid_end) = logical_table_range(1_024);
+  validate_range(&valid_start, &valid_end, FIRST_USER_PHYS_TABLE_ID)?;
+  destroy_store_a
+    .delete_range(&valid_start, &valid_end, None)
+    .await?;
+  let all_range = KeyRange::forward(Vec::new(), Vec::new(), DESTROY_ROW_CNT + 8);
+  let a_left = destroy_store_a.scan(&all_range, None, None).await?.len();
+  let b_left = destroy_store_b.scan(&all_range, None, None).await?.len();
   let destroy_ok_cnt = usize::from(a_left == 0 && b_left == DESTROY_ROW_CNT);
   let destroy_reject_cnt = usize::from(cross_rejected);
 
-  let gc_cluster = MockCluster::new();
-  gc_cluster.add_keyspace("gc_a");
-  gc_cluster.add_keyspace("gc_b");
-  let gc_codec_a = gc_cluster.codec("gc_a")?;
-  let gc_codec_b = gc_cluster.codec("gc_b")?;
+  let gc_cluster = MockKvCluster::new();
+  let gc_codec_a = gc_cluster.register_keyspace("gc_a")?;
+  let gc_codec_b = gc_cluster.register_keyspace("gc_b")?;
   let gc_id_a = gc_codec_a.id().get();
   let gc_id_b = gc_codec_b.id().get();
-  let coord_a = GcCoordinator::new(&gc_codec_a, 0);
-  let coord_b = GcCoordinator::new(&gc_codec_b, 0);
-  let point_a = coord_a
-    .advance(&gc_cluster, 100, 60, TimeoutBudget::empty(), None)
-    .await?;
-  let b_before = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
-  let point_b = coord_b
-    .advance(&gc_cluster, 50, 60, TimeoutBudget::empty(), None)
-    .await?;
-  let a_after = gc_cluster.get_gc_state(gc_id_a).await?.txn_safe_point;
-  let b_after = gc_cluster.get_gc_state(gc_id_b).await?.txn_safe_point;
+  let safe_point = SafePointSet::new();
+  safe_point.register(gc_id_a);
+  safe_point.register(gc_id_b);
+  let reg_a = SafePointRegistration::new(&gc_codec_a, KeyspaceSlot::Engine(EngineKind::Pg), 0, 1);
+  let now = Instant::now();
+  safe_point.advance_txn_safe_point(gc_id_a, 100, now)?;
+  let b_before = safe_point.gc_bound(gc_id_b)?.txn_safe_point;
+  safe_point.advance_txn_safe_point(gc_id_b, 50, now)?;
+  let point_a = safe_point.gc_bound(gc_id_a)?;
+  let point_b = safe_point.gc_bound(gc_id_b)?;
+  let a_after = point_a.txn_safe_point;
+  let b_after = point_b.txn_safe_point;
   // Advancing transactions alone must leave physical GC pinned.
   let gc_isolated = point_a.txn_safe_point == 100
     && point_a.gc_safe_point == 0
@@ -540,8 +502,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     && point_b.gc_safe_point == 0
     && a_after == 100
     && b_after == 50
-    && GcCoordinator::validate_service_id(gc_id_a, coord_a.service_id()).is_ok()
-    && GcCoordinator::validate_service_id(gc_id_b, coord_a.service_id()).is_err();
+    && SafePointRegistration::validate_service_id(gc_id_a, reg_a.service_id()).is_ok()
+    && SafePointRegistration::validate_service_id(gc_id_b, reg_a.service_id()).is_err();
   let gc_safe_point_pair = (a_after, b_after);
 
   let resolve = resolve_hist.summary();

@@ -52,31 +52,38 @@ hio = { workspace = true, features = [
   "idle",
   "mock",
   "proc",
-  "watch"
+  "watch",
+  "conn"
 ] }
 hio_mock = { workspace = true, features = ["idle"] }
 hio_trait.workspace = true
-hipstr = "0.9.2"
+hipstr = "0.8.2"
 ihash = "0.2.5"
 itoa = "1.0.19"
-anydb.workspace = true
 anydb_base.workspace = true
 anydb_catalog.workspace = true
 anydb_org.workspace = true
+anydb_cdc.workspace = true
+anydb_ddl.workspace = true
 anydb_exec.workspace = true
 anydb_expr.workspace = true
 anydb_fts.workspace = true
 anydb_fts_core.workspace = true
-anydb_kv.workspace = true
+anydb_kv_spi.workspace = true
 anydb_kv_mock.workspace = true
+anydb_plan.workspace = true
+anydb_pg_engine.workspace = true
+anydb_runtime.workspace = true
 anydb_runtime_mock.workspace = true
 anydb_plugin_spi.workspace = true
-anydb_copr.workspace = true
 anydb_pg_proto.workspace = true
 anydb_pg_server.workspace = true
+anydb_sql_dialect.workspace = true
+anydb_sql_ir.workspace = true
 anydb_store.workspace = true
 anydb_pg_sysview.workspace = true
 anydb_tuple.workspace = true
+hlc_clock.workspace = true
 bigdecimal = "0.4.11"
 ipnet = "2.12.3"
 jiff = "1.1.1"

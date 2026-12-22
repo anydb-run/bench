@@ -1,11 +1,9 @@
 //! Pipelined DML batch import versus buffered two-phase commit.
 
-use core::slice::from_ref;
 use std::time::Instant;
 
-use anydb_base::TimeoutBudget;
-use anydb_kv::{KeyspaceCodec, TiKvTxn, TxnCfg};
-use anydb_kv_mock::{MockCluster, MockTiKvClient, begin_mock};
+use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_store::{SqlTxn, SqlTxnCfg};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -54,18 +52,26 @@ fn row_of(index: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// Bytes retained by one transaction write buffer, excluding the mock store.
-fn txn_buffer_byte(txn: &TiKvTxn<MockTiKvClient>) -> usize {
-  txn.state().buffer_byte()
+fn txn_buffer_byte(txn: &SqlTxn<ScopedMemKvStore>) -> usize {
+  let Some(overlay) = txn.overlay() else {
+    return 0;
+  };
+  overlay
+    .iter()
+    .map(|(key, stack)| {
+      key.len()
+        + stack
+          .iter()
+          .map(|entry| entry.value.as_ref().map_or(0, Vec::len))
+          .sum::<usize>()
+    })
+    .sum()
 }
 
 /// Verifies read-your-own-writes for the row just written at `index`.
-async fn read_back(txn: &TiKvTxn<MockTiKvClient>, index: usize, is_flushed: bool) -> Result<()> {
+async fn read_back(txn: &mut SqlTxn<ScopedMemKvStore>, index: usize) -> Result<()> {
   let (key, value) = row_of(index);
-  let got = if is_flushed {
-    txn.buffer_batch_get(from_ref(&key)).await?
-  } else {
-    txn.batch_get(from_ref(&key)).await?
-  };
+  let got = txn.batch_get(&[key]).await?;
   if got.first().and_then(Option::as_ref) != Some(&value) {
     return Err(Error::Input(String::from(
       "RYOW read missed the row just written",
@@ -75,18 +81,14 @@ async fn read_back(txn: &TiKvTxn<MockTiKvClient>, index: usize, is_flushed: bool
 }
 
 /// Imports every row through pipelined flushes.
-async fn pipelined(
-  cluster: &MockCluster,
-  codec: &KeyspaceCodec,
-  scale: Scale,
-) -> Result<(f64, usize, usize)> {
+async fn pipelined(store: &ScopedMemKvStore, scale: Scale) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = begin_mock(
-    cluster.clone(),
-    codec.clone(),
-    TxnCfg::new(),
-    TimeoutBudget::empty(),
+  let mut txn = SqlTxn::begin(
+    store.clone(),
+    SqlTxnCfg::new()
+      .with_keyspace_id(store.codec().id())
+      .optimistic(),
   )
   .await?;
   let chunk = scale.batch_chunk_cnt.max(1);
@@ -108,10 +110,8 @@ async fn pipelined(
         "pipelined flush dropped mutations",
       )));
     }
-    // Pipelined DML keeps read-your-own-writes across flushed chunks; the
-    // per-chunk read-back exercises the same `kv_buffer_batch_get` path as the
-    // real client and makes the throughput comparison include that work.
-    read_back(&txn, chunk_end - 1, true).await?;
+    // Pipelined DML keeps read-your-own-writes across flushed chunks.
+    read_back(&mut txn, chunk_end - 1).await?;
     chunk_start = chunk_end;
   }
   txn.commit().await?;
@@ -121,18 +121,14 @@ async fn pipelined(
 }
 
 /// Imports every row into one buffered transaction.
-async fn buffered(
-  cluster: &MockCluster,
-  codec: &KeyspaceCodec,
-  scale: Scale,
-) -> Result<(f64, usize, usize)> {
+async fn buffered(store: &ScopedMemKvStore, scale: Scale) -> Result<(f64, usize, usize)> {
   let base = begin_peak();
   let started = Instant::now();
-  let mut txn = begin_mock(
-    cluster.clone(),
-    codec.clone(),
-    TxnCfg::new(),
-    TimeoutBudget::empty(),
+  let mut txn = SqlTxn::begin(
+    store.clone(),
+    SqlTxnCfg::new()
+      .with_keyspace_id(store.codec().id())
+      .optimistic(),
   )
   .await?;
   let chunk = scale.batch_chunk_cnt.max(1);
@@ -145,7 +141,7 @@ async fn buffered(
     }
     // The same per-chunk read-back as the pipelined shape, so both import
     // shapes pay one RYOW verification per chunk.
-    read_back(&txn, chunk_end - 1, false).await?;
+    read_back(&mut txn, chunk_end - 1).await?;
     chunk_start = chunk_end;
   }
   let buffer_peak = txn_buffer_byte(&txn);
@@ -169,15 +165,15 @@ fn rate(row_cnt: usize, elapsed_s: f64) -> f64 {
 ///
 /// Returns a mock KV failure or an exhausted heap budget.
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<BatchOut> {
-  let cluster = MockCluster::new();
-  let codec = cluster.codec("anydb")?;
+  let cluster = MockKvCluster::new();
+  let store = cluster.scoped_by_name("anydb")?;
   let (pipelined_row_per_s, pipelined_peak_byte, pipelined_buffer_byte) =
-    pipelined(&cluster, &codec, scale).await?;
+    pipelined(&store, scale).await?;
 
-  let buffered_cluster = MockCluster::new();
-  let buffered_codec = buffered_cluster.codec("anydb")?;
+  let buffered_cluster = MockKvCluster::new();
+  let buffered_store = buffered_cluster.scoped_by_name("anydb")?;
   let (buffered_row_per_s, buffered_peak_byte, buffered_buffer_byte) =
-    buffered(&buffered_cluster, &buffered_codec, scale).await?;
+    buffered(&buffered_store, scale).await?;
 
   report.push(
     DIM,

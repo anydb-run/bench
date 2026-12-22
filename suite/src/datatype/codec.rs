@@ -4,12 +4,14 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TierPolicy,
+  ColId, DatabaseId, Datum, KeyspaceId, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId,
+  TierPolicy,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts_core::{TsConfig, parse_or_tokenize_vector};
 use anydb_pg_proto::{DecodeBuf, encode_datum_binary, encode_datum_text};
 use anydb_store::{decode_row, encode_row};
+use anydb_tuple::RowKeyAad;
 
 use super::{DIM, input_err, sample::SampleSet};
 use crate::{
@@ -191,7 +193,6 @@ pub(super) fn bench_row_v2(
     name: "bench_datatypes".into(),
     pg_oid: 100,
     phys_table_id: 100,
-    scope_id: None,
     temporary: false,
     unlogged: false,
     replica_identity: ReplicaIdentity::Default,
@@ -231,24 +232,25 @@ pub(super) fn bench_row_v2(
     (ColId::new(15), OwnedDatum::Array(sample.text_arr.clone())),
   ];
 
+  let aad = RowKeyAad::new(KeyspaceId::default(), b"bench_datatypes");
   let start_enc = Instant::now();
   let mut encoded_row = Vec::new();
   for _ in 0..iter_cnt {
-    encoded_row = encode_row(&row_val_li).map_err(input_err)?;
+    encoded_row = encode_row(&row_val_li, aad).map_err(input_err)?;
     black_box(encoded_row.len());
   }
   let enc_ns = start_enc.elapsed().as_nanos() as f64 / iter_cnt as f64;
 
   let start_full = Instant::now();
   for _ in 0..iter_cnt {
-    let out = decode_row(&encoded_row, &full_proj, &meta).map_err(input_err)?;
+    let out = decode_row(&encoded_row, &full_proj, &meta, aad).map_err(input_err)?;
     black_box(out);
   }
   let full_ns = start_full.elapsed().as_nanos() as f64 / iter_cnt as f64;
 
   let start_partial = Instant::now();
   for _ in 0..iter_cnt {
-    let out = decode_row(&encoded_row, &partial_proj, &meta).map_err(input_err)?;
+    let out = decode_row(&encoded_row, &partial_proj, &meta, aad).map_err(input_err)?;
     black_box(out);
   }
   let partial_ns = start_partial.elapsed().as_nanos() as f64 / iter_cnt as f64;

@@ -1,89 +1,27 @@
-# Shared TiKV 9 (API v2) + PD + TiDB cluster for comparative benchmarks.
+# Hyperconverged single-node AnyDB service for PG / SQL benchmarks.
 #
 # This default file uses explicit loopback port mappings so macOS Apple Silicon
-# (Docker Desktop / OrbStack / Colima) and Linux can reach every service on
+# (Docker Desktop / OrbStack / Colima) and Linux can reach the node on
 # 127.0.0.1. On Linux, pair it with docker-compose.linux.yml for host
 # networking (bench.sh selects it automatically based on ANYDB_HOST_OS):
 #
 #   ./docker/bench.sh up pg
 #   ./docker/bench.sh env-check
-#
-# Manual startup:
-#   # macOS (explicit port mappings)
-#   docker compose --env-file docker/.env -f docker/docker-compose.yml up -d
-#   # Linux (host networking override)
-#   docker compose --env-file docker/.env -f docker/docker-compose.yml -f docker/docker-compose.linux.yml up -d
-#   ./docker/wait_ready.sh
 
 name: anydb-bench
 
 services:
-  pd:
-    image: anydb/pd:${PD_TAG}
-    container_name: anydb-bench-pd
+  anydb:
+    image: ${ANYDB_IMAGE:-anydb/anydb:latest}
+    container_name: anydb-bench-anydb
     restart: unless-stopped
-    ports:
-      - '127.0.0.1:${PD_PORT}:${PD_PORT}'
-      - '127.0.0.1:${PD_PEER_PORT}:${PD_PEER_PORT}'
-    command:
-      - --name=pd
-      - --data-dir=/pd-data
-      - --client-urls=http://0.0.0.0:${PD_PORT}
-      - --peer-urls=http://0.0.0.0:${PD_PEER_PORT}
-      - --advertise-client-urls=http://pd:${PD_PORT}
-      - --advertise-peer-urls=http://pd:${PD_PEER_PORT}
-      - --initial-cluster=pd=http://pd:${PD_PEER_PORT}
-      - --config=/pd.toml
-    volumes:
-      - ./pd.toml:/pd.toml:ro
-      - pd_master:/pd-data
-
-  tikv:
-    image: anydb/tikv:${TIKV_TAG}
-    container_name: anydb-bench-tikv
-    restart: unless-stopped
-    depends_on:
-      - pd
-    ports:
-      - '127.0.0.1:${TIKV_PORT}:${TIKV_PORT}'
-      - '127.0.0.1:${TIKV_STATUS_PORT}:${TIKV_STATUS_PORT}'
-    command:
-      - --config=/tikv.toml
-      - --data-dir=/tikv-data
-      - --addr=0.0.0.0:${TIKV_PORT}
-      - --advertise-addr=tikv:${TIKV_PORT}
-      - --status-addr=0.0.0.0:${TIKV_STATUS_PORT}
-      - --pd-endpoints=pd:${PD_PORT}
-    volumes:
-      - ./tikv.toml:/tikv.toml:ro
-      - tikv_master:/tikv-data
-
-  tidb:
-    image: anydb/tidb:${TIDB_TAG}
-    container_name: anydb-bench-tidb
-    restart: unless-stopped
-    # Match the anydbd worker_core_cnt (adaptive via BENCH_CPUS, default 8.0).
     cpus: '${BENCH_CPUS:-8.0}'
-    depends_on:
-      - pd
-      - tikv
     ports:
-      - '127.0.0.1:${TIDB_PORT}:${TIDB_PORT}'
-      - '127.0.0.1:${TIDB_STATUS_PORT}:${TIDB_STATUS_PORT}'
-    command:
-      - --store=tikv
-      - --keyspace-name=SYSTEM
-      - --path=pd:${PD_PORT}
-      - --host=0.0.0.0
-      - --advertise-address=127.0.0.1
-      - -P
-      - '${TIDB_PORT}'
-      - --status=${TIDB_STATUS_PORT}
-      - --status-host=0.0.0.0
-      - --config=/tidb.toml
+      - '127.0.0.1:${PG_PORT:-5432}:5432'
+      - '127.0.0.1:${ADMIN_PORT:-9187}:9187'
     volumes:
-      - ./tidb.toml:/tidb.toml:ro
+      - ./anydb.nt:/etc/anydb/anydb.nt:ro
+      - anydb_data:/var/lib/anydb
 
 volumes:
-  pd_master:
-  tikv_master:
+  anydb_data:

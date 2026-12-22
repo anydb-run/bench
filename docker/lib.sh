@@ -131,13 +131,6 @@ check_host_interference() {
   echo "env-check: os=$ANYDB_HOST_OS arch=$ANYDB_NATIVE_ARCH platform=$ANYDB_NATIVE_PLATFORM"
   echo "env-check: cpu_cores=$ANYDB_CPU_CORES bench_cores=$ANYDB_BENCH_CORES bench_cpus=$BENCH_CPUS rust_target=$ANYDB_RUST_TARGET"
 
-  # Check symmetric core count hint against static templates.
-  local tidb_procs
-  tidb_procs=$(awk -F= '/^[[:space:]]*max-procs[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$BENCH_DOCKER_DIR/tidb.toml" 2>/dev/null || true)
-  if [ -n "$tidb_procs" ] && [ "$tidb_procs" != "$ANYDB_BENCH_CORES" ]; then
-    echo "env-check: WARN tidb.toml max-procs=$tidb_procs differs from ANYDB_BENCH_CORES=$ANYDB_BENCH_CORES"
-  fi
-
   nofile_limit=$(ulimit -n 2>/dev/null || echo unknown)
   echo "env-check: ulimit_nofile=$nofile_limit"
   case "$nofile_limit" in

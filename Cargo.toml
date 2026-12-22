@@ -55,32 +55,26 @@ version = "0.1.0"
 path = "../anydb/core/expr"
 version = "0.1.0"
 
-[workspace.dependencies.anydb_frame]
-path = "../anydb/core/frame"
+[workspace.dependencies.lz4_frame]
 version = "0.1.0"
 
-[workspace.dependencies.anydb_kv_proto]
-path = "../anydb/kv/proto"
-version = "0.1.0"
+[workspace.dependencies.hlc_clock]
+version = "0.2.0"
 
-[workspace.dependencies.anydb_grpc]
-path = "../anydb/kv/grpc"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_kv]
-path = "../anydb/kv/tikv"
+[workspace.dependencies.anydb_kv_spi]
+path = "../anydb/kv/spi"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_kv_mock]
 path = "../anydb/dev/kv_mock"
 version = "0.1.0"
 
+[workspace.dependencies.anydb_runtime]
+path = "../anydb/engine/runtime"
+version = "0.1.1"
+
 [workspace.dependencies.anydb_runtime_mock]
 path = "../anydb/dev/runtime_mock"
-version = "0.1.0"
-
-[workspace.dependencies.anydb_copr]
-path = "../anydb/kv/copr"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_pg_proto]
@@ -90,6 +84,10 @@ version = "0.1.0"
 [workspace.dependencies.anydb_pg_net]
 path = "../anydb/db/pg/net"
 version = "0.1.0"
+
+[workspace.dependencies.anydb_pg_engine]
+path = "../anydb/db/pg/engine"
+version = "0.1.1"
 
 [workspace.dependencies.anydb_pg_repl]
 path = "../anydb/db/pg/repl"
@@ -216,10 +214,10 @@ path = "../anydb/app/cli"
 version = "0.1.0"
 
 [workspace.dependencies.hio]
-version = "0.2.2"
+version = "0.2.3"
 
 [workspace.dependencies.hio_buf]
-version = "0.2.1"
+version = "0.2.2"
 
 [workspace.dependencies.hio_mock]
 version = "0.2.1"
@@ -231,7 +229,7 @@ version = "0.2.2"
 version = "0.2.1"
 
 [workspace.dependencies.hio_sync]
-version = "0.2.0"
+version = "0.2.1"
 
 [workspace.dependencies.hio_tls]
 version = "0.2.0"

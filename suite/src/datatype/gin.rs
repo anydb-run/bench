@@ -10,7 +10,7 @@ use anydb_fts::{
 };
 use anydb_fts_core::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector};
 use anydb_index::Handle;
-use anydb_store::Assertion;
+use anydb_kv_spi::WriteCond;
 use hio::MockRuntime;
 
 use super::{DIM, input_err};
@@ -51,15 +51,15 @@ impl GinStore for BenchGinStore {
     Ok(())
   }
 
-  async fn put_with_assertion(
+  async fn put_with_cond(
     &mut self,
     key: &[u8],
     value: &[u8],
-    _assertion: Assertion,
+    _cond: WriteCond,
     _budget: TimeoutBudget,
   ) -> anydb_fts::Result<()> {
     // Single-owner in-memory store: no concurrent writer can invalidate the
-    // existence observed before the write, so the assertion always holds.
+    // existence observed before the write, so the precondition always holds.
     self.map.insert(key.to_vec(), value.to_vec());
     Ok(())
   }
@@ -69,13 +69,13 @@ impl GinStore for BenchGinStore {
     Ok(())
   }
 
-  async fn delete_with_assertion(
+  async fn delete_with_cond(
     &mut self,
     key: &[u8],
-    _assertion: Assertion,
+    _cond: WriteCond,
     _budget: TimeoutBudget,
   ) -> anydb_fts::Result<()> {
-    // Single-owner in-memory store: see `put_with_assertion`.
+    // Single-owner in-memory store: see `put_with_cond`.
     self.map.remove(key);
     Ok(())
   }
@@ -147,7 +147,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
     let (mut store, gin, query, cand_li, text_li, stored_li) = rt
       .block_on(async {
         let mut store = BenchGinStore::default();
-        let gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3), None).with_tokenizer(cfg))?;
+        let gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3)).with_tokenizer(cfg))?;
         let alloc = BenchDocAlloc::default();
         let mut text_li = Vec::with_capacity(doc_cnt);
         let mut stored_li = Vec::with_capacity(doc_cnt);

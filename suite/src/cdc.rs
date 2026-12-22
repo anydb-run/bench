@@ -2,9 +2,11 @@
 
 use std::{collections::BTreeSet, time::Instant};
 
-use anydb_base::TimeoutBudget;
-use anydb_kv::{CdcClient, CdcOp, KeyspaceCodec, TxnCfg};
-use anydb_kv_mock::{MockCluster, begin_mock};
+use anydb_base::{EngineKind, Tso};
+use anydb_cdc::{CdcChange, CdcPipeline, PipelineCfg, hlc_to_tso};
+use anydb_engine_spi::ChangeOp;
+use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_kv_spi::{KvStore, KvTxn};
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -43,37 +45,30 @@ fn key_of(index: usize) -> Vec<u8> {
 ///
 /// The layout is tab-separated with decimal commit timestamps, matching the
 /// text encoding `pgoutput` applies before a logical decoder sees the row.
-fn encode_row(event: &anydb_kv::CdcEvent, out: &mut Vec<u8>) {
+fn encode_row(event: &CdcChange, out: &mut Vec<u8>) {
   out.clear();
   let mut num = IntBuffer::new();
-  out.extend_from_slice(num.format(event.commit_ts).as_bytes());
+  out.extend_from_slice(num.format(event.commit_ts.get()).as_bytes());
   out.push(b'\t');
-  out.extend_from_slice(num.format(event.start_ts).as_bytes());
+  out.extend_from_slice(num.format(event.start_ts.get()).as_bytes());
   out.push(b'\t');
   out.push(match event.op {
-    CdcOp::Insert => b'I',
-    CdcOp::Update => b'U',
-    CdcOp::Delete => b'D',
+    ChangeOp::Put => b'I',
+    ChangeOp::Delete => b'D',
   });
   out.push(b'\t');
   out.extend_from_slice(&event.key);
   out.push(b'\t');
-  out.extend_from_slice(&event.value);
+  out.extend_from_slice(event.value.as_deref().unwrap_or_default());
 }
 
 /// Writes one committed row and returns its commit timestamp.
-async fn write_one(cluster: &MockCluster, codec: &KeyspaceCodec, index: usize) -> Result<u64> {
-  let mut txn = begin_mock(
-    cluster.clone(),
-    codec.clone(),
-    TxnCfg::new(),
-    TimeoutBudget::empty(),
-  )
-  .await?;
+async fn write_one(store: &ScopedMemKvStore, index: usize) -> Result<u64> {
+  let mut txn = store.begin(None).await?;
   let key = key_of(index);
-  txn.put(&key, b"cdc-payload")?;
-  let outcome = txn.commit().await?;
-  Ok(outcome.commit_ts)
+  txn.put(key, b"cdc-payload".to_vec())?;
+  let res = txn.commit(None).await?;
+  Ok(hlc_to_tso(res.commit_ts)?.get())
 }
 
 /// Runs sustained writes and consumes the feed after every commit.
@@ -82,9 +77,11 @@ async fn write_one(cluster: &MockCluster, codec: &KeyspaceCodec, index: usize) -
 ///
 /// Returns a mock KV, CDC or histogram failure.
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
-  let cluster = MockCluster::new();
-  let codec = cluster.codec("anydb")?;
-  let mut cdc = CdcClient::subscribe(cluster.clone(), codec.clone(), 0, false, true);
+  let cluster = MockKvCluster::new();
+  let store = cluster.scoped_by_name("anydb")?;
+  let mut cfg = PipelineCfg::new(EngineKind::Pg, Tso::ZERO);
+  cfg.filter_loop = false;
+  let mut cdc = CdcPipeline::new(store.clone(), store.codec().clone(), cfg);
 
   let mut poll_hist = Hist::new()?;
   let mut encode_hist = Hist::new()?;
@@ -97,16 +94,17 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   let started = Instant::now();
 
   for index in 0..scale.cdc_write_cnt {
-    let commit_ts = write_one(&cluster, &codec, index).await?;
+    let commit_ts = write_one(&store, index).await?;
     let begin = Instant::now();
     let batch = cdc.poll().await?;
     poll_hist.record_duration(begin.elapsed())?;
-    resolved_ts = batch.resolved_ts;
-    for event in &batch.event_li {
-      if event.commit_ts < last_commit_ts {
+    resolved_ts = batch.resolved_ts.get();
+    for event in &batch.change_li {
+      let ts = event.commit_ts.get();
+      if ts < last_commit_ts {
         ordered = false;
       }
-      last_commit_ts = last_commit_ts.max(event.commit_ts);
+      last_commit_ts = last_commit_ts.max(ts);
       key_set.insert(event.key.clone());
       let encode_begin = Instant::now();
       encode_row(event, &mut encoded);
@@ -119,15 +117,16 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   // Release whatever the resolved watermark still held back.
   for _ in 0..8 {
     let batch = cdc.poll().await?;
-    resolved_ts = batch.resolved_ts;
-    if batch.event_li.is_empty() {
+    resolved_ts = batch.resolved_ts.get();
+    if batch.change_li.is_empty() {
       break;
     }
-    for event in &batch.event_li {
-      if event.commit_ts < last_commit_ts {
+    for event in &batch.change_li {
+      let ts = event.commit_ts.get();
+      if ts < last_commit_ts {
         ordered = false;
       }
-      last_commit_ts = last_commit_ts.max(event.commit_ts);
+      last_commit_ts = last_commit_ts.max(ts);
       key_set.insert(event.key.clone());
       let encode_begin = Instant::now();
       encode_row(event, &mut encoded);
@@ -144,6 +143,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   };
   let poll = poll_hist.summary();
   let encode = encode_hist.summary();
+  let checkpoint_ts = cdc.checkpoint_ts().get();
 
   report.push(
     DIM,
@@ -182,7 +182,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   report.push(
     DIM,
     "checkpoint_ts",
-    cdc.checkpoint_ts() as f64,
+    checkpoint_ts as f64,
     "ts",
     "subscriber checkpoint",
   );
@@ -203,8 +203,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   );
   report.check(
     "cdc_checkpoint_advances",
-    cdc.checkpoint_ts() > 0,
-    format!("checkpoint {}", cdc.checkpoint_ts()),
+    checkpoint_ts > 0,
+    format!("checkpoint {checkpoint_ts}"),
   );
 
   Ok(CdcOut {

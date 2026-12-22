@@ -28,11 +28,13 @@ use anydb_base::Error as BaseError;
 #[cfg(feature = "idle-mock")]
 use anydb_base::now_ms;
 use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
-use anydb_net::{IdleConnPool, IdleSlot, IdleTake};
+use anydb_net::{IdleConnPool, IdleTake};
 #[cfg(any(target_os = "linux", feature = "idle-mock"))]
 use hio::buf::page_byte;
 use hio::{
-  RuntimeBuilder, current_net_core,
+  RuntimeBuilder,
+  conn::IdleSlot,
+  current_net_core,
   idle::IdleEvent,
   sync::AbortSource,
   tcp::{TcpListener, TcpStream},

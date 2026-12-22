@@ -29,13 +29,12 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::{ColId, DatabaseId, OrgId, OwnedDatum};
-use anydb_exec::UsageAccumulator;
-use anydb_kv::RpcUsage;
-use anydb_net::IDLE_SLOT_META_BYTE;
+use anydb_base::{ColId, DatabaseId, KeyspaceId, OrgId, OwnedDatum};
+use anydb_exec::{UsageAccumulator, UsageDelta};
 use anydb_pg_server::PgIdleSession;
 use anydb_store::encode_row;
-use hio::buf::page_byte;
+use anydb_tuple::RowKeyAad;
+use hio::{buf::page_byte, conn::IDLE_SLOT_META_BYTE};
 use hio_slab::PAGE_SLOT_CNT;
 use hipstr::LocalHipStr;
 
@@ -287,7 +286,9 @@ fn request_work(index: usize) -> usize {
         OwnedDatum::Text(LocalHipStr::from("payload")),
       ),
     ];
-    total = total.saturating_add(encode_row(&row).map_or(0, |raw| raw.len()));
+    total = total.saturating_add(
+      encode_row(&row, RowKeyAad::new(KeyspaceId::default(), b"idle")).map_or(0, |raw| raw.len()),
+    );
   }
   total
 }
@@ -295,8 +296,8 @@ fn request_work(index: usize) -> usize {
 /// One metering hot path.
 fn metering_loop(is_on: bool, iter_cnt: usize) {
   let mut accumulator = UsageAccumulator::new();
-  let usage = RpcUsage {
-    tikv_cpu_ns: 1_234,
+  let usage = UsageDelta {
+    read_row_cnt: 1,
     processed_key_cnt: 3,
     processed_byte_cnt: 4_096,
     write_byte_cnt: 128,
@@ -306,8 +307,7 @@ fn metering_loop(is_on: bool, iter_cnt: usize) {
   for index in 0..iter_cnt {
     black_box(request_work(index));
     if is_on {
-      accumulator.record_sql_cpu(1);
-      accumulator.record_rpc(usage, None);
+      accumulator.record_usage(usage, None);
       if index % COMMIT_PERIOD == 0 {
         black_box(accumulator.commit(org, db));
       }

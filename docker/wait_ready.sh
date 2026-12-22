@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wait until PD, TiKV and TiDB report healthy on their loopback ports.
+# Wait until the benchmark anydb container reports healthy on its loopback admin port.
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -11,12 +11,7 @@ WAIT_TIMEOUT=${WAIT_TIMEOUT:-180}
 
 load_env "$ENV_FILE"
 
-for var in PD_PORT TIKV_STATUS_PORT TIDB_STATUS_PORT; do
-  if [ -z "${!var:-}" ]; then
-    echo "wait_ready: $var is not set; define it in $ENV_FILE" >&2
-    exit 1
-  fi
-done
+ADMIN_PORT=${ADMIN_PORT:-9187}
 
 require_tools curl docker
 
@@ -30,24 +25,19 @@ else
 fi
 
 ready() {
-  http_probe "$PD_PORT" /health || return 1
-  http_probe "$PD_PORT" /pd/api/v1/leader || return 1
-  http_probe "$TIKV_STATUS_PORT" /status || return 1
-  http_probe "$TIDB_STATUS_PORT" /status || return 1
+  http_probe "$ADMIN_PORT" /healthz || return 1
   return 0
 }
 
 deadline=$((SECONDS + WAIT_TIMEOUT))
 until ready; do
   if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "wait_ready: cluster not ready after ${WAIT_TIMEOUT}s" >&2
+    echo "wait_ready: anydb node not ready after ${WAIT_TIMEOUT}s" >&2
     docker compose --env-file "$ENV_FILE" "${compose_args[@]}" ps >&2 || true
     exit 1
   fi
   sleep 1
 done
 
-echo 'wait_ready: PD, TiKV and TiDB are ready'
-for svc in anydb-bench-pd anydb-bench-tikv anydb-bench-tidb; do
-  check_container_native_no_qemu "$svc" "$svc"
-done
+echo 'wait_ready: anydb is ready'
+check_container_native_no_qemu anydb-bench-anydb anydb-bench-anydb

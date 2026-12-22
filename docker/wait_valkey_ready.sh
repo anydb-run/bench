@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wait until PD, TiKV, valkey-server and kvrocks report healthy.
+# Wait until valkey-server and kvrocks report healthy.
 set -euo pipefail
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -12,12 +12,10 @@ SKIP_KVROCKS=${SKIP_KVROCKS:-0}
 
 load_env "$ENV_FILE"
 
-PD_PORT=${VALKEY_PD_PORT:-22379}
-TIKV_STATUS_PORT=${VALKEY_TIKV_STATUS_PORT:-22080}
 VALKEY_PORT=${VALKEY_SERVER_PORT:-16379}
 KVROCKS_PORT=${VALKEY_KVROCKS_PORT:-16666}
 
-require_tools curl docker
+require_tools docker
 
 compose_args=()
 if [ -n "${COMPOSE_FILE:-}" ]; then
@@ -42,9 +40,6 @@ resp_ping() {
 }
 
 ready() {
-  http_probe "$PD_PORT" /health || return 1
-  http_probe "$PD_PORT" /pd/api/v1/leader || return 1
-  http_probe "$TIKV_STATUS_PORT" /status || return 1
   resp_ping "$VALKEY_PORT" || return 1
   if [ "$SKIP_KVROCKS" != 1 ]; then
     resp_ping "$KVROCKS_PORT" || return 1
@@ -62,8 +57,12 @@ until ready; do
   sleep 1
 done
 
-echo 'wait_valkey_ready: PD, TiKV, valkey-server and kvrocks are ready'
-for svc in pd tikv; do
+echo 'wait_valkey_ready: valkey-server and kvrocks are ready'
+svc_li=(valkey)
+if [ "$SKIP_KVROCKS" != 1 ]; then
+  svc_li+=(kvrocks)
+fi
+for svc in "${svc_li[@]}"; do
   cid=$(docker compose --env-file "$ENV_FILE" "${compose_args[@]}" ps -q "$svc" 2>/dev/null || true)
   [ -n "$cid" ] || { echo "wait_valkey_ready: service $svc container not found" >&2; exit 1; }
   check_container_native_no_qemu "$cid" "$svc"
