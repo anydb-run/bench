@@ -352,7 +352,7 @@ async fn run_probe(rt: &Runtime) -> Result<String> {
   }
 }
 
-/// Parses tagged output emitted by [`PROBE_SCRIPT`] into [`EnvInfo`].
+/// Parses tagged output emitted by `PROBE_SCRIPT` into [`EnvInfo`].
 #[must_use]
 pub fn parse_probe_output(
   text: &str,

@@ -28,11 +28,7 @@ struct BenchGinStore {
 }
 
 impl GinStore for BenchGinStore {
-  async fn get(
-    &mut self,
-    key: &[u8],
-    _budget: TimeoutBudget,
-  ) -> FtsResult<Option<Vec<u8>>> {
+  async fn get(&mut self, key: &[u8], _budget: TimeoutBudget) -> FtsResult<Option<Vec<u8>>> {
     Ok(self.map.get(key).cloned())
   }
 
@@ -44,12 +40,7 @@ impl GinStore for BenchGinStore {
     Ok(key_li.iter().map(|k| self.map.get(k).cloned()).collect())
   }
 
-  async fn put(
-    &mut self,
-    key: &[u8],
-    value: &[u8],
-    _budget: TimeoutBudget,
-  ) -> FtsResult<()> {
+  async fn put(&mut self, key: &[u8], value: &[u8], _budget: TimeoutBudget) -> FtsResult<()> {
     self.map.insert(key.to_vec(), value.to_vec());
     Ok(())
   }

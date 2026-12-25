@@ -166,12 +166,7 @@ impl OpenLoop {
     if rate_per_s == 0 {
       return Err(Error::Input(String::from("rate_per_s must be positive")));
     }
-    let interval = Duration::from_nanos(
-      1_000_000_000_u64
-        .checked_div(rate_per_s)
-        .unwrap_or(MIN_NS)
-        .max(MIN_NS),
-    );
+    let interval = Duration::from_nanos((1_000_000_000_u64 / rate_per_s).max(MIN_NS));
     Ok(Self {
       next: start,
       interval,

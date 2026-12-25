@@ -1,6 +1,9 @@
 //! Integration tests for [`anydb_bench::env_check`].
 
-use anydb_bench::env_check::{detect_build_profile, parse_probe_output};
+use anydb_bench::{
+  Error,
+  env_check::{detect_build_profile, parse_probe_output},
+};
 
 #[test]
 fn build_profile_prefers_explicit_then_hint() {
@@ -48,7 +51,9 @@ CONTAINER=anydb-bench-tikv|amd64|amd64|amd64|0|anydb/tikv:tag
     999,
   );
   assert!(info.passed);
-  assert_eq!(info.ensure_no_qemu(), Ok(()));
+  info
+    .ensure_no_qemu()
+    .expect("clean containers must pass preflight");
   assert_eq!(info.qemu_container_clean, Some(true));
   assert_eq!(info.ulimit_nofile, Some(8192));
   assert_eq!(info.disk_free_gib, Some(5));
@@ -83,13 +88,11 @@ CONTAINER=anydb-bench-pd|amd64|amd64|amd64|1|anydb/pd:tag
   );
   assert!(!info.passed);
   assert_eq!(info.qemu_container_clean, Some(false));
-  let err = info
-    .ensure_no_qemu()
-    .expect_err("qemu container must fail preflight");
-  assert!(
-    err.contains("qemu"),
-    "expected qemu preflight failure detail, got {err}"
-  );
+  assert!(matches!(
+    info.ensure_no_qemu(),
+    Err(Error::Input(ref msg))
+      if msg.contains("QEMU emulation") && msg.contains("anydb-bench-pd")
+  ));
 
   let sample_mismatch = "\
 DOCKER=1
@@ -105,4 +108,9 @@ CONTAINER=anydb-bench-tikv|arm64|amd64|amd64|0|anydb/tikv:tag
   );
   assert!(!info2.passed);
   assert!(info2.qemu_detail.contains("does not match"));
+  assert!(matches!(
+    info2.ensure_no_qemu(),
+    Err(Error::Input(ref msg))
+      if msg.contains("does not match") && msg.contains("anydb-bench-tikv")
+  ));
 }

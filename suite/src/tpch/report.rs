@@ -17,7 +17,7 @@ use crate::{
   error::{Error, Result},
   report::{
     CheckRow, check_value_li, float_value, fmt_geomean, fmt_geomean_x, geomean_positive,
-    inverse_positive, opt_float_value, write_check_li,
+    inverse_positive, opt_float_value, safe_ratio, write_check_li,
   },
   target::Target,
   tpch::{
@@ -144,8 +144,14 @@ impl TpchSummary {
       "tidb_warm_geomean_ms",
       opt_float_value(self.tidb_warm_geomean_ms),
     );
-    obj.insert("cold_win_cnt", u64::try_from(self.cold_win_cnt).unwrap_or(0));
-    obj.insert("warm_win_cnt", u64::try_from(self.warm_win_cnt).unwrap_or(0));
+    obj.insert(
+      "cold_win_cnt",
+      u64::try_from(self.cold_win_cnt).unwrap_or(0),
+    );
+    obj.insert(
+      "warm_win_cnt",
+      u64::try_from(self.warm_win_cnt).unwrap_or(0),
+    );
     obj.into_value()
   }
 
@@ -273,10 +279,10 @@ impl TpchReport {
         multi_way_join: query.multi_way_join,
         anydb_cold_ms,
         tidb_cold_ms,
-        cold_ratio: ratio(anydb_cold_ms, tidb_cold_ms),
+        cold_ratio: safe_ratio(anydb_cold_ms, tidb_cold_ms),
         anydb_warm_ms,
         tidb_warm_ms,
-        warm_ratio: ratio(anydb_warm_ms, tidb_warm_ms),
+        warm_ratio: safe_ratio(anydb_warm_ms, tidb_warm_ms),
       });
     }
     Ok(())
@@ -319,10 +325,18 @@ impl TpchReport {
   pub fn summary(&self) -> TpchSummary {
     let cold_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.cold_ratio));
     let warm_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_ratio));
-    let cold_speedup_geomean =
-      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.cold_ratio)));
-    let warm_speedup_geomean =
-      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.warm_ratio)));
+    let cold_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter_map(|row| inverse_positive(row.cold_ratio)),
+    );
+    let warm_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter_map(|row| inverse_positive(row.warm_ratio)),
+    );
     let multi_way_warm_ratio_geomean = geomean_positive(
       self
         .row_li
@@ -442,19 +456,25 @@ impl TpchReport {
       "| query | multi-way join | anydbd cold ms | tidb cold ms | ratio | anydbd warm ms | tidb warm ms | ratio |"
     );
     let _ = writeln!(out, "|---|---|---:|---:|---:|---:|---:|---:|");
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_a = FloatBuffer::new();
+    let mut fmt_b = FloatBuffer::new();
+    let mut fmt_r = FloatBuffer::new();
     for row in &self.row_li {
-      let _ = writeln!(
+      let _ = write!(
         out,
-        "| {} | {} | {} | {} | {} | {} | {} | {} |",
+        "| {} | {} | {} | {} | {} |",
         row.name,
         if row.multi_way_join { "yes" } else { "" },
-        fmt.format(row.anydb_cold_ms).to_owned(),
-        fmt.format(row.tidb_cold_ms).to_owned(),
-        fmt.format(row.cold_ratio).to_owned(),
-        fmt.format(row.anydb_warm_ms).to_owned(),
-        fmt.format(row.tidb_warm_ms).to_owned(),
-        fmt.format(row.warm_ratio).to_owned()
+        fmt_a.format(row.anydb_cold_ms),
+        fmt_b.format(row.tidb_cold_ms),
+        fmt_r.format(row.cold_ratio),
+      );
+      let _ = writeln!(
+        out,
+        " {} | {} | {} |",
+        fmt_a.format(row.anydb_warm_ms),
+        fmt_b.format(row.tidb_warm_ms),
+        fmt_r.format(row.warm_ratio),
       );
     }
     let _ = writeln!(out);
@@ -508,14 +528,5 @@ impl TpchPairRow {
     obj.insert("tidb_warm_ms", float_value(self.tidb_warm_ms));
     obj.insert("warm_ratio", float_value(self.warm_ratio));
     obj.into_value()
-  }
-}
-
-/// Safe latency ratio.
-fn ratio(numerator: f64, denominator: f64) -> f64 {
-  if denominator <= f64::EPSILON {
-    0.0
-  } else {
-    numerator / denominator
   }
 }

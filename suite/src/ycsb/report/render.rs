@@ -5,7 +5,7 @@ use std::fmt::Write;
 use zmij::Buffer as FloatBuffer;
 
 use crate::{
-  report::{fmt_geomean, fmt_geomean_x},
+  report::{fmt_geomean, fmt_geomean_x, write_check_li},
   ycsb::report::{Hotspot, YcsbReport},
 };
 
@@ -34,7 +34,7 @@ impl YcsbReport {
     self.write_throughput(&mut out);
     self.write_latency(&mut out);
     self.write_ratio(&mut out);
-    self.write_assertions(&mut out);
+    write_check_li(&mut out, &self.check_li);
     self.write_profile(&mut out);
     out
   }
@@ -96,7 +96,9 @@ impl YcsbReport {
 
   /// Renders the throughput table.
   fn write_throughput(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_anydb = FloatBuffer::new();
+    let mut fmt_tidb = FloatBuffer::new();
+    let mut fmt_ratio = FloatBuffer::new();
     let _ = writeln!(out, "## Throughput");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; higher is better.");
@@ -107,14 +109,14 @@ impl YcsbReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let anydb_ops = fmt.format(row.anydb.total.ops).to_owned();
-      let tidb_ops = fmt.format(row.tidb.total.ops).to_owned();
-      let ops_ratio = fmt.format(row.ops_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_ops} | {tidb_ops} | {ops_ratio} |",
+        "| {} | {} | {} | {} | {} |",
         row.workload.name(),
-        row.thread_cnt
+        row.thread_cnt,
+        fmt_anydb.format(row.anydb.total.ops),
+        fmt_tidb.format(row.tidb.total.ops),
+        fmt_ratio.format(row.ops_ratio),
       );
     }
     let _ = writeln!(out);
@@ -122,7 +124,12 @@ impl YcsbReport {
 
   /// Renders the tail-latency table.
   fn write_latency(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_a50 = FloatBuffer::new();
+    let mut fmt_a95 = FloatBuffer::new();
+    let mut fmt_a99 = FloatBuffer::new();
+    let mut fmt_t50 = FloatBuffer::new();
+    let mut fmt_t95 = FloatBuffer::new();
+    let mut fmt_t99 = FloatBuffer::new();
     let _ = writeln!(out, "## Tail latency (microseconds)");
     let _ = writeln!(out);
     let _ = writeln!(
@@ -131,17 +138,17 @@ impl YcsbReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let anydb_p50 = fmt.format(row.anydb.total.p50_us).to_owned();
-      let anydb_p95 = fmt.format(row.anydb.total.p95_us).to_owned();
-      let anydb_p99 = fmt.format(row.anydb.total.p99_us).to_owned();
-      let tidb_p50 = fmt.format(row.tidb.total.p50_us).to_owned();
-      let tidb_p95 = fmt.format(row.tidb.total.p95_us).to_owned();
-      let tidb_p99 = fmt.format(row.tidb.total.p99_us).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_p50} | {anydb_p95} | {anydb_p99} | {tidb_p50} | {tidb_p95} | {tidb_p99} |",
+        "| {} | {} | {} | {} | {} | {} | {} | {} |",
         row.workload.name(),
-        row.thread_cnt
+        row.thread_cnt,
+        fmt_a50.format(row.anydb.total.p50_us),
+        fmt_a95.format(row.anydb.total.p95_us),
+        fmt_a99.format(row.anydb.total.p99_us),
+        fmt_t50.format(row.tidb.total.p50_us),
+        fmt_t95.format(row.tidb.total.p95_us),
+        fmt_t99.format(row.tidb.total.p99_us),
       );
     }
     let _ = writeln!(out);
@@ -149,7 +156,9 @@ impl YcsbReport {
 
   /// Renders the pairwise latency-ratio table.
   fn write_ratio(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_p50 = FloatBuffer::new();
+    let mut fmt_p95 = FloatBuffer::new();
+    let mut fmt_p99 = FloatBuffer::new();
     let _ = writeln!(out, "## Latency ratios");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; lower is better.");
@@ -160,28 +169,15 @@ impl YcsbReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let p50_ratio = fmt.format(row.p50_ratio).to_owned();
-      let p95_ratio = fmt.format(row.p95_ratio).to_owned();
-      let p99_ratio = fmt.format(row.p99_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {p50_ratio} | {p95_ratio} | {p99_ratio} |",
+        "| {} | {} | {} | {} | {} |",
         row.workload.name(),
-        row.thread_cnt
+        row.thread_cnt,
+        fmt_p50.format(row.p50_ratio),
+        fmt_p95.format(row.p95_ratio),
+        fmt_p99.format(row.p99_ratio),
       );
-    }
-    let _ = writeln!(out);
-  }
-
-  /// Renders the assertion table.
-  fn write_assertions(&self, out: &mut String) {
-    let _ = writeln!(out, "## Assertions");
-    let _ = writeln!(out);
-    let _ = writeln!(out, "| assertion | status | detail |");
-    let _ = writeln!(out, "|---|---|---|");
-    for check in &self.check_li {
-      let status = if check.passed { "PASS" } else { "FAIL" };
-      let _ = writeln!(out, "| {} | {} | {} |", check.name, status, check.detail);
     }
     let _ = writeln!(out);
   }

@@ -17,7 +17,7 @@ use zmij::Buffer as FloatBuffer;
 
 use crate::{
   error::{Error, Result},
-  report::{CheckRow, check_value_li, float_value, fmt_opt, write_check_li},
+  report::{CheckRow, check_value_li, float_value, fmt_opt, safe_ratio, write_check_li},
   target::Target,
   tpcc::{GO_TPC_VERSION, OP_NEW_ORDER, OP_PAYMENT, TpccMeasurement, TpccOp, Tpmc},
 };
@@ -235,13 +235,13 @@ impl TpccReport {
     self.row_li.push(TpccPairRow {
       warehouse_cnt,
       thread_cnt,
-      tpmc_ratio: ratio(tpmc(&anydb), tpmc(&tidb)),
-      new_order_p50_ratio: ratio(op_p50(anydb_new_order), op_p50(tidb_new_order)),
-      new_order_p95_ratio: ratio(op_p95(anydb_new_order), op_p95(tidb_new_order)),
-      new_order_p99_ratio: ratio(op_p99(anydb_new_order), op_p99(tidb_new_order)),
-      payment_p50_ratio: ratio(op_p50(anydb_payment), op_p50(tidb_payment)),
-      payment_p95_ratio: ratio(op_p95(anydb_payment), op_p95(tidb_payment)),
-      payment_p99_ratio: ratio(op_p99(anydb_payment), op_p99(tidb_payment)),
+      tpmc_ratio: safe_ratio(tpmc(&anydb), tpmc(&tidb)),
+      new_order_p50_ratio: safe_ratio(op_p50(anydb_new_order), op_p50(tidb_new_order)),
+      new_order_p95_ratio: safe_ratio(op_p95(anydb_new_order), op_p95(tidb_new_order)),
+      new_order_p99_ratio: safe_ratio(op_p99(anydb_new_order), op_p99(tidb_new_order)),
+      payment_p50_ratio: safe_ratio(op_p50(anydb_payment), op_p50(tidb_payment)),
+      payment_p95_ratio: safe_ratio(op_p95(anydb_payment), op_p95(tidb_payment)),
+      payment_p99_ratio: safe_ratio(op_p99(anydb_payment), op_p99(tidb_payment)),
       anydb,
       tidb,
     });
@@ -325,7 +325,9 @@ impl TpccReport {
 
   /// Renders the tpmC table.
   fn write_throughput(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_anydb = FloatBuffer::new();
+    let mut fmt_tidb = FloatBuffer::new();
+    let mut fmt_ratio = FloatBuffer::new();
     let _ = writeln!(out, "## Throughput (tpmC)");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; higher is better.");
@@ -337,15 +339,19 @@ impl TpccReport {
     let _ = writeln!(out, "|---|---:|---:|---:|---:|");
     for row in &self.row_li {
       let anydb_tpmc = fmt_opt(
-        &mut fmt,
+        &mut fmt_anydb,
         row.anydb.measurement.tpmc.map(|value| value.tpm_c),
       );
-      let tidb_tpmc = fmt_opt(&mut fmt, row.tidb.measurement.tpmc.map(|value| value.tpm_c));
-      let tpmc_ratio = fmt.format(row.tpmc_ratio).to_owned();
+      let tidb_tpmc = fmt_opt(
+        &mut fmt_tidb,
+        row.tidb.measurement.tpmc.map(|value| value.tpm_c),
+      );
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_tpmc} | {tidb_tpmc} | {tpmc_ratio} |",
-        row.warehouse_cnt, row.thread_cnt
+        "| {} | {} | {anydb_tpmc} | {tidb_tpmc} | {} |",
+        row.warehouse_cnt,
+        row.thread_cnt,
+        fmt_ratio.format(row.tpmc_ratio),
       );
     }
     let _ = writeln!(out);
@@ -353,7 +359,12 @@ impl TpccReport {
 
   /// Renders the per-transaction tail-latency table.
   fn write_transaction_latency(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_a50 = FloatBuffer::new();
+    let mut fmt_a95 = FloatBuffer::new();
+    let mut fmt_a99 = FloatBuffer::new();
+    let mut fmt_t50 = FloatBuffer::new();
+    let mut fmt_t95 = FloatBuffer::new();
+    let mut fmt_t99 = FloatBuffer::new();
     let _ = writeln!(out, "## Transaction latency (milliseconds)");
     let _ = writeln!(out);
     let _ = writeln!(
@@ -365,12 +376,12 @@ impl TpccReport {
       for name in [OP_NEW_ORDER, OP_PAYMENT] {
         let anydb_op = row.anydb.op(name);
         let tidb_op = row.tidb.op(name);
-        let anydb_p50 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p50_ms));
-        let anydb_p95 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p95_ms));
-        let anydb_p99 = fmt_opt(&mut fmt, anydb_op.map(|op| op.p99_ms));
-        let tidb_p50 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p50_ms));
-        let tidb_p95 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p95_ms));
-        let tidb_p99 = fmt_opt(&mut fmt, tidb_op.map(|op| op.p99_ms));
+        let anydb_p50 = fmt_opt(&mut fmt_a50, anydb_op.map(|op| op.p50_ms));
+        let anydb_p95 = fmt_opt(&mut fmt_a95, anydb_op.map(|op| op.p95_ms));
+        let anydb_p99 = fmt_opt(&mut fmt_a99, anydb_op.map(|op| op.p99_ms));
+        let tidb_p50 = fmt_opt(&mut fmt_t50, tidb_op.map(|op| op.p50_ms));
+        let tidb_p95 = fmt_opt(&mut fmt_t95, tidb_op.map(|op| op.p95_ms));
+        let tidb_p99 = fmt_opt(&mut fmt_t99, tidb_op.map(|op| op.p99_ms));
         let _ = writeln!(
           out,
           "| {} | {} | {name} | {anydb_p50} | {anydb_p95} | {anydb_p99} | {tidb_p50} | {tidb_p95} | {tidb_p99} |",
@@ -383,7 +394,12 @@ impl TpccReport {
 
   /// Renders the pairwise latency-ratio table.
   fn write_ratio(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_n50 = FloatBuffer::new();
+    let mut fmt_n95 = FloatBuffer::new();
+    let mut fmt_n99 = FloatBuffer::new();
+    let mut fmt_p50 = FloatBuffer::new();
+    let mut fmt_p95 = FloatBuffer::new();
+    let mut fmt_p99 = FloatBuffer::new();
     let _ = writeln!(out, "## Latency ratios");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; lower is better.");
@@ -394,16 +410,17 @@ impl TpccReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let new_order_p50 = fmt.format(row.new_order_p50_ratio).to_owned();
-      let new_order_p95 = fmt.format(row.new_order_p95_ratio).to_owned();
-      let new_order_p99 = fmt.format(row.new_order_p99_ratio).to_owned();
-      let payment_p50 = fmt.format(row.payment_p50_ratio).to_owned();
-      let payment_p95 = fmt.format(row.payment_p95_ratio).to_owned();
-      let payment_p99 = fmt.format(row.payment_p99_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {new_order_p50} | {new_order_p95} | {new_order_p99} | {payment_p50} | {payment_p95} | {payment_p99} |",
-        row.warehouse_cnt, row.thread_cnt
+        "| {} | {} | {} | {} | {} | {} | {} | {} |",
+        row.warehouse_cnt,
+        row.thread_cnt,
+        fmt_n50.format(row.new_order_p50_ratio),
+        fmt_n95.format(row.new_order_p95_ratio),
+        fmt_n99.format(row.new_order_p99_ratio),
+        fmt_p50.format(row.payment_p50_ratio),
+        fmt_p95.format(row.payment_p95_ratio),
+        fmt_p99.format(row.payment_p99_ratio),
       );
     }
     let _ = writeln!(out);
@@ -501,13 +518,4 @@ fn op_p95(op: Option<&TpccOp>) -> f64 {
 /// 99th percentile latency of `op`, or zero when absent.
 fn op_p99(op: Option<&TpccOp>) -> f64 {
   op.map_or(0.0, |row| row.p99_ms)
-}
-
-/// Ratio with a defined value when the denominator is zero.
-fn ratio(numerator: f64, denominator: f64) -> f64 {
-  if denominator > 0.0 {
-    numerator / denominator
-  } else {
-    0.0
-  }
 }

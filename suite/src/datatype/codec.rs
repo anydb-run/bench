@@ -6,10 +6,10 @@ use std::time::Instant;
 use anydb_base::{
   ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TierPolicy,
 };
-use anydb_spi_type::KeyspaceId;
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts_core::{TsConfig, parse_or_tokenize_vector};
 use anydb_pg_proto::{DecodeBuf, encode_datum_binary, encode_datum_text};
+use anydb_spi_type::KeyspaceId;
 use anydb_store::{decode_row, encode_row};
 use anydb_tuple::RowKeyAad;
 
@@ -86,7 +86,7 @@ pub(super) fn bench_wire_roundtrip(
   for _ in 0..iter_cnt {
     for &(_, _, datum) in &type_li {
       enc_buf.clear();
-      let _ = encode_datum_binary(datum, &mut enc_buf);
+      encode_datum_binary(datum, &mut enc_buf).map_err(input_err)?;
       black_box(enc_buf.len());
     }
   }
@@ -112,7 +112,7 @@ pub(super) fn bench_wire_roundtrip(
   for _ in 0..iter_cnt {
     for &(_, _, datum) in &type_li {
       enc_buf.clear();
-      let _ = encode_datum_text(datum, &mut enc_buf);
+      encode_datum_text(datum, &mut enc_buf).map_err(input_err)?;
       black_box(enc_buf.len());
     }
   }
@@ -154,7 +154,7 @@ pub(super) fn bench_wire_roundtrip(
 
   let tsv = parse_or_tokenize_vector(&sample.tsv_text, TsConfig::English);
   let tsv_text = tsv.to_string();
-  let _ = encode_datum_text(Datum::Text(&tsv_text), &mut enc_buf);
+  encode_datum_text(Datum::Text(&tsv_text), &mut enc_buf).map_err(input_err)?;
   Ok(type_li.len() + 1)
 }
 

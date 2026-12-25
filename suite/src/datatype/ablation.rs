@@ -41,7 +41,7 @@ pub(super) fn bench_numeric_ablation(report: &mut BenchReport, iter_cnt: usize) 
       let sum = small_a.add_ref(&small_b);
       let prod = sum.mul_ref(&small_b);
       wire_out.clear();
-      let _ = encode_datum_binary(Datum::Numeric(&prod), &mut wire_out);
+      encode_datum_binary(Datum::Numeric(&prod), &mut wire_out).map_err(input_err)?;
       black_box(wire_out.len());
     }
     Ok(start.elapsed().as_nanos() as f64 / iter_cnt as f64)

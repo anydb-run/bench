@@ -75,11 +75,10 @@ fn measure_with_baseline(
   for idx in selected_li {
     let pos = usize::from(idx) - 1;
     let anydb_query = anydb_query_li[pos];
-    let tidb_sample = baseline.sample_map.remove(&idx).ok_or_else(|| {
-      Error::Input(format!(
-        "clickbench baseline lacks TiDB sample for Q{idx}"
-      ))
-    })?;
+    let tidb_sample = baseline
+      .sample_map
+      .remove(&idx)
+      .ok_or_else(|| Error::Input(format!("clickbench baseline lacks TiDB sample for Q{idx}")))?;
     let anydb_sample = measure_query(anydb, Target::AnyDb, anydb_query, config.warm_cnt)?;
     report.push_pair(anydb_sample, tidb_sample)?;
   }

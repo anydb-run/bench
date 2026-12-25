@@ -53,14 +53,14 @@ fn encode_row(event: &CdcChange, out: &mut Vec<u8>) {
   out.push(b'\t');
   out.extend_from_slice(num.format(event.start_ts.get()).as_bytes());
   out.push(b'\t');
-  out.push(match event.op {
+  out.push(match event.op() {
     ChangeOp::Put => b'I',
     ChangeOp::Delete => b'D',
   });
   out.push(b'\t');
   out.extend_from_slice(&event.key);
   out.push(b'\t');
-  out.extend_from_slice(event.value.as_deref().unwrap_or_default());
+  out.extend_from_slice(event.value().unwrap_or_default());
 }
 
 /// Writes one committed row and returns its commit timestamp.

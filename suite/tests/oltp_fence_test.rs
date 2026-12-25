@@ -22,6 +22,6 @@ fn dedup_shard_fences_preserves_distinct_shards_and_rejects_conflicts() {
   let stale_a = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(2));
   assert!(matches!(
     dedup_shard_fences(&[fence_a, stale_a]),
-    Err(Error::Input(msg)) if msg.contains("conflicting shard fences")
+    Err(Error::Input(msg)) if msg.contains("conflicting shard fence")
   ));
 }

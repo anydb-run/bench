@@ -10,9 +10,7 @@ use std::time::Instant;
 
 use anydb_base::{ColId, SqlType, Tso};
 use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
-use anydb_pg_engine::{
-  AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed,
-};
+use anydb_pg_engine::{AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed};
 use anydb_plugin_core::PluginSet;
 use anydb_spi_kv::{KeyRange, KvStore, WriteCond, WriteItem, WriteOp};
 use anydb_store::TableStore;
@@ -24,7 +22,7 @@ use fixture::{
 
 use crate::{
   alloc::{begin_peak, peak_since},
-  error::Result,
+  error::{Error, Result},
   hist::{Hist, LatSummary},
   report::{AblationSpec, BenchReport},
   scale::Scale,
@@ -40,7 +38,7 @@ pub struct HtapOut {
   pub agg_on: LatSummary,
   /// Full-row client-side aggregation latency.
   pub agg_off: LatSummary,
-  /// Projected partitioned TopN latency.
+  /// Projected `SortedExec` + client-side partition limit latency.
   pub topn_on: LatSummary,
   /// Full-row client-side partitioned TopN latency.
   pub topn_off: LatSummary,
@@ -50,7 +48,7 @@ pub struct HtapOut {
   pub vector_off: LatSummary,
   /// Rows pulled by the full-row aggregation fallback.
   pub pulled_row_cnt: usize,
-  /// Cache-hit flag of the warm plan cache run.
+  /// Whether the plan cache remained populated with the warmed entry across repeated runs.
   pub cache_hit: bool,
   /// Nearest handle selected by the vector TopN.
   pub vector_nearest: Vec<u8>,
@@ -66,8 +64,8 @@ pub struct HtapOut {
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let cluster = MockKvCluster::new();
   let store = cluster.scoped_by_name("anydb")?;
-  let analytic_store = TableStore::new(analytic_meta(), ColId::new(1))?;
-  let vector_store = TableStore::new(vector_meta(), ColId::new(1))?;
+  let analytic_store = TableStore::new(analytic_meta()?, ColId::new(1))?;
+  let vector_store = TableStore::new(vector_meta()?, ColId::new(1))?;
   seed_analytic(
     &store,
     &analytic_store,
@@ -75,7 +73,13 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     scale.htap_group_cnt,
   )
   .await?;
-  seed_vector(&store, &vector_store, scale.vector_row_cnt, scale.vector_dim).await?;
+  seed_vector(
+    &store,
+    &vector_store,
+    scale.vector_row_cnt,
+    scale.vector_dim,
+  )
+  .await?;
   let sample_total = sample_cnt(scale);
 
   let mut agg_on_hist = Hist::new()?;
@@ -92,12 +96,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let mut pulled_row_cnt = 0_usize;
   let mut local_agg_li = Vec::new();
   let full_analytic_cols = vec![ColId::new(1), ColId::new(2), ColId::new(3), ColId::new(4)];
-  let full_analytic_ty = vec![
-    SqlType::Int8,
-    SqlType::Int8,
-    SqlType::Text,
-    SqlType::Float8,
-  ];
+  let full_analytic_ty = vec![SqlType::Int8, SqlType::Int8, SqlType::Text, SqlType::Float8];
   for _ in 0..sample_total {
     let begin = Instant::now();
     let batch = pull_analytic(
@@ -212,10 +211,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   );
   report.push(
     DIM,
-    "partition_topn_pushdown_p50",
+    "partition_topn_sorted_exec_p50",
     topn_on.p50_us,
     "us",
-    "projected SortedExec partitioned TopN",
+    "projected TableScan + SortedExec + client partition limit",
   );
   report.push(
     DIM,
@@ -333,13 +332,9 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     cache_codec,
     &AnyDbConfig::default(),
   )?;
-  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> = AnyDbInstance::from_engine(
-    AnyDbConfig::default(),
-    engine,
-    &PluginSet::new(),
-    Tso::ZERO,
-  )
-  .await?;
+  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> =
+    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO)
+      .await?;
   let engine_handle = instance.engine_handle();
   let mut session = instance.session()?;
   session
@@ -352,29 +347,45 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     .map_err(diag)?;
   let mut cold_hist = Hist::new()?;
   let cold_begin = Instant::now();
-  let _ = session
+  let cold_out = session
     .execute("SELECT v FROM htap_cache WHERE id = 1")
     .await
     .map_err(diag)?;
   cold_hist.record_duration(cold_begin.elapsed())?;
+  if cold_out.row_li.len() != 1
+    || cold_out.row_li[0].first().and_then(|c| c.as_deref()) != Some(b"42")
+  {
+    return Err(Error::Input(format!(
+      "htap_cache cold query returned unexpected rows: {:?}",
+      cold_out.row_li
+    )));
+  }
   let cached_after_cold = engine_handle.plan_cache_len();
   let mut warm_hist = Hist::new()?;
   for _ in 0..sample_total {
     let begin = Instant::now();
-    let _ = session
+    let warm_out = session
       .execute("SELECT v FROM htap_cache WHERE id = 1")
       .await
       .map_err(diag)?;
     warm_hist.record_duration(begin.elapsed())?;
+    if warm_out.row_li.len() != 1
+      || warm_out.row_li[0].first().and_then(|c| c.as_deref()) != Some(b"42")
+    {
+      return Err(Error::Input(format!(
+        "htap_cache warm query returned unexpected rows: {:?}",
+        warm_out.row_li
+      )));
+    }
   }
-  let cache_hit = cached_after_cold > 0 && engine_handle.plan_cache_len() == cached_after_cold;
-  let cache_hit_rate = if cache_hit { 1.0 } else { 0.0 };
+  let cached_after_warm = engine_handle.plan_cache_len();
+  let cache_hit = cached_after_cold > 0 && cached_after_warm == cached_after_cold;
   report.push(
     DIM,
-    "plan_cache_hit_rate",
-    cache_hit_rate,
-    "ratio",
-    "embedded SQL plan cache",
+    "plan_cache_len",
+    cached_after_warm as f64,
+    "entry",
+    "observable cached plan count after cold/warm pass",
   );
   report.push(
     DIM,
@@ -388,19 +399,19 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     "plan_cache_warm_p50",
     warm_hist.summary().p50_us,
     "us",
-    "cached plan reuse",
+    "repeated query execution",
   );
   report.push(
     DIM,
-    "plan_cache_hit",
+    "plan_cache_populated",
     f64::from(u8::from(cache_hit)),
     "bool",
     String::new(),
   );
   report.check(
-    "plan_cache_hit_rate",
-    cache_hit_rate > 0.95,
-    format!("{:.1}% warm cached calls", cache_hit_rate * 100.0),
+    "plan_cache_populated",
+    cache_hit,
+    format!("{cached_after_cold} -> {cached_after_warm} cached plan(s)"),
   );
 
   let mut page_small = Hist::new()?;
@@ -417,7 +428,11 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
 
     let begin = Instant::now();
     large_cnt = store
-      .scan(&KeyRange::forward(Vec::new(), Vec::new(), 1_024), None, None)
+      .scan(
+        &KeyRange::forward(Vec::new(), Vec::new(), 1_024),
+        None,
+        None,
+      )
       .await?
       .len();
     page_large.record_duration(begin.elapsed())?;
@@ -439,10 +454,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   pushdown_topn_li.sort_unstable_by(sort_key);
   kept_li.sort_unstable_by(sort_key);
   report.check(
-    "topn_pushdown_prunes",
+    "sorted_exec_partition_limit",
     !kept_li.is_empty() && pushdown_topn_li == kept_li,
     format!(
-      "pushdown {} rows vs local {} rows, partition/score equal {}",
+      "sorted_exec {} rows vs local {} rows, partition/score equal {}",
       pushdown_topn_li.len(),
       kept_li.len(),
       pushdown_topn_li == kept_li

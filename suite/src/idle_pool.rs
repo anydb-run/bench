@@ -196,7 +196,9 @@ impl DeepOverlay {
       page.as_mut_slice()[..len].copy_from_slice(&overlay.payload);
     }
     let tail = len.next_multiple_of(page_byte());
-    let _ = page.discard_range(tail, page.len().saturating_sub(tail));
+    page
+      .discard_range(tail, page.len().saturating_sub(tail))
+      .map_err(|err| Error::Idle(format!("idle page discard: {err:?}")))?;
     Ok(Self { page, len })
   }
 
@@ -432,10 +434,10 @@ async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   if let Some(err) = sweep.first_err {
     return Err(Error::Idle(format!("idle sweep: {err:?}")));
   }
-  if !sweep.resumed_li.is_empty() {
+  if sweep.resumed_len() > 0 {
     return Err(Error::Idle(format!(
       "idle sweep resumed {} unexpected connections",
-      sweep.resumed_li.len()
+      sweep.resumed_len()
     )));
   }
   let rss_deep_byte = rss_byte();

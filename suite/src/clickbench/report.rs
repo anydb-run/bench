@@ -22,7 +22,7 @@ use crate::{
   error::{Error, Result},
   report::{
     CheckRow, check_value_li, float_value, fmt_geomean, fmt_geomean_x, geomean_positive,
-    inverse_positive, opt_float_value, write_check_li,
+    inverse_positive, opt_float_value, safe_ratio, write_check_li,
   },
   target::Target,
 };
@@ -152,7 +152,10 @@ impl ClickBenchSummary {
       "tidb_warm_p50_geomean_us",
       opt_float_value(self.tidb_warm_p50_geomean_us),
     );
-    obj.insert("cold_win_cnt", u64::try_from(self.cold_win_cnt).unwrap_or(0));
+    obj.insert(
+      "cold_win_cnt",
+      u64::try_from(self.cold_win_cnt).unwrap_or(0),
+    );
     obj.insert(
       "warm_p50_win_cnt",
       u64::try_from(self.warm_p50_win_cnt).unwrap_or(0),
@@ -307,9 +310,9 @@ impl ClickBenchReport {
         tidb: TargetDiag::new(tidb.target, tidb.row_cnt, tidb.checksum.hex(), &tidb.result),
       });
     }
-    let cold_ratio = ratio(anydb.cold_us, tidb.cold_us);
-    let warm_p50_ratio = ratio(anydb.warm.p50_us, tidb.warm.p50_us);
-    let warm_p99_ratio = ratio(anydb.warm.p99_us, tidb.warm.p99_us);
+    let cold_ratio = safe_ratio(anydb.cold_us, tidb.cold_us);
+    let warm_p50_ratio = safe_ratio(anydb.warm.p50_us, tidb.warm.p50_us);
+    let warm_p99_ratio = safe_ratio(anydb.warm.p99_us, tidb.warm.p99_us);
     self.row_li.push(ClickBenchPairRow {
       query_index,
       highlight: anydb.highlight,
@@ -366,8 +369,12 @@ impl ClickBenchReport {
     let cold_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.cold_ratio));
     let warm_p50_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_p50_ratio));
     let warm_p99_ratio_geomean = geomean_positive(self.row_li.iter().map(|row| row.warm_p99_ratio));
-    let cold_speedup_geomean =
-      geomean_positive(self.row_li.iter().filter_map(|row| inverse_positive(row.cold_ratio)));
+    let cold_speedup_geomean = geomean_positive(
+      self
+        .row_li
+        .iter()
+        .filter_map(|row| inverse_positive(row.cold_ratio)),
+    );
     let warm_p50_speedup_geomean = geomean_positive(
       self
         .row_li
@@ -508,22 +515,32 @@ impl ClickBenchReport {
       out,
       "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     );
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_a = FloatBuffer::new();
+    let mut fmt_b = FloatBuffer::new();
+    let mut fmt_r = FloatBuffer::new();
     for row in &self.row_li {
-      let _ = writeln!(
+      let _ = write!(
         out,
-        "| Q{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+        "| Q{} | {} | {} | {} | {} |",
         row.query_index,
         if row.highlight { "yes" } else { "" },
-        fmt.format(row.anydb.cold_us).to_owned(),
-        fmt.format(row.tidb.cold_us).to_owned(),
-        fmt.format(row.cold_ratio).to_owned(),
-        fmt.format(row.anydb.warm.p50_us).to_owned(),
-        fmt.format(row.tidb.warm.p50_us).to_owned(),
-        fmt.format(row.warm_p50_ratio).to_owned(),
-        fmt.format(row.anydb.warm.p99_us).to_owned(),
-        fmt.format(row.tidb.warm.p99_us).to_owned(),
-        fmt.format(row.warm_p99_ratio).to_owned()
+        fmt_a.format(row.anydb.cold_us),
+        fmt_b.format(row.tidb.cold_us),
+        fmt_r.format(row.cold_ratio),
+      );
+      let _ = write!(
+        out,
+        " {} | {} | {} |",
+        fmt_a.format(row.anydb.warm.p50_us),
+        fmt_b.format(row.tidb.warm.p50_us),
+        fmt_r.format(row.warm_p50_ratio),
+      );
+      let _ = writeln!(
+        out,
+        " {} | {} | {} |",
+        fmt_a.format(row.anydb.warm.p99_us),
+        fmt_b.format(row.tidb.warm.p99_us),
+        fmt_r.format(row.warm_p99_ratio),
       );
     }
     let _ = writeln!(out);
@@ -660,13 +677,4 @@ fn diag_value_li(diag_li: &[QueryDiag]) -> Value {
     out.push(diag.to_value());
   }
   out.into_value()
-}
-
-/// Safe latency ratio.
-fn ratio(numerator: f64, denominator: f64) -> f64 {
-  if denominator <= f64::EPSILON {
-    0.0
-  } else {
-    numerator / denominator
-  }
 }

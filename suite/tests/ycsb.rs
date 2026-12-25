@@ -3,7 +3,7 @@
 use std::{env, fs, path::Path};
 
 use anydb_bench::{
-  Error,
+  AblationSpec, BenchReport, Error,
   ycsb::{
     Measurement, Phase, Plan, RunParam, Sample, Target, WorkDir, Workload, YcsbConfig, YcsbReport,
     build_go_ycsb_arg_li,
@@ -394,4 +394,58 @@ fn folded_profile_ranks_named_self_time_hotspots() {
   assert_eq!(hotspot_li[1].symbol, "beta");
   let text = render_hotspot_li(&hotspot_li);
   assert!(text.starts_with(" 1   5.00%  alpha"), "{text}");
+}
+
+#[test]
+fn ablation_explicit_baseline_and_safe_ratio() {
+  let mut report = BenchReport::new("ablation", "smoke", false);
+  report.push_ablation_baseline(AblationSpec {
+    dimension: "oltp",
+    variant: "base",
+    metric: "ops",
+    value: 100.0,
+    unit: "ops/s",
+    baseline: 100.0,
+    note: "baseline",
+  });
+  report.push_ablation(AblationSpec {
+    dimension: "oltp",
+    variant: "same_value_variant",
+    metric: "ops",
+    value: 100.0,
+    unit: "ops/s",
+    baseline: 100.0,
+    note: "tied variant must not be flagged baseline",
+  });
+  report.push_ablation_variant(AblationSpec {
+    dimension: "oltp",
+    variant: "zero_baseline",
+    metric: "ops",
+    value: 50.0,
+    unit: "ops/s",
+    baseline: 0.0,
+    note: "zero denominator yields zero ratio",
+  });
+
+  assert_eq!(report.ablation_li.len(), 3);
+  assert!(report.ablation_li[0].baseline);
+  assert!((report.ablation_li[0].ratio - 1.0).abs() <= f64::EPSILON);
+  assert!(!report.ablation_li[1].baseline);
+  assert!((report.ablation_li[1].ratio - 1.0).abs() <= f64::EPSILON);
+  assert!(!report.ablation_li[2].baseline);
+  assert_eq!(report.ablation_li[2].ratio, 0.0);
+}
+
+#[test]
+fn pair_report_uses_safe_ratio_on_zero_denominator() -> TestResult {
+  let mut report = YcsbReport::new(100, 100, 0);
+  let anydb = sample_with(Target::AnyDb, Workload::A, 8, 100, 120_000.0, 45.0)
+    .with_run_param(run_param(100, 100, 0));
+  let tidb =
+    sample_with(Target::TiDb, Workload::A, 8, 100, 0.0, 0.0).with_run_param(run_param(100, 100, 0));
+  report.push_pair(anydb, tidb)?;
+  let row = &report.row_li[0];
+  assert_eq!(row.ops_ratio, 0.0);
+  assert_eq!(row.p99_ratio, 0.0);
+  Ok(())
 }

@@ -29,13 +29,19 @@ fn ycsb_sample(
     r#"[{{"Operation":"TOTAL","Takes(s)":"1.0","Count":"1000","OPS":"{ops}","Min(us)":"1","Avg(us)":"{p50_us}","Max(us)":"{p99_us}","50th(us)":"{p50_us}","90th(us)":"{p99_us}","95th(us)":"{p99_us}","99th(us)":"{p99_us}","99.9th(us)":"{p99_us}","99.99th(us)":"{p99_us}"}}]"#
   );
   let measurement = Measurement::parse(&text).expect("parse ycsb measurement");
-  Sample::from_measurement(target, workload, thread_cnt, String::from("test.json"), measurement)
-    .expect("build sample")
-    .with_run_param(RunParam {
-      record_cnt: 1000,
-      op_cnt: 1000,
-      warmup_s: 1,
-    })
+  Sample::from_measurement(
+    target,
+    workload,
+    thread_cnt,
+    String::from("test.json"),
+    measurement,
+  )
+  .expect("build sample")
+  .with_run_param(RunParam {
+    record_cnt: 1000,
+    op_cnt: 1000,
+    warmup_s: 1,
+  })
 }
 
 fn cb_sample(
@@ -153,18 +159,58 @@ fn tpch_summary_computes_reciprocal_neutral_geomean() {
   .with_query_li(vec![1, 5]);
 
   let mut anydb_cold = TpchMeasurement::default();
-  anydb_cold.insert_op(TpchOp { query_index: 1, avg_s: 0.5 }).expect("op");
-  anydb_cold.insert_op(TpchOp { query_index: 5, avg_s: 2.0 }).expect("op");
+  anydb_cold
+    .insert_op(TpchOp {
+      query_index: 1,
+      avg_s: 0.5,
+    })
+    .expect("op");
+  anydb_cold
+    .insert_op(TpchOp {
+      query_index: 5,
+      avg_s: 2.0,
+    })
+    .expect("op");
   let mut anydb_warm = TpchMeasurement::default();
-  anydb_warm.insert_op(TpchOp { query_index: 1, avg_s: 0.5 }).expect("op");
-  anydb_warm.insert_op(TpchOp { query_index: 5, avg_s: 2.0 }).expect("op");
+  anydb_warm
+    .insert_op(TpchOp {
+      query_index: 1,
+      avg_s: 0.5,
+    })
+    .expect("op");
+  anydb_warm
+    .insert_op(TpchOp {
+      query_index: 5,
+      avg_s: 2.0,
+    })
+    .expect("op");
 
   let mut tidb_cold = TpchMeasurement::default();
-  tidb_cold.insert_op(TpchOp { query_index: 1, avg_s: 1.0 }).expect("op");
-  tidb_cold.insert_op(TpchOp { query_index: 5, avg_s: 1.0 }).expect("op");
+  tidb_cold
+    .insert_op(TpchOp {
+      query_index: 1,
+      avg_s: 1.0,
+    })
+    .expect("op");
+  tidb_cold
+    .insert_op(TpchOp {
+      query_index: 5,
+      avg_s: 1.0,
+    })
+    .expect("op");
   let mut tidb_warm = TpchMeasurement::default();
-  tidb_warm.insert_op(TpchOp { query_index: 1, avg_s: 1.0 }).expect("op");
-  tidb_warm.insert_op(TpchOp { query_index: 5, avg_s: 1.0 }).expect("op");
+  tidb_warm
+    .insert_op(TpchOp {
+      query_index: 1,
+      avg_s: 1.0,
+    })
+    .expect("op");
+  tidb_warm
+    .insert_op(TpchOp {
+      query_index: 5,
+      avg_s: 1.0,
+    })
+    .expect("op");
 
   report
     .push_pair(
@@ -187,7 +233,9 @@ fn tpch_summary_computes_reciprocal_neutral_geomean() {
   assert_close(summary.warm_speedup_geomean.expect("speedup"), 1.0);
   assert_close(summary.cold_ratio_geomean.expect("cold ratio"), 1.0);
   assert_close(
-    summary.multi_way_warm_ratio_geomean.expect("multi-way ratio"),
+    summary
+      .multi_way_warm_ratio_geomean
+      .expect("multi-way ratio"),
     2.0,
   );
 

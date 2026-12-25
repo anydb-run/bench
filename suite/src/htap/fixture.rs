@@ -48,8 +48,8 @@ pub(super) fn embedding(seed: usize, dim: usize) -> Vec<f32> {
 }
 
 /// Metadata for the synthetic analytics table `(id, grp, payload, score)`.
-pub(super) fn analytic_meta() -> TableMeta {
-  TableMeta {
+pub(super) fn analytic_meta() -> Result<TableMeta> {
+  Ok(TableMeta {
     org_id: OrgId::new(1),
     db_id: DatabaseId::new(1),
     schema_id: SchemaId::new(1),
@@ -72,7 +72,8 @@ pub(super) fn analytic_meta() -> TableMeta {
     ],
     constraint_li: vec![ConstraintMeta {
       name: "htap_analytic_pkey".into(),
-      pg_oid: NonZeroU32::new(FIRST_USER_OID + 101).expect("non-zero oid"),
+      pg_oid: NonZeroU32::new(FIRST_USER_OID + 101)
+        .ok_or_else(|| Error::Input(String::from("invalid analytic primary key oid")))?,
       kind: ConstraintKind::PrimaryKey,
       conenforced: true,
       convalidated: true,
@@ -86,12 +87,12 @@ pub(super) fn analytic_meta() -> TableMeta {
     rls: false,
     force_rls: false,
     owner: RoleId::new(1),
-  }
+  })
 }
 
 /// Metadata for the synthetic vector table `(id, grp, emb)`.
-pub(super) fn vector_meta() -> TableMeta {
-  TableMeta {
+pub(super) fn vector_meta() -> Result<TableMeta> {
+  Ok(TableMeta {
     org_id: OrgId::new(1),
     db_id: DatabaseId::new(1),
     schema_id: SchemaId::new(1),
@@ -113,7 +114,8 @@ pub(super) fn vector_meta() -> TableMeta {
     ],
     constraint_li: vec![ConstraintMeta {
       name: "htap_vector_pkey".into(),
-      pg_oid: NonZeroU32::new(FIRST_USER_OID + 103).expect("non-zero oid"),
+      pg_oid: NonZeroU32::new(FIRST_USER_OID + 103)
+        .ok_or_else(|| Error::Input(String::from("invalid vector primary key oid")))?,
       kind: ConstraintKind::PrimaryKey,
       conenforced: true,
       convalidated: true,
@@ -127,7 +129,7 @@ pub(super) fn vector_meta() -> TableMeta {
     rls: false,
     force_rls: false,
     owner: RoleId::new(1),
-  }
+  })
 }
 
 /// Seeds the analytics table through `TableStore`.
@@ -150,7 +152,10 @@ pub(super) async fn seed_analytic(
     let val_li = vec![
       (ColId::new(1), OwnedDatum::Int8(index as i64)),
       (ColId::new(2), OwnedDatum::Int8(group)),
-      (ColId::new(3), OwnedDatum::Text(format!("payload-{index}").into())),
+      (
+        ColId::new(3),
+        OwnedDatum::Text(format!("payload-{index}").into()),
+      ),
       (ColId::new(4), OwnedDatum::Float8((index % 97) as f64)),
     ];
     table.insert(&mut txn, &Handle::Int(index as i64), &val_li)?;
@@ -209,10 +214,7 @@ pub(super) async fn run_agg_on(
     Box::new(PhysExec::Scan(Box::new(ScanExec::Table(scan)))),
     vec![0],
     Vec::new(),
-    vec![AggSpec::new(
-      AggFunc::Sum,
-      Some(ScalarExpr::Col(1)),
-    )],
+    vec![AggSpec::new(AggFunc::Sum, Some(ScalarExpr::Col(1)))],
     vec![SqlType::Int8, SqlType::Float8],
   )));
   collect_exec(&mut exec).await
@@ -237,7 +239,7 @@ pub(super) async fn pull_analytic(
   collect_exec(&mut exec).await
 }
 
-/// Projected scan + `SortedExec` partitioned TopN keeping `TOP_N_LIMIT` per group.
+/// Projected scan + full `SortedExec` followed by client-side partition truncation to `TOP_N_LIMIT`.
 pub(super) async fn run_topn_on(
   store: &ScopedMemKvStore,
   table: &TableStore,
@@ -368,7 +370,12 @@ pub(super) fn nearest_vector_handles(
       scored.push((l2_sq(emb, query), *id));
     }
   }
-  scored.sort_by(|left, right| left.0.total_cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+  scored.sort_by(|left, right| {
+    left
+      .0
+      .total_cmp(&right.0)
+      .then_with(|| left.1.cmp(&right.1))
+  });
   scored
     .into_iter()
     .take(limit)

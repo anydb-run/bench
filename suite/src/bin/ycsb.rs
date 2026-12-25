@@ -27,37 +27,25 @@ mod perf;
 use std::{
   env, fs,
   io::{self, Write},
-  net::{TcpStream, ToSocketAddrs},
   path::{Path, PathBuf},
   process::ExitCode,
-  time::{Duration, Instant},
 };
 
 use anydb_bench::{
   env_check::EnvInfo,
+  proc_util,
   ycsb::{
-    Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir, YcsbReport,
-    build_go_ycsb_arg_li, load_tidb_baseline,
+    Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir,
+    YcsbReport, build_go_ycsb_arg_li, load_tidb_baseline,
   },
 };
 use cli::{Cli, CliAction, FlameMode, ServerCmd, ServerProc, parse_cli};
 use hio::{
   Runtime, RuntimeBuilder,
-  proc::{ProcSignal, ProcSpawnDriver, SpawnOpt, StdioMode},
-  time::{sleep, timeout},
+  proc::StdioMode,
   watch::{ProcExitStatus, wait_proc_exit},
 };
-use hio_trait::PathView;
 use perf::{perf_file_name, perf_start, perf_stop, profile_collect};
-
-/// How long a spawned server may take to accept connections.
-const SERVER_READY_TIMEOUT: Duration = Duration::from_secs(120);
-/// Poll interval while waiting for a server port.
-const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(200);
-/// Connect timeout of one readiness probe.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
-/// Grace period between `SIGTERM` and `SIGKILL` on a child.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Execution context shared by every measured invocation.
 struct RunCtx<'a> {
@@ -197,12 +185,7 @@ fn validate_input(plan: &Plan) -> Result<(), String> {
 
 /// Compiles `go-ycsb` from `src_dir` into `out_bin`.
 async fn build_go_ycsb(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
-  let cwd = env::current_dir().map_err(|err| format!("cwd: {err}"))?;
-  let abs_out = if out_bin.is_absolute() {
-    out_bin.to_path_buf()
-  } else {
-    cwd.join(out_bin)
-  };
+  let abs_out = proc_util::absolute_path(out_bin)?;
   if let Some(parent) = abs_out.parent()
     && !parent.as_os_str().is_empty()
   {
@@ -232,7 +215,7 @@ async fn build_go_ycsb(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(
   }
 }
 
-/// Spawns one child through the `hio` process contract.
+/// Spawns one child through the shared `hio` process contract.
 fn spawn(
   rt: &Runtime,
   program: &Path,
@@ -240,51 +223,7 @@ fn spawn(
   stdout: StdioMode,
   stderr: StdioMode,
 ) -> Result<u32, String> {
-  let view_li: Vec<PathView<'_>> = arg_li
-    .iter()
-    .map(|arg| PathView::new(arg.as_bytes()))
-    .collect();
-  let opt = SpawnOpt::new()
-    .with_arg_li(&view_li)
-    .with_stdin(StdioMode::Null)
-    .with_stdout(stdout)
-    .with_stderr(stderr);
-  rt.driver()
-    .proc_spawn(PathView::from(program), &opt, &[])
-    .map(|spawned| spawned.pid)
-    .map_err(|err| format!("spawn {}: {err}", program.display()))
-}
-
-/// Starts a server command as `sh -c "exec ..."`, so the pid is the server.
-fn spawn_server(rt: &Runtime, cmd: &str) -> Result<u32, String> {
-  let arg_li = [String::from("-c"), format!("exec {cmd}")];
-  spawn(
-    rt,
-    Path::new("sh"),
-    &arg_li,
-    StdioMode::Null,
-    StdioMode::Inherit,
-  )
-}
-
-/// Waits until `host:port` accepts a TCP connection.
-async fn wait_ready(host: &str, port: u16, pid: u32) -> Result<(), String> {
-  let started = Instant::now();
-  loop {
-    if (host, port).to_socket_addrs().is_ok_and(|addr_li| {
-      addr_li
-        .into_iter()
-        .any(|addr| TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok())
-    }) {
-      return Ok(());
-    }
-    if started.elapsed() >= SERVER_READY_TIMEOUT {
-      return Err(format!(
-        "server {host}:{port} (pid {pid}) did not accept connections"
-      ));
-    }
-    sleep(SERVER_POLL_INTERVAL).await;
-  }
+  proc_util::spawn(rt, program, arg_li, stdout, stderr, &[])
 }
 
 /// Starts every configured server and waits for its port.
@@ -295,30 +234,20 @@ async fn server_start(
   out_li: &mut Vec<ServerProc>,
 ) -> Result<(), String> {
   for cmd in cmd_li {
-    let pid = spawn_server(rt, &cmd.cmd)?;
+    let pid = proc_util::spawn_server(rt, &cmd.cmd)?;
     out_li.push(ServerProc {
       target: cmd.target,
       pid,
     });
-    wait_ready(&plan.config().host, plan.config().port(cmd.target), pid).await?;
+    proc_util::wait_ready(&plan.config().host, plan.config().port(cmd.target), pid).await?;
   }
   Ok(())
 }
 
 /// Stops every server this run started.
 async fn server_stop(rt: &Runtime, server_li: &[ServerProc]) {
-  for server in server_li {
-    let _ = rt.driver().proc_kill(server.pid, ProcSignal::Terminate);
-  }
-  for server in server_li {
-    if timeout(STOP_TIMEOUT, wait_proc_exit(server.pid))
-      .await
-      .is_err()
-    {
-      let _ = rt.driver().proc_kill(server.pid, ProcSignal::Kill);
-      let _ = timeout(Duration::from_secs(2), wait_proc_exit(server.pid)).await;
-    }
-  }
+  let pid_li: Vec<u32> = server_li.iter().map(|server| server.pid).collect();
+  proc_util::stop_pid_li(rt, &pid_li, |_| {}).await;
 }
 
 /// Runs one `go-ycsb` invocation and requires a clean exit.
@@ -448,41 +377,20 @@ async fn run_all(
   Ok(report)
 }
 
-/// Normalizes `out` to a report base path.
-fn report_base(out: &str) -> String {
-  if let Some(stem) = out.strip_suffix(".json") {
-    stem.to_owned()
-  } else if let Some(stem) = out.strip_suffix(".md") {
-    stem.to_owned()
-  } else {
-    out.to_owned()
-  }
-}
-
 /// Writes the JSON and Markdown projections next to `base`.
 fn write_report(base: &str, report: &YcsbReport) -> Result<(), String> {
   let json = report.to_json().map_err(|err| err.to_string())?;
   let json_path = format!("{base}.json");
   let md_path = format!("{base}.md");
-  write_file(&json_path, json.as_bytes())?;
-  write_file(&md_path, report.to_markdown().as_bytes())?;
+  proc_util::write_file(&json_path, json.as_bytes())?;
+  proc_util::write_file(&md_path, report.to_markdown().as_bytes())?;
   progress(&format!("wrote {json_path} and {md_path}"));
   Ok(())
 }
 
-/// Writes one file, creating its parent directory.
-fn write_file(path: &str, data: &[u8]) -> Result<(), String> {
-  if let Some(parent) = Path::new(path).parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  fs::write(path, data).map_err(|err| format!("write {path}: {err}"))
-}
-
 /// Writes one progress line to standard error.
 fn progress(text: &str) {
-  let _ = writeln!(io::stderr(), "[ycsb] {text}");
+  proc_util::progress(Some("ycsb"), text);
 }
 
 /// Runs the harness and returns a process-level error message on failure.
@@ -530,8 +438,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     .iter()
     .find(|cmd| cmd.target.is_anydb())
     .map(|cmd| cmd.cmd.as_str());
-  let env_info =
-    EnvInfo::run_preflight(rt, cli.build_profile.as_deref(), server_cmd_hint).await;
+  let env_info = EnvInfo::run_preflight(rt, cli.build_profile.as_deref(), server_cmd_hint).await;
   progress(&env_info.summary_line());
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));
@@ -556,7 +463,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     server_pid_li.push((server.target, server.pid));
   }
 
-  let base = report_base(&cli.out);
+  let base = proc_util::report_base(&cli.out);
   let perf_dir = PathBuf::from(format!("{base}.perf"));
   let result = run_all(rt, &plan, &work_dir, cli.flame, &perf_dir, &server_pid_li).await;
   server_stop(rt, &server_li).await;

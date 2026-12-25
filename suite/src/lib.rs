@@ -46,6 +46,7 @@ pub mod isolation;
 pub mod live;
 pub mod oltp;
 pub mod org;
+pub mod proc_util;
 pub mod report;
 pub mod scale;
 pub mod sysbench;

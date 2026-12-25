@@ -30,9 +30,9 @@ use std::{
 };
 
 use anydb_base::{ColId, DatabaseId, OrgId, OwnedDatum};
-use anydb_spi_type::KeyspaceId;
 use anydb_exec::{UsageAccumulator, UsageDelta};
 use anydb_pg_server::PgIdleSession;
+use anydb_spi_type::KeyspaceId;
 use anydb_store::encode_row;
 use anydb_tuple::RowKeyAad;
 use hio::{buf::page_byte, conn::IDLE_SLOT_META_BYTE};
@@ -151,12 +151,12 @@ fn summarize_meter(sample_li: &mut [Duration], request_cnt: u32) -> (Duration, D
   )
 }
 
-/// Computes relative metering overhead clamped at zero.
+/// Computes signed relative metering overhead (`negative` indicates noise below clock resolution).
 fn relative_overhead(on: Duration, off: Duration) -> f64 {
   if off.is_zero() {
     0.0
   } else {
-    ((on.as_nanos() as f64 - off.as_nanos() as f64) / off.as_nanos() as f64).max(0.0)
+    (on.as_nanos() as f64 - off.as_nanos() as f64) / off.as_nanos() as f64
   }
 }
 
@@ -166,28 +166,31 @@ fn relative_overhead(on: Duration, off: Duration) -> f64 {
 /// execution orders. The timed rounds then alternate (`on->off` on even rounds,
 /// `off->on` on odd rounds) so ordering and thermal drift cancel across both
 /// median and mean statistics.
-fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> MeterStat {
+fn timed_pair(
+  mut on: impl FnMut() -> Result<()>,
+  mut off: impl FnMut() -> Result<()>,
+) -> Result<MeterStat> {
   for _ in 0..METER_WARMUP_CNT {
-    on();
-    off();
-    off();
-    on();
+    on()?;
+    off()?;
+    off()?;
+    on()?;
   }
   let mut on_li = [Duration::ZERO; METER_SAMPLE_CNT];
   let mut off_li = [Duration::ZERO; METER_SAMPLE_CNT];
   for (idx, (on_slot, off_slot)) in on_li.iter_mut().zip(off_li.iter_mut()).enumerate() {
     if idx.is_multiple_of(2) {
-      *on_slot = measure(&mut on);
-      *off_slot = measure(&mut off);
+      *on_slot = measure(&mut on)?;
+      *off_slot = measure(&mut off)?;
     } else {
-      *off_slot = measure(&mut off);
-      *on_slot = measure(&mut on);
+      *off_slot = measure(&mut off)?;
+      *on_slot = measure(&mut on)?;
     }
   }
   let request_cnt = METER_REQUEST_CNT as u32;
   let (on_median, on_mean) = summarize_meter(&mut on_li, request_cnt);
   let (off_median, off_mean) = summarize_meter(&mut off_li, request_cnt);
-  MeterStat {
+  Ok(MeterStat {
     sample_cnt: METER_SAMPLE_CNT,
     on_median,
     off_median,
@@ -195,7 +198,7 @@ fn timed_pair(mut on: impl FnMut(), mut off: impl FnMut()) -> MeterStat {
     off_mean,
     median_overhead: relative_overhead(on_median, off_median),
     mean_overhead: relative_overhead(on_mean, off_mean),
-  }
+  })
 }
 
 /// Scheduler file exposing the calling thread's consumed CPU time.
@@ -247,15 +250,17 @@ fn cpu_ns() -> Option<u64> {
 /// Metering is CPU work, so an idle core makes wall and CPU time equal while a
 /// busy host only stretches the wall clock. Measuring CPU time keeps a
 /// sub-percent difference from being swamped by scheduling noise.
-fn measure(body: &mut impl FnMut()) -> Duration {
+fn measure(body: &mut impl FnMut() -> Result<()>) -> Result<Duration> {
   #[cfg(any(target_os = "linux", target_os = "macos"))]
   if let Some(begin) = cpu_ns().filter(|&ns| ns != 0) {
-    body();
-    return Duration::from_nanos(cpu_ns().unwrap_or(begin).saturating_sub(begin));
+    body()?;
+    return Ok(Duration::from_nanos(
+      cpu_ns().unwrap_or(begin).saturating_sub(begin),
+    ));
   }
   let begin = Instant::now();
-  body();
-  begin.elapsed()
+  body()?;
+  Ok(begin.elapsed())
 }
 
 /// Rows encoded per request, mirroring a bulk projected batch.
@@ -273,7 +278,7 @@ const COMMIT_PERIOD: usize = 4;
 /// encoder a point-get execution path runs after decoding a value. This gives
 /// the metering comparison a real hot path instead of an empty loop.
 #[inline]
-fn request_work(index: usize) -> usize {
+fn request_work(index: usize) -> Result<usize> {
   let mut total = 0_usize;
   for offset in 0..ROW_PER_REQUEST {
     let row = [
@@ -287,15 +292,14 @@ fn request_work(index: usize) -> usize {
         OwnedDatum::Text(LocalHipStr::from("payload")),
       ),
     ];
-    total = total.saturating_add(
-      encode_row(&row, RowKeyAad::new(KeyspaceId::default(), b"idle")).map_or(0, |raw| raw.len()),
-    );
+    let raw = encode_row(&row, RowKeyAad::new(KeyspaceId::default(), b"idle"))?;
+    total = total.saturating_add(raw.len());
   }
-  total
+  Ok(total)
 }
 
 /// One metering hot path.
-fn metering_loop(is_on: bool, iter_cnt: usize) {
+fn metering_loop(is_on: bool, iter_cnt: usize) -> Result<()> {
   let mut accumulator = UsageAccumulator::new();
   let usage = UsageDelta {
     read_row_cnt: 1,
@@ -306,7 +310,7 @@ fn metering_loop(is_on: bool, iter_cnt: usize) {
   let org = OrgId::new(1);
   let db = DatabaseId::new(1);
   for index in 0..iter_cnt {
-    black_box(request_work(index));
+    black_box(request_work(index)?);
     if is_on {
       accumulator.record_usage(usage, None);
       if index % COMMIT_PERIOD == 0 {
@@ -315,6 +319,7 @@ fn metering_loop(is_on: bool, iter_cnt: usize) {
     }
   }
   black_box(accumulator.bucket_cnt());
+  Ok(())
 }
 
 /// Real slab metadata per parked connection after page rounding.
@@ -423,7 +428,7 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
   let meter_stat = timed_pair(
     || metering_loop(true, METER_REQUEST_CNT),
     || metering_loop(false, METER_REQUEST_CNT),
-  );
+  )?;
   let meter_on = meter_stat.on_median;
   let meter_off = meter_stat.off_median;
   let meter_overhead = meter_stat.median_overhead;
@@ -569,7 +574,7 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
     "meter_overhead",
     meter_overhead,
     "ratio",
-    "median overhead across interleaved rounds (target < 1%)",
+    "median overhead across interleaved rounds (target < 1%; negative = sampling noise below resolution)",
   );
   report.push(
     DIM,

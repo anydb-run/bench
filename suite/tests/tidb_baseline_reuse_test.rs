@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use anydb_bench::{
   Error,
   clickbench::{
-    Checksum, load_tidb_baseline as load_clickbench_baseline, parse_query_li as parse_cb_queries,
+    Checksum, checksum::canonical_cell, load_tidb_baseline as load_clickbench_baseline,
+    parse_query_li as parse_cb_queries,
   },
   target::Target,
   tpch::{
@@ -68,6 +69,27 @@ fn checksum_hex_round_trip_and_rejects_malformed() {
     Checksum::from_hex(&format!("{}/not_a_num", "0".repeat(64))),
     Err(Error::Input(msg)) if msg.contains("row count")
   ));
+
+  // Large-integer boundary: i64::MAX must never collide with 2^63 / 2^63.0, and
+  // 2^53 must stay distinct from (2^53 + 1).0, while equivalent integer formats match.
+  assert_ne!(
+    canonical_cell(Some(b"9223372036854775807")),
+    canonical_cell(Some(b"9223372036854775808"))
+  );
+  assert_ne!(
+    canonical_cell(Some(b"9223372036854775807")),
+    canonical_cell(Some(b"9223372036854775808.0"))
+  );
+  assert_ne!(
+    canonical_cell(Some(b"9007199254740992")),
+    canonical_cell(Some(b"9007199254740993.0"))
+  );
+  assert_eq!(
+    canonical_cell(Some(b"9223372036854775807")),
+    canonical_cell(Some(b"9223372036854775807.0"))
+  );
+  assert_eq!(canonical_cell(Some(b"1")), canonical_cell(Some(b"1.000")));
+  assert_eq!(canonical_cell(Some(b"-0.0")), canonical_cell(Some(b"0")));
 }
 
 #[test]

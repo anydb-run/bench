@@ -19,7 +19,7 @@ use std::{
   env, fs,
   io::{self, BufWriter, Write},
   net::{TcpStream, ToSocketAddrs},
-  path::{Path, PathBuf},
+  path::Path,
   process::ExitCode,
   time::Duration,
 };
@@ -27,6 +27,7 @@ use std::{
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig, Client, ClientCfg},
   env_check::EnvInfo,
+  proc_util::{self, ProcOutcome},
   report::geomean_positive,
   target::Target,
   tpcc::check::failure_line_li,
@@ -39,13 +40,10 @@ use anydb_bench::{
 use cli::{CliAction, USAGE, parse_cli};
 use hio::{
   Runtime, RuntimeBuilder,
-  proc::{ProcSpawnDriver, SpawnOpt, StdioMode},
+  proc::StdioMode,
   watch::{ProcExitStatus, wait_proc_exit},
 };
-use hio_trait::PathView;
 
-/// Shell wrapper that captures both standard streams of one child.
-const CAPTURE_SCRIPT: &str = "out=$1; shift; exec \"$@\" >\"$out\" 2>&1";
 /// Timeout of the TPC-H compatibility shim connection.
 const SHIM_TIMEOUT_S: u64 = 600;
 /// Upstream `go-tpc` builds `revenue0` with MySQL `date_add` even when the
@@ -60,28 +58,6 @@ const PG_SHIM_CLEANUP_LI: [&str; 2] = [
   "DROP FUNCTION IF EXISTS date_add(timestamp, interval)",
 ];
 
-/// Result of one spawned process.
-struct ProcOutcome {
-  /// Termination reason.
-  status: ProcExitStatus,
-  /// Combined standard output and standard error.
-  text: String,
-}
-
-impl ProcOutcome {
-  #[inline]
-  fn clean(&self) -> bool {
-    matches!(self.status, ProcExitStatus::Exited(0))
-  }
-
-  fn status_text(&self) -> String {
-    match self.status {
-      ProcExitStatus::Exited(code) => format!("exited with {code}"),
-      ProcExitStatus::Signaled(signal) => format!("killed by signal {signal}"),
-    }
-  }
-}
-
 /// One section report.
 enum Report {
   /// TPC-H report.
@@ -91,77 +67,11 @@ enum Report {
 }
 
 fn progress(message: &str) {
-  let mut out = BufWriter::new(io::stderr());
-  let _ = writeln!(out, "{message}");
-  let _ = out.flush();
-}
-
-fn absolute_path(path: &Path) -> Result<PathBuf, String> {
-  if path.is_absolute() {
-    return Ok(path.to_path_buf());
-  }
-  env::current_dir()
-    .map(|cwd| cwd.join(path))
-    .map_err(|err| format!("cwd: {err}"))
-}
-
-fn spawn(
-  rt: &Runtime,
-  program: &Path,
-  arg_li: &[String],
-  stdout: StdioMode,
-  stderr: StdioMode,
-) -> Result<u32, String> {
-  let view_li: Vec<PathView<'_>> = arg_li
-    .iter()
-    .map(|arg| PathView::new(arg.as_bytes()))
-    .collect();
-  let opt = SpawnOpt::new()
-    .with_arg_li(&view_li)
-    .with_stdin(StdioMode::Null)
-    .with_stdout(stdout)
-    .with_stderr(stderr);
-  rt.driver()
-    .proc_spawn(PathView::from(program), &opt, &[])
-    .map(|spawned| spawned.pid)
-    .map_err(|err| format!("spawn {}: {err}", program.display()))
-}
-
-async fn run_capture(
-  rt: &Runtime,
-  program: &Path,
-  arg_li: &[String],
-  out_path: &Path,
-) -> Result<ProcOutcome, String> {
-  if let Some(parent) = out_path.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  let mut shell_li = vec![
-    String::from("-c"),
-    String::from(CAPTURE_SCRIPT),
-    String::from("sh"),
-    out_path.to_string_lossy().into_owned(),
-    program.to_string_lossy().into_owned(),
-  ];
-  shell_li.extend_from_slice(arg_li);
-  let pid = spawn(
-    rt,
-    Path::new("sh"),
-    &shell_li,
-    StdioMode::Null,
-    StdioMode::Inherit,
-  )?;
-  let status = wait_proc_exit(pid)
-    .await
-    .map_err(|err| format!("wait {}: {err}", program.display()))?;
-  let text = fs::read_to_string(out_path).unwrap_or_default();
-  Ok(ProcOutcome { status, text })
+  proc_util::progress(None, message);
 }
 
 async fn build_go_tpc(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
-  let abs_out = absolute_path(out_bin)?;
+  let abs_out = proc_util::absolute_path(out_bin)?;
   if let Some(parent) = abs_out.parent()
     && !parent.as_os_str().is_empty()
   {
@@ -173,12 +83,13 @@ async fn build_go_tpc(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<()
     src_dir.display(),
     abs_out.display()
   ));
-  let pid = spawn(
+  let pid = proc_util::spawn(
     rt,
     Path::new("go"),
     &arg_li,
     StdioMode::Inherit,
     StdioMode::Inherit,
+    &[],
   )?;
   match wait_proc_exit(pid)
     .await
@@ -269,8 +180,8 @@ fn record_q1_sample(
     TpchPhase::WarmRun => config.warm_repeat_cnt,
     _ => return Err(String::from("timed phase expected for Q1")),
   };
-  let q1_sample =
-    measure_q1(config, target, q1_count).map_err(|err| format!("tpch q1 {}: {err}", target.name()))?;
+  let q1_sample = measure_q1(config, target, q1_count)
+    .map_err(|err| format!("tpch q1 {}: {err}", target.name()))?;
   progress(&format!("tpch q1 {}", q1_sample.detail));
   if config.verifies_output() {
     q1_check_li.push((target, phase, q1_sample.passed, q1_sample.detail.clone()));
@@ -348,7 +259,8 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
       drop_tpch_view(config, inv.target);
     }
     let path = work_dir.file(&inv.file_name());
-    let outcome = run_capture(rt, &config.go_tpc, &inv.arg_li, &path).await?;
+    let outcome =
+      proc_util::run_capture(rt, &config.go_tpc, &inv.arg_li, &path, &[], false).await?;
     match inv.phase {
       TpchPhase::CleanupBefore | TpchPhase::CleanupAfter => require_clean(&outcome, &inv)?,
       TpchPhase::Prepare => {
@@ -484,7 +396,7 @@ async fn cleanup_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) {
     }
     drop_tpch_view(plan.config(), inv.target);
     let path = work_dir.file(&format!("retry-{}", inv.file_name()));
-    let _ = run_capture(rt, &plan.config().go_tpc, &inv.arg_li, &path).await;
+    let _ = proc_util::run_capture(rt, &plan.config().go_tpc, &inv.arg_li, &path, &[], false).await;
   }
   cleanup_tpch_shim(plan.config());
 }
@@ -509,27 +421,12 @@ fn run_clickbench(config: &ClickBenchConfig) -> Result<clickbench::ClickBenchRep
   clickbench::run(config).map_err(|err| err.to_string())
 }
 
-fn write_file(path: &str, data: &[u8]) -> io::Result<()> {
-  if let Some(parent) = Path::new(path).parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent)?;
-  }
-  let file = fs::File::create(path)?;
-  let mut out = BufWriter::new(file);
-  out.write_all(data)?;
-  out.flush()
-}
-
 fn persist(base: &str, suffix: &str, json: &str, markdown: &str) -> io::Result<(String, String)> {
-  let stem = base
-    .strip_suffix(".json")
-    .or_else(|| base.strip_suffix(".md"))
-    .unwrap_or(base);
+  let stem = proc_util::report_base(base);
   let json_path = format!("{stem}-{suffix}.json");
   let md_path = format!("{stem}-{suffix}.md");
-  write_file(&json_path, json.as_bytes())?;
-  write_file(&md_path, markdown.as_bytes())?;
+  proc_util::write_file_io(&json_path, json.as_bytes())?;
+  proc_util::write_file_io(&md_path, markdown.as_bytes())?;
   Ok((json_path, md_path))
 }
 
@@ -568,7 +465,11 @@ fn real_main() -> Result<(), String> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| format!("runtime: {err}"))?;
-  let env_info = rt.block_on(EnvInfo::run_preflight(&rt, cli.build_profile.as_deref(), None));
+  let env_info = rt.block_on(EnvInfo::run_preflight(
+    &rt,
+    cli.build_profile.as_deref(),
+    None,
+  ));
   progress(&env_info.summary_line());
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));

@@ -166,6 +166,22 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
   out
 }
 
+/// Largest integer magnitude exactly representable in IEEE 754 `f64` (`2^53`).
+const EXACT_F64_INT_MAX: f64 = 9_007_199_254_740_992.0;
+
+/// Parses exact decimal integers, stripping trailing `.0+` fractions without
+/// routing through lossy `f64` conversion.
+fn parse_exact_int(text: &str) -> Option<i64> {
+  if let Ok(value) = text.parse::<i64>() {
+    return Some(value);
+  }
+  let (whole, frac) = text.split_once('.')?;
+  if !frac.is_empty() && frac.bytes().all(|b| b == b'0') {
+    return whole.parse::<i64>().ok();
+  }
+  None
+}
+
 /// Returns the canonical cell kind and its canonical byte form.
 fn canonical_parts(cell: Option<&[u8]>) -> (CellKind, Vec<u8>) {
   let Some(raw) = cell else {
@@ -178,7 +194,7 @@ fn canonical_parts(cell: Option<&[u8]>) -> (CellKind, Vec<u8>) {
   let Ok(text) = from_utf8(raw) else {
     return (CellKind::Raw, raw.to_vec());
   };
-  if let Ok(value) = text.parse::<i64>() {
+  if let Some(value) = parse_exact_int(text) {
     let mut out = Vec::with_capacity(20);
     out.push(2);
     out.extend_from_slice(Buffer::new().format(value).as_bytes());
@@ -187,9 +203,10 @@ fn canonical_parts(cell: Option<&[u8]>) -> (CellKind, Vec<u8>) {
   if let Ok(value) = text.parse::<f64>()
     && value.is_finite()
   {
-    // Integral floats share the integer encoding, so `1`, `1.0` and `1.000`
-    // produce one canonical form.
-    if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
+    // Only integral floats within f64's exact 53-bit integer range normalize to
+    // CellKind::Int; values above 2^53 keep float formatting so i64::MAX and
+    // 2^63 cannot collide via saturation or mantissa rounding.
+    if value.fract() == 0.0 && (-EXACT_F64_INT_MAX..=EXACT_F64_INT_MAX).contains(&value) {
       let value = value as i64;
       let mut out = Vec::with_capacity(20);
       out.push(2);

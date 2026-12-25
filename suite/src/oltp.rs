@@ -63,7 +63,7 @@ pub struct OltpOut {
   pub sql_op_cnt: usize,
   /// One-key-at-a-time point reads (one RPC per key).
   pub batch_unary: LatSummary,
-  /// Coalesced point reads carrying [`BATCH_WIDTH`] keys per request.
+  /// Coalesced point reads carrying `BATCH_WIDTH` keys per request.
   pub batch_coalesced: LatSummary,
   /// Keys per second of the unary shape.
   pub batch_unary_key_per_s: f64,
@@ -151,14 +151,14 @@ async fn txn_shape<F, Fut>(
   store: &ScopedMemKvStore,
   scale: Scale,
   mut op: F,
-) -> Result<(LatSummary, f64, Option<HlcTs>)>
+) -> Result<(LatSummary, f64, Option<(usize, HlcTs)>)>
 where
   F: FnMut(ScopedMemKvTxn, usize) -> Fut,
   Fut: Future<Output = KvResult<CommitRes>>,
 {
   let mut hist = Hist::new()?;
   let mut loop_ = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
-  let mut last_commit_ts: Option<HlcTs> = None;
+  let mut last_commit: Option<(usize, HlcTs)> = None;
   let started = Instant::now();
   for index in 0..scale.oltp_op_cnt {
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
@@ -169,21 +169,21 @@ where
     let commit_res = op(txn, index).await?;
     let end = Instant::now();
     if commit_res.commit_ts <= start_ts
-      || last_commit_ts.is_some_and(|prev| commit_res.commit_ts <= prev)
+      || last_commit.is_some_and(|(_, prev)| commit_res.commit_ts <= prev)
     {
       return Err(Error::Input(format!(
-        "non-monotonic commit_ts {:?} (start_ts={start_ts:?}, prev={last_commit_ts:?})",
+        "non-monotonic commit_ts {:?} (start_ts={start_ts:?}, prev={last_commit:?})",
         commit_res.commit_ts
       )));
     }
-    last_commit_ts = Some(commit_res.commit_ts);
+    last_commit = Some((index, commit_res.commit_ts));
     hist.record_observed(intended, begin, end)?;
   }
   let elapsed = started.elapsed().as_secs_f64();
   Ok((
     hist.summary(),
     rate(scale.oltp_op_cnt, elapsed),
-    last_commit_ts,
+    last_commit,
   ))
 }
 
@@ -255,7 +255,7 @@ async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
       .await?;
   let mut session = instance.session()?;
   session
-    .execute("CREATE TABLE bench_oltp (id int8, v text)")
+    .execute("CREATE TABLE bench_oltp (id int8 PRIMARY KEY, v text)")
     .await
     .map_err(diag)?;
   for index in 0..64 {
@@ -323,14 +323,14 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "offered open-loop rate per shape",
   );
 
-  let (one_pc, one_pc_tps, one_last_ts) = txn_shape(&store, scale, |mut txn, index| async move {
+  let (one_pc, one_pc_tps, one_last) = txn_shape(&store, scale, |mut txn, index| async move {
     let key = key_of(index % scale.oltp_key_cnt.max(1));
     txn.put(key, b"value".to_vec())?;
     txn.commit(&[fence_a], None).await
   })
   .await?;
-  if let Some(commit_ts) = one_last_ts {
-    let last_idx = (scale.oltp_op_cnt - 1) % scale.oltp_key_cnt.max(1);
+  if let Some((last_raw, commit_ts)) = one_last {
+    let last_idx = last_raw % scale.oltp_key_cnt.max(1);
     if store
       .get(&key_of(last_idx), Some(commit_ts), None)
       .await?
@@ -354,7 +354,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   report.push(DIM, "one_pc_tps", one_pc_tps, "txn/s", String::new());
 
   let multi_fences = multi_fence_li.as_slice();
-  let (multi_key, multi_key_tps, multi_last_ts) =
+  let (multi_key, multi_key_tps, multi_last) =
     txn_shape(&store, scale, |mut txn, index| async move {
       let idx = index % scale.oltp_key_cnt.max(1);
       txn.put(key_of_prefix(b'a', idx), b"multi_value".to_vec())?;
@@ -362,8 +362,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
       txn.commit(multi_fences, None).await
     })
     .await?;
-  if let Some(commit_ts) = multi_last_ts {
-    let last_idx = (scale.oltp_op_cnt - 1) % scale.oltp_key_cnt.max(1);
+  if let Some((last_raw, commit_ts)) = multi_last {
+    let last_idx = last_raw % scale.oltp_key_cnt.max(1);
     if store
       .get(&key_of_prefix(b'a', last_idx), Some(commit_ts), None)
       .await?
@@ -391,17 +391,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   report.push(DIM, "multi_key_p99", multi_key.p99_us, "us", String::new());
   report.push(DIM, "multi_key_tps", multi_key_tps, "txn/s", String::new());
 
-  let mut force_hist = Hist::new()?;
-  let mut force_loop = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
-  let mut prev_force_commit_ts: Option<HlcTs> = None;
-  let force_started = Instant::now();
-  for index in 0..scale.oltp_op_cnt {
-    let (intended, _) = force_loop.next(Instant::now(), MAX_LAG);
-    pace_until(intended);
+  let (force, force_tps, force_last) = txn_shape(&store, scale, |mut txn, index| async move {
     let key = key_of(index % scale.oltp_key_cnt.max(1));
-    let mut txn = store.begin(None).await?;
-    let start_ts = txn.start_ts();
-    let begin = Instant::now();
     txn
       .lock_keys(
         &[key.as_slice()],
@@ -411,22 +402,22 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
       )
       .await?;
     txn.put(key, b"value".to_vec())?;
-    let commit_res = txn.commit(&[fence_a], None).await?;
-    let end = Instant::now();
-    if commit_res.commit_ts <= start_ts
-      || prev_force_commit_ts.is_some_and(|prev| commit_res.commit_ts <= prev)
+    txn.commit(&[fence_a], None).await
+  })
+  .await?;
+  if let Some((last_raw, commit_ts)) = force_last {
+    let last_idx = last_raw % scale.oltp_key_cnt.max(1);
+    if store
+      .get(&key_of(last_idx), Some(commit_ts), None)
+      .await?
+      .as_deref()
+      != Some(b"value")
     {
-      return Err(Error::Input(format!(
-        "non-monotonic force_lock commit_ts {:?} (start_ts={start_ts:?}, prev={prev_force_commit_ts:?})",
-        commit_res.commit_ts
+      return Err(Error::Input(String::from(
+        "force_lock committed key missing or mismatched on readback",
       )));
     }
-    prev_force_commit_ts = Some(commit_res.commit_ts);
-    force_hist.record_observed(intended, begin, end)?;
   }
-  let force_elapsed = force_started.elapsed().as_secs_f64();
-  let force = force_hist.summary();
-  let force_tps = rate(scale.oltp_op_cnt, force_elapsed);
   report.push(
     DIM,
     "force_lock_p50",

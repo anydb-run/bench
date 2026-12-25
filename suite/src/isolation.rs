@@ -1,5 +1,6 @@
 //! Four-level timeout resolution and dual-keyspace isolation.
 
+use core::hint::black_box;
 use std::{
   rc::Rc,
   time::{Duration, Instant},
@@ -207,19 +208,22 @@ fn encode_i64(val: i64) -> [u8; ID_LEN] {
   out
 }
 
+type KeyBounds = (Vec<u8>, Vec<u8>);
+
 /// Logical half-open bounds of one physical table.
-fn logical_table_range(table: i64) -> (Vec<u8>, Vec<u8>) {
+fn logical_table_range(table: i64) -> Result<KeyBounds> {
   let mut logical = Vec::with_capacity(1 + ID_LEN);
   logical.push(TABLE_PREFIX);
   logical.extend_from_slice(&encode_i64(table));
-  let logical_end = sql_range_end(&logical).expect("valid table key");
-  (logical, logical_end)
+  let logical_end =
+    sql_range_end(&logical).ok_or_else(|| Error::Input(String::from("invalid table key range")))?;
+  Ok((logical, logical_end))
 }
 
 /// Physical bounds packed with `codec`.
-fn table_destroy_range(codec: &KeyspaceCodec, table: i64) -> (Vec<u8>, Vec<u8>) {
-  let (logical, logical_end) = logical_table_range(table);
-  (codec.pack_key(&logical), codec.pack_key(&logical_end))
+fn table_destroy_range(codec: &KeyspaceCodec, table: i64) -> Result<KeyBounds> {
+  let (logical, logical_end) = logical_table_range(table)?;
+  Ok((codec.pack_key(&logical), codec.pack_key(&logical_end)))
 }
 
 async fn seed_table_row(store: &ScopedMemKvStore, table: i64, row_cnt: usize) -> Result<()> {
@@ -267,8 +271,9 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let mut correct = true;
   for _ in 0..scale.lookup_cnt {
     for case in &case_li {
+      let (sess, org, db, role) = black_box((case.session, case.org, case.database, case.role));
       let begin = Instant::now();
-      let effective = EffectiveTimeout::resolve(case.session, case.org, case.database, case.role);
+      let effective = black_box(EffectiveTimeout::resolve(sess, org, db, role));
       resolve_hist.record_duration(begin.elapsed())?;
       let deviation = effective.statement_ms.abs_diff(case.expect);
       max_deviation_ms = max_deviation_ms.max(deviation);
@@ -284,8 +289,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   );
   let mut deadline_hist = Hist::new()?;
   for _ in 0..scale.lookup_cnt {
+    let b = black_box(&budget);
+    let t = black_box(now);
     let begin = Instant::now();
-    let kind = budget.expired_kind(now);
+    let kind = black_box(b.expired_kind(t));
     deadline_hist.record_duration(begin.elapsed())?;
     if kind.is_some() {
       return Err(Error::Input(String::from(
@@ -304,8 +311,9 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let mut abort_hist = Hist::new()?;
   let mut aborted = 0_usize;
   for _ in 0..scale.lookup_cnt {
+    let tok = black_box(&token);
     let begin = Instant::now();
-    let hit = token.is_aborted();
+    let hit = black_box(tok.is_aborted());
     abort_hist.record_duration(begin.elapsed())?;
     aborted += usize::from(hit);
   }
@@ -467,11 +475,11 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let destroy_codec_b = destroy_store_b.codec().clone();
   seed_table_row(&destroy_store_a, FIRST_USER_PHYS_TABLE_ID, DESTROY_ROW_CNT).await?;
   seed_table_row(&destroy_store_b, FIRST_USER_PHYS_TABLE_ID, DESTROY_ROW_CNT).await?;
-  let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, FIRST_USER_PHYS_TABLE_ID);
+  let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, FIRST_USER_PHYS_TABLE_ID)?;
   let cross_rejected = destroy_codec_a
     .validate_physical_range(&cross_start, &cross_end)
     .is_err();
-  let (valid_start, valid_end) = logical_table_range(FIRST_USER_PHYS_TABLE_ID);
+  let (valid_start, valid_end) = logical_table_range(FIRST_USER_PHYS_TABLE_ID)?;
   validate_range(&valid_start, &valid_end, FIRST_USER_PHYS_TABLE_ID)?;
   let destroy_fence = destroy_store_a.shard_fence(&valid_start)?;
   destroy_store_a

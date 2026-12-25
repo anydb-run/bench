@@ -95,6 +95,18 @@ pub struct BenchReport {
   pub live: bool,
 }
 
+/// Computes `numerator / denominator` when `numerator` is finite and
+/// `denominator` is finite and strictly positive, returning `0.0` otherwise.
+#[must_use]
+pub(crate) fn safe_ratio(numerator: f64, denominator: f64) -> f64 {
+  if numerator.is_finite() && denominator.is_finite() && denominator > 0.0 {
+    let out = numerator / denominator;
+    if out.is_finite() { out } else { 0.0 }
+  } else {
+    0.0
+  }
+}
+
 /// Encodes one finite float, keeping the document valid for a non-finite input.
 pub(crate) fn float_value(value: f64) -> Value {
   Value::new_f64(value).unwrap_or_else(Value::new_null)
@@ -139,9 +151,9 @@ pub(crate) fn fmt_geomean_x(value: Option<f64>) -> String {
   value.map_or_else(|| String::from("n/a"), |v| format!("{v:.3}x"))
 }
 
-/// Formats an optional float, or `n/a` when the sample is absent.
-pub(crate) fn fmt_opt(fmt: &mut FloatBuffer, value: Option<f64>) -> String {
-  value.map_or_else(|| String::from("n/a"), |value| fmt.format(value).to_owned())
+/// Formats an optional float into a stack buffer, or `n/a` when absent.
+pub(crate) fn fmt_opt(fmt: &mut FloatBuffer, value: Option<f64>) -> &str {
+  value.map_or("n/a", |value| fmt.format(value))
 }
 
 /// Builds the JSON array of assertions.
@@ -271,23 +283,36 @@ impl BenchReport {
     });
   }
 
-  /// Appends one ablation row and records its ratio against the baseline.
-  pub fn push_ablation(&mut self, spec: AblationSpec<'_>) {
-    let ratio = if spec.baseline == 0.0 {
-      1.0
-    } else {
-      spec.value / spec.baseline
-    };
+  /// Appends one ablation row with an explicit baseline marker.
+  fn push_ablation_row(&mut self, spec: AblationSpec<'_>, is_baseline: bool) {
     self.ablation_li.push(AblationRow {
       dimension: spec.dimension,
       variant: spec.variant,
       metric: spec.metric,
       value: spec.value,
       unit: spec.unit,
-      ratio,
-      baseline: (spec.value - spec.baseline).abs() <= f64::EPSILON,
+      ratio: safe_ratio(spec.value, spec.baseline),
+      baseline: is_baseline,
       note: spec.note.to_owned(),
     });
+  }
+
+  /// Appends the baseline row of an ablation study (`baseline == true`).
+  pub fn push_ablation_baseline(&mut self, spec: AblationSpec<'_>) {
+    self.push_ablation_row(spec, true);
+  }
+
+  /// Appends a non-baseline ablation variant (`baseline == false`).
+  pub fn push_ablation_variant(&mut self, spec: AblationSpec<'_>) {
+    self.push_ablation_row(spec, false);
+  }
+
+  /// Appends one ablation row and records its ratio against the baseline.
+  ///
+  /// Defaults to `baseline == false`; callers publishing an explicit baseline
+  /// row should use [`Self::push_ablation_baseline`].
+  pub fn push_ablation(&mut self, spec: AblationSpec<'_>) {
+    self.push_ablation_variant(spec);
   }
 
   /// Whether every assertion passed.
@@ -338,13 +363,18 @@ impl BenchReport {
       "| dimension | variant | metric | value | unit | ratio | note |"
     );
     let _ = writeln!(out, "|---|---|---|---:|---|---:|---|");
+    let mut fmt_ratio = FloatBuffer::new();
     for row in &self.ablation_li {
-      let value = fmt.format(row.value).to_owned();
-      let ratio = fmt.format(row.ratio).to_owned();
       let _ = writeln!(
         out,
         "| {} | {} | {} | {} | {} | {} | {} |",
-        row.dimension, row.variant, row.metric, value, row.unit, ratio, row.note
+        row.dimension,
+        row.variant,
+        row.metric,
+        fmt.format(row.value),
+        row.unit,
+        fmt_ratio.format(row.ratio),
+        row.note
       );
     }
     let _ = writeln!(out);

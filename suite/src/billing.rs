@@ -1,10 +1,10 @@
 //! SaaS billing view projection and org role routing.
 //!
-//! `anydb_pg_sysview` is intentionally not a benchmark dependency: the harness
-//! measures the planner-facing virtual relation descriptors that the sysview
-//! scanner consumes, plus the pure `RoleScope` clamp that decides row
-//! visibility before any scan starts.
+//! Uses `anydb_pg_sysview` directly to measure the planner-facing virtual
+//! relation descriptors that the sysview scanner consumes, plus the pure
+//! `PhysicalClamp` evaluation that decides row visibility before any scan starts.
 
+use core::hint::black_box;
 use std::time::Instant;
 
 use anydb_base::{DatabaseId, OrgId, RoleId};
@@ -64,16 +64,20 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
   let mut role_hist = Hist::new()?;
   let mut role_col_cnt = 0_usize;
   for _ in 0..scale.lookup_cnt {
+    let schema = black_box("pg_catalog");
+    let rel = black_box("pg_roles");
     let begin = Instant::now();
-    role_col_cnt = relation_col_cnt("pg_catalog", "pg_roles")?;
+    role_col_cnt = black_box(relation_col_cnt(schema, rel)?);
     role_hist.record_duration(begin.elapsed())?;
   }
 
   let mut billing_hist = Hist::new()?;
   let mut billing_col_cnt = 0_usize;
   for _ in 0..scale.lookup_cnt {
+    let schema = black_box("pg_catalog");
+    let rel = black_box("pg_billing_current");
     let begin = Instant::now();
-    billing_col_cnt = relation_col_cnt("pg_catalog", "pg_billing_current")?;
+    billing_col_cnt = black_box(relation_col_cnt(schema, rel)?);
     billing_hist.record_duration(begin.elapsed())?;
   }
 
@@ -93,13 +97,17 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
   let mut clamp_check_cnt = 0_usize;
   let mut clamp_hist = Hist::new()?;
   for _ in 0..scale.lookup_cnt {
+    let (ca, cb, cc) = (black_box(a), black_box(b), black_box(c));
+    let (oa, ob, d1, d2) = black_box((org_a, org_b, db_one, db_two));
     let begin = Instant::now();
-    let ok = a.admits(org_a, db_one)
-      && !a.admits(org_a, db_two)
-      && !a.admits(org_b, db_one)
-      && b.admits(org_a, db_two)
-      && !b.admits(org_b, db_one)
-      && c.admits(org_b, db_two);
+    let ok = black_box(
+      ca.admits(oa, d1)
+        && !ca.admits(oa, d2)
+        && !ca.admits(ob, d1)
+        && cb.admits(oa, d2)
+        && !cb.admits(ob, d1)
+        && cc.admits(ob, d2),
+    );
     clamp_hist.record_duration(begin.elapsed())?;
     clamp_check_cnt += 6;
     clamp_pass_cnt += usize::from(ok) * 6;

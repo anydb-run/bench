@@ -15,7 +15,10 @@ use sonic_rs::{Array, Object, Value, to_string_pretty};
 use crate::{
   env_check::EnvInfo,
   error::{Error, Result},
-  report::{CheckRow, fmt_geomean_x, geomean_positive, inverse_positive, opt_float_value},
+  report::{
+    CheckRow, check_value_li, float_value, fmt_geomean_x, geomean_positive, inverse_positive,
+    opt_float_value, safe_ratio,
+  },
   ycsb::{GO_YCSB_VERSION, Measurement, OpLatency, Target, Workload},
 };
 
@@ -330,10 +333,10 @@ impl YcsbReport {
     self.row_li.push(PairRow {
       workload,
       thread_cnt,
-      ops_ratio: ratio(anydb.total.ops, tidb.total.ops),
-      p50_ratio: ratio(anydb.total.p50_us, tidb.total.p50_us),
-      p95_ratio: ratio(anydb.total.p95_us, tidb.total.p95_us),
-      p99_ratio: ratio(anydb.total.p99_us, tidb.total.p99_us),
+      ops_ratio: safe_ratio(anydb.total.ops, tidb.total.ops),
+      p50_ratio: safe_ratio(anydb.total.p50_us, tidb.total.p50_us),
+      p95_ratio: safe_ratio(anydb.total.p95_us, tidb.total.p95_us),
+      p99_ratio: safe_ratio(anydb.total.p99_us, tidb.total.p99_us),
       anydb,
       tidb,
     });
@@ -435,15 +438,7 @@ impl YcsbReport {
       row_li.push(row.to_value());
     }
     obj.insert("row_li", row_li);
-    let mut check_li = Array::new();
-    for check in &self.check_li {
-      let mut check_obj = Object::new();
-      check_obj.insert("name", check.name);
-      check_obj.insert("passed", check.passed);
-      check_obj.insert("detail", check.detail.as_str());
-      check_li.push(check_obj.into_value());
-    }
-    obj.insert("check_li", check_li);
+    obj.insert("check_li", check_value_li(&self.check_li));
     let mut profile_li = Array::new();
     for profile in &self.profile_li {
       profile_li.push(profile.to_value());
@@ -582,19 +577,5 @@ impl PairRow {
     obj.insert("p95_ratio", float_value(self.p95_ratio));
     obj.insert("p99_ratio", float_value(self.p99_ratio));
     obj.into_value()
-  }
-}
-
-/// Encodes one finite float, keeping the document valid for a non-finite input.
-fn float_value(value: f64) -> Value {
-  Value::new_f64(value).unwrap_or_else(Value::new_null)
-}
-
-/// Ratio with a defined value when the denominator is zero.
-fn ratio(numerator: f64, denominator: f64) -> f64 {
-  if denominator > 0.0 {
-    numerator / denominator
-  } else {
-    0.0
   }
 }

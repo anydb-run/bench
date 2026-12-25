@@ -6,9 +6,7 @@ use ihash::HashMap;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
 use crate::{
-  clickbench::{
-    checksum::Checksum, diagnose::ResultDiag, measure::ClickBenchSample, query::query,
-  },
+  clickbench::{checksum::Checksum, diagnose::ResultDiag, measure::ClickBenchSample, query::query},
   error::{Error, Result},
   hist::LatSummary,
   target::Target,
@@ -31,10 +29,18 @@ pub struct ClickBenchTiDbBaseline {
 ///
 /// Returns an input error when the file cannot be read or lacks required fields.
 pub fn load_tidb_baseline(path: &Path) -> Result<ClickBenchTiDbBaseline> {
-  let text = fs::read_to_string(path)
-    .map_err(|err| Error::Input(format!("read clickbench baseline {}: {err}", path.display())))?;
-  let root: Value = from_str(&text)
-    .map_err(|err| Error::Input(format!("parse clickbench baseline {}: {err}", path.display())))?;
+  let text = fs::read_to_string(path).map_err(|err| {
+    Error::Input(format!(
+      "read clickbench baseline {}: {err}",
+      path.display()
+    ))
+  })?;
+  let root: Value = from_str(&text).map_err(|err| {
+    Error::Input(format!(
+      "parse clickbench baseline {}: {err}",
+      path.display()
+    ))
+  })?;
   let row_cnt = req_u64(&root, "row_cnt", path)?;
   let warm_cnt = req_u32(&root, "warm_cnt", path)?;
   let row_li = root
@@ -114,26 +120,44 @@ fn req_u64(obj: &Value, key: &str, path: &Path) -> Result<u64> {
   obj
     .get(key)
     .and_then(JsonValueTrait::as_u64)
-    .ok_or_else(|| Error::Input(format!("clickbench baseline {} lacks {key}", path.display())))
+    .ok_or_else(|| {
+      Error::Input(format!(
+        "clickbench baseline {} lacks {key}",
+        path.display()
+      ))
+    })
 }
 
 fn req_u32(obj: &Value, key: &str, path: &Path) -> Result<u32> {
   let raw = req_u64(obj, key, path)?;
-  u32::try_from(raw)
-    .map_err(|err| Error::Input(format!("clickbench baseline {} {key}: {err}", path.display())))
+  u32::try_from(raw).map_err(|err| {
+    Error::Input(format!(
+      "clickbench baseline {} {key}: {err}",
+      path.display()
+    ))
+  })
 }
 
 fn req_u8(obj: &Value, key: &str, path: &Path) -> Result<u8> {
   let raw = req_u64(obj, key, path)?;
-  u8::try_from(raw)
-    .map_err(|err| Error::Input(format!("clickbench baseline {} {key}: {err}", path.display())))
+  u8::try_from(raw).map_err(|err| {
+    Error::Input(format!(
+      "clickbench baseline {} {key}: {err}",
+      path.display()
+    ))
+  })
 }
 
 fn req_f64(obj: &Value, key: &str, path: &Path) -> Result<f64> {
   let val = obj
     .get(key)
     .and_then(JsonValueTrait::as_f64)
-    .ok_or_else(|| Error::Input(format!("clickbench baseline {} lacks {key}", path.display())))?;
+    .ok_or_else(|| {
+      Error::Input(format!(
+        "clickbench baseline {} lacks {key}",
+        path.display()
+      ))
+    })?;
   if !val.is_finite() || val < 0.0 {
     return Err(Error::Input(format!(
       "clickbench baseline {} invalid {key}: {val}",

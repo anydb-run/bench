@@ -15,7 +15,7 @@ use zmij::Buffer as FloatBuffer;
 
 use crate::{
   error::{Error, Result},
-  report::{CheckRow, check_value_li, float_value, fmt_opt, write_check_li},
+  report::{CheckRow, check_value_li, float_value, fmt_opt, safe_ratio, write_check_li},
   sysbench::{SYSBENCH_VERSION, SysStat, SysWorkload},
   target::Target,
 };
@@ -233,17 +233,17 @@ impl SysReport {
     self.row_li.push(SysPairRow {
       workload,
       thread_cnt,
-      txn_ratio: ratio(anydb.stat.txn_per_s, tidb.stat.txn_per_s),
-      query_ratio: ratio(anydb.stat.query_per_s, tidb.stat.query_per_s),
-      p50_ratio: ratio(
+      txn_ratio: safe_ratio(anydb.stat.txn_per_s, tidb.stat.txn_per_s),
+      query_ratio: safe_ratio(anydb.stat.query_per_s, tidb.stat.query_per_s),
+      p50_ratio: safe_ratio(
         anydb.stat.p50_ms.unwrap_or_default(),
         tidb.stat.p50_ms.unwrap_or_default(),
       ),
-      p95_ratio: ratio(
+      p95_ratio: safe_ratio(
         anydb.stat.p95_ms.unwrap_or_default(),
         tidb.stat.p95_ms.unwrap_or_default(),
       ),
-      p99_ratio: ratio(anydb.stat.p99_ms, tidb.stat.p99_ms),
+      p99_ratio: safe_ratio(anydb.stat.p99_ms, tidb.stat.p99_ms),
       anydb,
       tidb,
     });
@@ -325,7 +325,11 @@ impl SysReport {
 
   /// Renders the throughput table.
   fn write_throughput(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_atxn = FloatBuffer::new();
+    let mut fmt_aq = FloatBuffer::new();
+    let mut fmt_ttxn = FloatBuffer::new();
+    let mut fmt_tq = FloatBuffer::new();
+    let mut fmt_ratio = FloatBuffer::new();
     let _ = writeln!(out, "## Throughput");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; higher is better.");
@@ -336,16 +340,16 @@ impl SysReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let anydb_txn = fmt.format(row.anydb.stat.txn_per_s).to_owned();
-      let anydb_query = fmt.format(row.anydb.stat.query_per_s).to_owned();
-      let tidb_txn = fmt.format(row.tidb.stat.txn_per_s).to_owned();
-      let tidb_query = fmt.format(row.tidb.stat.query_per_s).to_owned();
-      let txn_ratio = fmt.format(row.txn_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_txn} | {anydb_query} | {tidb_txn} | {tidb_query} | {txn_ratio} |",
+        "| {} | {} | {} | {} | {} | {} | {} |",
         row.workload.name(),
-        row.thread_cnt
+        row.thread_cnt,
+        fmt_atxn.format(row.anydb.stat.txn_per_s),
+        fmt_aq.format(row.anydb.stat.query_per_s),
+        fmt_ttxn.format(row.tidb.stat.txn_per_s),
+        fmt_tq.format(row.tidb.stat.query_per_s),
+        fmt_ratio.format(row.txn_ratio),
       );
     }
     let _ = writeln!(out);
@@ -353,7 +357,10 @@ impl SysReport {
 
   /// Renders the latency table.
   fn write_latency(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_avg = FloatBuffer::new();
+    let mut fmt_p50 = FloatBuffer::new();
+    let mut fmt_p95 = FloatBuffer::new();
+    let mut fmt_p99 = FloatBuffer::new();
     let _ = writeln!(out, "## Latency (milliseconds)");
     let _ = writeln!(out);
     let _ = writeln!(
@@ -362,19 +369,23 @@ impl SysReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let anydb_avg = fmt.format(row.anydb.stat.avg_ms).to_owned();
-      let anydb_p50 = fmt_opt(&mut fmt, row.anydb.stat.p50_ms);
-      let anydb_p95 = fmt_opt(&mut fmt, row.anydb.stat.p95_ms);
-      let anydb_p99 = fmt.format(row.anydb.stat.p99_ms).to_owned();
-      let tidb_avg = fmt.format(row.tidb.stat.avg_ms).to_owned();
-      let tidb_p50 = fmt_opt(&mut fmt, row.tidb.stat.p50_ms);
-      let tidb_p95 = fmt_opt(&mut fmt, row.tidb.stat.p95_ms);
-      let tidb_p99 = fmt.format(row.tidb.stat.p99_ms).to_owned();
+      let _ = write!(
+        out,
+        "| {} | {} | {} | {} | {} | {} |",
+        row.workload.name(),
+        row.thread_cnt,
+        fmt_avg.format(row.anydb.stat.avg_ms),
+        fmt_opt(&mut fmt_p50, row.anydb.stat.p50_ms),
+        fmt_opt(&mut fmt_p95, row.anydb.stat.p95_ms),
+        fmt_p99.format(row.anydb.stat.p99_ms),
+      );
       let _ = writeln!(
         out,
-        "| {} | {} | {anydb_avg} | {anydb_p50} | {anydb_p95} | {anydb_p99} | {tidb_avg} | {tidb_p50} | {tidb_p95} | {tidb_p99} |",
-        row.workload.name(),
-        row.thread_cnt
+        " {} | {} | {} | {} |",
+        fmt_avg.format(row.tidb.stat.avg_ms),
+        fmt_opt(&mut fmt_p50, row.tidb.stat.p50_ms),
+        fmt_opt(&mut fmt_p95, row.tidb.stat.p95_ms),
+        fmt_p99.format(row.tidb.stat.p99_ms),
       );
     }
     let _ = writeln!(out);
@@ -382,7 +393,10 @@ impl SysReport {
 
   /// Renders the pairwise latency-ratio table.
   fn write_ratio(&self, out: &mut String) {
-    let mut fmt = FloatBuffer::new();
+    let mut fmt_p50 = FloatBuffer::new();
+    let mut fmt_p95 = FloatBuffer::new();
+    let mut fmt_p99 = FloatBuffer::new();
+    let mut fmt_query = FloatBuffer::new();
     let _ = writeln!(out, "## Latency ratios");
     let _ = writeln!(out);
     let _ = writeln!(out, "Ratios are `anydbd / tidb-server`; lower is better.");
@@ -393,15 +407,15 @@ impl SysReport {
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|");
     for row in &self.row_li {
-      let p50_ratio = fmt.format(row.p50_ratio).to_owned();
-      let p95_ratio = fmt.format(row.p95_ratio).to_owned();
-      let p99_ratio = fmt.format(row.p99_ratio).to_owned();
-      let query_ratio = fmt.format(row.query_ratio).to_owned();
       let _ = writeln!(
         out,
-        "| {} | {} | {p50_ratio} | {p95_ratio} | {p99_ratio} | {query_ratio} |",
+        "| {} | {} | {} | {} | {} | {} |",
         row.workload.name(),
-        row.thread_cnt
+        row.thread_cnt,
+        fmt_p50.format(row.p50_ratio),
+        fmt_p95.format(row.p95_ratio),
+        fmt_p99.format(row.p99_ratio),
+        fmt_query.format(row.query_ratio),
       );
     }
     let _ = writeln!(out);
@@ -453,14 +467,5 @@ impl SysPairRow {
     obj.insert("p95_ratio", float_value(self.p95_ratio));
     obj.insert("p99_ratio", float_value(self.p99_ratio));
     obj.into_value()
-  }
-}
-
-/// Ratio with a defined value when the denominator is zero.
-fn ratio(numerator: f64, denominator: f64) -> f64 {
-  if denominator > 0.0 {
-    numerator / denominator
-  } else {
-    0.0
   }
 }
