@@ -1,8 +1,10 @@
 //! Unit tests for geometric-mean benchmark summaries across YCSB, ClickBench, and TPC-H.
 
 use anydb_bench::{
-  clickbench::{Checksum, ClickBenchConfig, ClickBenchReport, ClickBenchSample, ResultDiag},
-  hist::LatSummary,
+  clickbench::{
+    Checksum, ClickBenchConfig, ClickBenchReport, ClickBenchSample, ResultDiag,
+    measure::WarmSummary,
+  },
   report::geomean_positive,
   target::Target,
   tpch::{TpchMeasurement, TpchOp, TpchParam, TpchReport, TpchRun},
@@ -58,13 +60,11 @@ fn cb_sample(
     query_index,
     highlight: false,
     cold_us,
-    warm: LatSummary {
+    warm: WarmSummary {
       count: 3,
-      mean_us: warm_p50_us,
       p50_us: warm_p50_us,
       p95_us: warm_p99_us,
       p99_us: warm_p99_us,
-      max_us: warm_p99_us,
     },
     row_cnt: 1,
     checksum,

@@ -6,11 +6,18 @@ use ihash::HashMap;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
 use crate::{
-  clickbench::{checksum::Checksum, diagnose::ResultDiag, measure::ClickBenchSample, query::query},
+  clickbench::{
+    checksum::Checksum,
+    diagnose::ResultDiag,
+    measure::{ClickBenchSample, WarmSummary},
+    query::query,
+  },
   error::{Error, Result},
-  hist::LatSummary,
+  report::{req_f64, req_u8, req_u32, req_u64},
   target::Target,
 };
+
+const BASELINE_LABEL: &str = "clickbench baseline";
 
 /// Reference TiDB measurements loaded from a prior paired `ClickBench` JSON report.
 #[derive(Debug, Clone)]
@@ -41,8 +48,8 @@ pub fn load_tidb_baseline(path: &Path) -> Result<ClickBenchTiDbBaseline> {
       path.display()
     ))
   })?;
-  let row_cnt = req_u64(&root, "row_cnt", path)?;
-  let warm_cnt = req_u32(&root, "warm_cnt", path)?;
+  let row_cnt = req_u64(&root, "row_cnt", BASELINE_LABEL, path)?;
+  let warm_cnt = req_u32(&root, "warm_cnt", BASELINE_LABEL, path)?;
   let row_li = root
     .get("row_li")
     .and_then(JsonContainerTrait::as_array)
@@ -64,14 +71,14 @@ pub fn load_tidb_baseline(path: &Path) -> Result<ClickBenchTiDbBaseline> {
         path.display()
       ))
     })?;
-    let idx = req_u8(tidb, "query_index", path)?;
+    let idx = req_u8(tidb, "query_index", BASELINE_LABEL, path)?;
     query(Target::TiDb, idx)?;
-    let cold_us = req_f64(tidb, "cold_us", path)?;
-    let warm_count = req_u64(tidb, "warm_count", path)?;
-    let p50_us = req_f64(tidb, "warm_p50_us", path)?;
-    let p95_us = req_f64(tidb, "warm_p95_us", path)?;
-    let p99_us = req_f64(tidb, "warm_p99_us", path)?;
-    let res_rows = req_u64(tidb, "row_cnt", path)?;
+    let cold_us = req_f64(tidb, "cold_us", BASELINE_LABEL, path)?;
+    let warm_count = req_u64(tidb, "warm_count", BASELINE_LABEL, path)?;
+    let p50_us = req_f64(tidb, "warm_p50_us", BASELINE_LABEL, path)?;
+    let p95_us = req_f64(tidb, "warm_p95_us", BASELINE_LABEL, path)?;
+    let p99_us = req_f64(tidb, "warm_p99_us", BASELINE_LABEL, path)?;
+    let res_rows = req_u64(tidb, "row_cnt", BASELINE_LABEL, path)?;
     let checksum_hex = tidb
       .get("checksum")
       .and_then(JsonValueTrait::as_str)
@@ -89,13 +96,11 @@ pub fn load_tidb_baseline(path: &Path) -> Result<ClickBenchTiDbBaseline> {
         query_index: idx,
         highlight,
         cold_us,
-        warm: LatSummary {
+        warm: WarmSummary {
           count: warm_count,
-          mean_us: p50_us,
           p50_us,
           p95_us,
           p99_us,
-          max_us: p99_us,
         },
         row_cnt: res_rows,
         checksum,
@@ -114,55 +119,4 @@ pub fn load_tidb_baseline(path: &Path) -> Result<ClickBenchTiDbBaseline> {
     warm_cnt,
     sample_map,
   })
-}
-
-fn req_u64(obj: &Value, key: &str, path: &Path) -> Result<u64> {
-  obj
-    .get(key)
-    .and_then(JsonValueTrait::as_u64)
-    .ok_or_else(|| {
-      Error::Input(format!(
-        "clickbench baseline {} lacks {key}",
-        path.display()
-      ))
-    })
-}
-
-fn req_u32(obj: &Value, key: &str, path: &Path) -> Result<u32> {
-  let raw = req_u64(obj, key, path)?;
-  u32::try_from(raw).map_err(|err| {
-    Error::Input(format!(
-      "clickbench baseline {} {key}: {err}",
-      path.display()
-    ))
-  })
-}
-
-fn req_u8(obj: &Value, key: &str, path: &Path) -> Result<u8> {
-  let raw = req_u64(obj, key, path)?;
-  u8::try_from(raw).map_err(|err| {
-    Error::Input(format!(
-      "clickbench baseline {} {key}: {err}",
-      path.display()
-    ))
-  })
-}
-
-fn req_f64(obj: &Value, key: &str, path: &Path) -> Result<f64> {
-  let val = obj
-    .get(key)
-    .and_then(JsonValueTrait::as_f64)
-    .ok_or_else(|| {
-      Error::Input(format!(
-        "clickbench baseline {} lacks {key}",
-        path.display()
-      ))
-    })?;
-  if !val.is_finite() || val < 0.0 {
-    return Err(Error::Input(format!(
-      "clickbench baseline {} invalid {key}: {val}",
-      path.display()
-    )));
-  }
-  Ok(val)
 }

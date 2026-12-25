@@ -6,6 +6,10 @@
 
 use crate::error::{Error, Result};
 
+/// Largest accepted logical wire frame, keeping a corrupt length or unbounded
+/// MySQL continuation from exhausting the harness process.
+pub const MAX_FRAME_LEN: usize = 256 << 20;
+
 /// Default MySQL client capability set requested during the handshake.
 pub const MY_CLIENT_CAPABILITY: u32 = MY_CLIENT_LONG_PASSWORD
   | MY_CLIENT_LONG_FLAG

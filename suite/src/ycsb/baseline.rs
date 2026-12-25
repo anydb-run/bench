@@ -7,6 +7,7 @@ use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
 use crate::{
   error::{Error, Result},
+  report::{req_f64, req_str, req_u32, req_u64},
   target::Target,
   ycsb::{
     Workload,
@@ -14,6 +15,8 @@ use crate::{
     report::{RunParam, Sample},
   },
 };
+
+const BASELINE_LABEL: &str = "ycsb baseline";
 
 /// Reference TiDB measurements loaded from a prior paired YCSB JSON report.
 #[derive(Debug, Clone)]
@@ -38,9 +41,9 @@ pub fn load_tidb_baseline(path: &Path) -> Result<YcsbTiDbBaseline> {
     .map_err(|err| Error::Input(format!("read ycsb baseline {}: {err}", path.display())))?;
   let root: Value = from_str(&text)
     .map_err(|err| Error::Input(format!("parse ycsb baseline {}: {err}", path.display())))?;
-  let record_cnt = req_u64(&root, "record_cnt", path)?;
-  let op_cnt = req_u64(&root, "op_cnt", path)?;
-  let warmup_s = req_u64(&root, "warmup_s", path)?;
+  let record_cnt = req_u64(&root, "record_cnt", BASELINE_LABEL, path)?;
+  let op_cnt = req_u64(&root, "op_cnt", BASELINE_LABEL, path)?;
+  let warmup_s = req_u64(&root, "warmup_s", BASELINE_LABEL, path)?;
   let param = RunParam {
     record_cnt,
     op_cnt,
@@ -58,14 +61,14 @@ pub fn load_tidb_baseline(path: &Path) -> Result<YcsbTiDbBaseline> {
         path.display()
       ))
     })?;
-    let workload_raw = req_str(tidb, "workload", path)?;
+    let workload_raw = req_str(tidb, "workload", BASELINE_LABEL, path)?;
     let workload = Workload::parse(workload_raw).ok_or_else(|| {
       Error::Input(format!(
         "ycsb baseline {} unknown workload `{workload_raw}`",
         path.display()
       ))
     })?;
-    let thread_cnt = req_u32(tidb, "thread_cnt", path)?;
+    let thread_cnt = req_u32(tidb, "thread_cnt", BASELINE_LABEL, path)?;
     let output_path = tidb
       .get("output_path")
       .and_then(JsonValueTrait::as_str)
@@ -112,52 +115,18 @@ pub fn load_tidb_baseline(path: &Path) -> Result<YcsbTiDbBaseline> {
 
 fn parse_op(obj: &Value, path: &Path) -> Result<OpLatency> {
   Ok(OpLatency {
-    op: req_str(obj, "op", path)?.to_owned(),
-    takes_s: req_f64(obj, "takes_s", path)?,
-    count: req_u64(obj, "count", path)?,
-    ops: req_f64(obj, "ops", path)?,
-    avg_us: req_f64(obj, "avg_us", path)?,
-    min_us: req_f64(obj, "min_us", path)?,
-    max_us: req_f64(obj, "max_us", path)?,
-    p50_us: req_f64(obj, "p50_us", path)?,
-    p90_us: req_f64(obj, "p90_us", path)?,
-    p95_us: req_f64(obj, "p95_us", path)?,
-    p99_us: req_f64(obj, "p99_us", path)?,
-    p999_us: req_f64(obj, "p999_us", path)?,
-    p9999_us: req_f64(obj, "p9999_us", path)?,
+    op: req_str(obj, "op", BASELINE_LABEL, path)?.to_owned(),
+    takes_s: req_f64(obj, "takes_s", BASELINE_LABEL, path)?,
+    count: req_u64(obj, "count", BASELINE_LABEL, path)?,
+    ops: req_f64(obj, "ops", BASELINE_LABEL, path)?,
+    avg_us: req_f64(obj, "avg_us", BASELINE_LABEL, path)?,
+    min_us: req_f64(obj, "min_us", BASELINE_LABEL, path)?,
+    max_us: req_f64(obj, "max_us", BASELINE_LABEL, path)?,
+    p50_us: req_f64(obj, "p50_us", BASELINE_LABEL, path)?,
+    p90_us: req_f64(obj, "p90_us", BASELINE_LABEL, path)?,
+    p95_us: req_f64(obj, "p95_us", BASELINE_LABEL, path)?,
+    p99_us: req_f64(obj, "p99_us", BASELINE_LABEL, path)?,
+    p999_us: req_f64(obj, "p999_us", BASELINE_LABEL, path)?,
+    p9999_us: req_f64(obj, "p9999_us", BASELINE_LABEL, path)?,
   })
-}
-
-fn req_str<'a>(obj: &'a Value, key: &str, path: &Path) -> Result<&'a str> {
-  obj
-    .get(key)
-    .and_then(JsonValueTrait::as_str)
-    .ok_or_else(|| Error::Input(format!("ycsb baseline {} lacks {key}", path.display())))
-}
-
-fn req_u64(obj: &Value, key: &str, path: &Path) -> Result<u64> {
-  obj
-    .get(key)
-    .and_then(JsonValueTrait::as_u64)
-    .ok_or_else(|| Error::Input(format!("ycsb baseline {} lacks {key}", path.display())))
-}
-
-fn req_u32(obj: &Value, key: &str, path: &Path) -> Result<u32> {
-  let raw = req_u64(obj, key, path)?;
-  u32::try_from(raw)
-    .map_err(|err| Error::Input(format!("ycsb baseline {} {key}: {err}", path.display())))
-}
-
-fn req_f64(obj: &Value, key: &str, path: &Path) -> Result<f64> {
-  let val = obj
-    .get(key)
-    .and_then(JsonValueTrait::as_f64)
-    .ok_or_else(|| Error::Input(format!("ycsb baseline {} lacks {key}", path.display())))?;
-  if !val.is_finite() || val < 0.0 {
-    return Err(Error::Input(format!(
-      "ycsb baseline {} invalid {key}: {val}",
-      path.display()
-    )));
-  }
-  Ok(val)
 }

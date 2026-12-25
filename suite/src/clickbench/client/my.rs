@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Largest payload one MySQL protocol frame carries; longer packets are split.
-const MYSQL_PAYLOAD_MAX: usize = 0x00FF_FFFF;
+pub const MYSQL_PAYLOAD_MAX: usize = 0x00FF_FFFF;
 
 /// Maximum packet size advertised in the handshake response.
 const MAX_PACKET_SIZE: u32 = 64 << 20;
@@ -241,14 +241,37 @@ impl MyClient {
   /// shorter frame arrives; the last sequence number is the one the next write
   /// must follow.
   fn read_packet(&mut self) -> Result<(u8, Vec<u8>)> {
+    Self::read_packet_from(&mut self.stream)
+  }
+
+  /// Reads one logical packet from `reader` and returns `(last_seq, payload)`.
+  ///
+  /// A full frame announces a continuation, so the payload is assembled until a
+  /// shorter frame arrives; the last sequence number is the one the next write
+  /// must follow.
+  ///
+  /// # Errors
+  ///
+  /// Returns an I/O failure or [`Error::Wire`] if the assembled payload length
+  /// overflows or exceeds [`proto::MAX_FRAME_LEN`].
+  pub fn read_packet_from(reader: &mut impl Read) -> Result<(u8, Vec<u8>)> {
     let mut payload = Vec::new();
     loop {
       let mut head = [0_u8; 4];
-      self.stream.read_exact(&mut head)?;
+      reader.read_exact(&mut head)?;
       let len = usize::from(head[0]) | (usize::from(head[1]) << 8) | (usize::from(head[2]) << 16);
       let start = payload.len();
-      payload.resize(start.saturating_add(len), 0);
-      self.stream.read_exact(&mut payload[start..])?;
+      let next_len = start
+        .checked_add(len)
+        .ok_or_else(|| Error::Wire(String::from("MySQL packet length overflow")))?;
+      if next_len > proto::MAX_FRAME_LEN {
+        return Err(Error::Wire(format!(
+          "MySQL packet of {next_len} bytes exceeds the {} byte limit",
+          proto::MAX_FRAME_LEN
+        )));
+      }
+      payload.resize(next_len, 0);
+      reader.read_exact(&mut payload[start..])?;
       if len < MYSQL_PAYLOAD_MAX {
         return Ok((head[3], payload));
       }

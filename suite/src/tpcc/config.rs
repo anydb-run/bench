@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
   error::{Error, Result},
+  proc_util::{GO_TPC_PKG, build_go_arg_li},
   target::Target,
 };
 
@@ -586,12 +587,5 @@ fn output_file_name(target: Target, warehouse_cnt: u32, phase: Phase, thread_cnt
 /// Builds the `go build` argument list compiling `src_dir` into `out_bin`.
 #[must_use]
 pub fn build_go_tpc_arg_li(src_dir: &Path, out_bin: &Path) -> Vec<String> {
-  vec![
-    String::from("build"),
-    String::from("-C"),
-    src_dir.to_string_lossy().into_owned(),
-    String::from("-o"),
-    out_bin.to_string_lossy().into_owned(),
-    String::from("./cmd/go-tpc"),
-  ]
+  build_go_arg_li(src_dir, out_bin, GO_TPC_PKG)
 }

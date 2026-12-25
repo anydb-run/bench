@@ -2,13 +2,14 @@
 
 use std::{
   fmt::Write,
+  path::Path,
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use sonic_rs::{Array, Object, Value, to_string_pretty};
+use sonic_rs::{Array, JsonValueTrait, Object, Value, to_string_pretty};
 use zmij::Buffer as FloatBuffer;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// One measured metric.
 #[derive(Debug, Clone)]
@@ -154,6 +155,49 @@ pub(crate) fn fmt_geomean_x(value: Option<f64>) -> String {
 /// Formats an optional float into a stack buffer, or `n/a` when absent.
 pub(crate) fn fmt_opt(fmt: &mut FloatBuffer, value: Option<f64>) -> &str {
   value.map_or("n/a", |value| fmt.format(value))
+}
+
+/// Extracts a required string field from a JSON object.
+pub(crate) fn req_str<'a>(obj: &'a Value, key: &str, label: &str, path: &Path) -> Result<&'a str> {
+  obj
+    .get(key)
+    .and_then(JsonValueTrait::as_str)
+    .ok_or_else(|| Error::Input(format!("{label} {} lacks {key}", path.display())))
+}
+
+/// Extracts a required unsigned 64-bit integer field from a JSON object.
+pub(crate) fn req_u64(obj: &Value, key: &str, label: &str, path: &Path) -> Result<u64> {
+  obj
+    .get(key)
+    .and_then(JsonValueTrait::as_u64)
+    .ok_or_else(|| Error::Input(format!("{label} {} lacks {key}", path.display())))
+}
+
+/// Extracts a required unsigned 32-bit integer field from a JSON object.
+pub(crate) fn req_u32(obj: &Value, key: &str, label: &str, path: &Path) -> Result<u32> {
+  let raw = req_u64(obj, key, label, path)?;
+  u32::try_from(raw).map_err(|err| Error::Input(format!("{label} {} {key}: {err}", path.display())))
+}
+
+/// Extracts a required unsigned 8-bit integer field from a JSON object.
+pub(crate) fn req_u8(obj: &Value, key: &str, label: &str, path: &Path) -> Result<u8> {
+  let raw = req_u64(obj, key, label, path)?;
+  u8::try_from(raw).map_err(|err| Error::Input(format!("{label} {} {key}: {err}", path.display())))
+}
+
+/// Extracts a required finite non-negative float field from a JSON object.
+pub(crate) fn req_f64(obj: &Value, key: &str, label: &str, path: &Path) -> Result<f64> {
+  let val = obj
+    .get(key)
+    .and_then(JsonValueTrait::as_f64)
+    .ok_or_else(|| Error::Input(format!("{label} {} lacks {key}", path.display())))?;
+  if !val.is_finite() || val < 0.0 {
+    return Err(Error::Input(format!(
+      "{label} {} invalid {key}: {val}",
+      path.display()
+    )));
+  }
+  Ok(val)
 }
 
 /// Builds the JSON array of assertions.

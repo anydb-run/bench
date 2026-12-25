@@ -6,8 +6,11 @@ use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
 use crate::{
   error::{Error, Result},
+  report::{req_f64, req_u8, req_u32},
   tpch::measure::{TpchMeasurement, TpchOp},
 };
+
+const BASELINE_LABEL: &str = "tpch baseline";
 
 /// Reference TiDB measurements loaded from a prior paired TPC-H JSON report.
 #[derive(Debug, Clone)]
@@ -32,8 +35,8 @@ pub fn load_tidb_baseline(path: &Path) -> Result<TpchTiDbBaseline> {
     .map_err(|err| Error::Input(format!("read tpch baseline {}: {err}", path.display())))?;
   let root: Value = from_str(&text)
     .map_err(|err| Error::Input(format!("parse tpch baseline {}: {err}", path.display())))?;
-  let scale_factor = req_u32(&root, "scale_factor", path)?;
-  let warm_repeat_cnt = req_u32(&root, "warm_repeat_cnt", path)?;
+  let scale_factor = req_u32(&root, "scale_factor", BASELINE_LABEL, path)?;
+  let warm_repeat_cnt = req_u32(&root, "warm_repeat_cnt", BASELINE_LABEL, path)?;
   let row_li = root
     .get("row_li")
     .and_then(JsonContainerTrait::as_array)
@@ -41,9 +44,9 @@ pub fn load_tidb_baseline(path: &Path) -> Result<TpchTiDbBaseline> {
   let mut cold = TpchMeasurement::default();
   let mut warm = TpchMeasurement::default();
   for row in row_li {
-    let idx = req_u8(row, "query_index", path)?;
-    let cold_ms = req_f64(row, "tidb_cold_ms", path)?;
-    let warm_ms = req_f64(row, "tidb_warm_ms", path)?;
+    let idx = req_u8(row, "query_index", BASELINE_LABEL, path)?;
+    let cold_ms = req_f64(row, "tidb_cold_ms", BASELINE_LABEL, path)?;
+    let warm_ms = req_f64(row, "tidb_warm_ms", BASELINE_LABEL, path)?;
     cold.insert_op(TpchOp {
       query_index: idx,
       avg_s: cold_ms / 1_000.0,
@@ -65,36 +68,4 @@ pub fn load_tidb_baseline(path: &Path) -> Result<TpchTiDbBaseline> {
     cold,
     warm,
   })
-}
-
-fn req_u32(obj: &Value, key: &str, path: &Path) -> Result<u32> {
-  let raw = obj
-    .get(key)
-    .and_then(JsonValueTrait::as_u64)
-    .ok_or_else(|| Error::Input(format!("tpch baseline {} lacks {key}", path.display())))?;
-  u32::try_from(raw)
-    .map_err(|err| Error::Input(format!("tpch baseline {} {key}: {err}", path.display())))
-}
-
-fn req_u8(obj: &Value, key: &str, path: &Path) -> Result<u8> {
-  let raw = obj
-    .get(key)
-    .and_then(JsonValueTrait::as_u64)
-    .ok_or_else(|| Error::Input(format!("tpch baseline {} lacks {key}", path.display())))?;
-  u8::try_from(raw)
-    .map_err(|err| Error::Input(format!("tpch baseline {} {key}: {err}", path.display())))
-}
-
-fn req_f64(obj: &Value, key: &str, path: &Path) -> Result<f64> {
-  let val = obj
-    .get(key)
-    .and_then(JsonValueTrait::as_f64)
-    .ok_or_else(|| Error::Input(format!("tpch baseline {} lacks {key}", path.display())))?;
-  if !val.is_finite() || val < 0.0 {
-    return Err(Error::Input(format!(
-      "tpch baseline {} invalid {key}: {val}",
-      path.display()
-    )));
-  }
-  Ok(val)
 }

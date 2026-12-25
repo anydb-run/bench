@@ -33,10 +33,10 @@ use std::{
 
 use anydb_bench::{
   env_check::EnvInfo,
-  proc_util,
+  proc_util::{self, GO_YCSB_PKG},
   ycsb::{
     Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir,
-    YcsbReport, build_go_ycsb_arg_li, load_tidb_baseline,
+    YcsbReport, load_tidb_baseline,
   },
 };
 use cli::{Cli, CliAction, FlameMode, ServerCmd, ServerProc, parse_cli};
@@ -181,38 +181,6 @@ fn validate_input(plan: &Plan) -> Result<(), String> {
     }
   }
   Ok(())
-}
-
-/// Compiles `go-ycsb` from `src_dir` into `out_bin`.
-async fn build_go_ycsb(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
-  let abs_out = proc_util::absolute_path(out_bin)?;
-  if let Some(parent) = abs_out.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  let arg_li = build_go_ycsb_arg_li(src_dir, &abs_out);
-  progress(&format!(
-    "building {} -> {}",
-    src_dir.display(),
-    abs_out.display()
-  ));
-  let pid = spawn(
-    rt,
-    Path::new("go"),
-    &arg_li,
-    StdioMode::Inherit,
-    StdioMode::Inherit,
-  )?;
-  match wait_proc_exit(pid).await {
-    Ok(ProcExitStatus::Exited(0)) => {
-      progress(&format!("built {}", abs_out.display()));
-      Ok(())
-    }
-    Ok(ProcExitStatus::Exited(code)) => Err(format!("go build exited with {code}")),
-    Ok(ProcExitStatus::Signaled(signal)) => Err(format!("go build killed by signal {signal}")),
-    Err(err) => Err(format!("go build wait: {err}")),
-  }
 }
 
 /// Spawns one child through the shared `hio` process contract.
@@ -406,7 +374,13 @@ fn real_main() -> Result<(), String> {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(build_go_ycsb(&rt, &src_dir, &out_bin))
+      rt.block_on(proc_util::build_go_bin(
+        &rt,
+        &src_dir,
+        &out_bin,
+        GO_YCSB_PKG,
+        Some("ycsb"),
+      ))
     }
     CliAction::Run(cli) => {
       let rt = RuntimeBuilder::new()

@@ -16,9 +16,8 @@
 mod cli;
 
 use std::{
-  env, fs,
+  env,
   io::{self, BufWriter, Write},
-  path::Path,
   process::ExitCode,
   time::Duration,
 };
@@ -26,22 +25,18 @@ use std::{
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig, Client, ClientCfg},
   env_check::EnvInfo,
-  proc_util::{self, ProcOutcome},
+  proc_util::{self, GO_TPC_PKG, ProcOutcome},
   report::geomean_positive,
   target::Target,
   tpcc::check::failure_line_li,
   tpch::{
     Phase as TpchPhase, TpchConfig, TpchInvocation, TpchMeasurement, TpchOp, TpchParam, TpchPlan,
-    TpchReport, TpchRun, build_go_tpc_arg_li, load_tidb_baseline, measure_q1,
+    TpchReport, TpchRun, load_tidb_baseline, measure_q1,
   },
   work_dir::WorkDir,
 };
 use cli::{CliAction, USAGE, parse_cli};
-use hio::{
-  Runtime, RuntimeBuilder,
-  proc::StdioMode,
-  watch::{ProcExitStatus, wait_proc_exit},
-};
+use hio::{Runtime, RuntimeBuilder};
 
 /// Timeout of the TPC-H compatibility shim connection.
 const SHIM_TIMEOUT_S: u64 = 600;
@@ -67,40 +62,6 @@ enum Report {
 
 fn progress(message: &str) {
   proc_util::progress(None, message);
-}
-
-async fn build_go_tpc(rt: &Runtime, src_dir: &Path, out_bin: &Path) -> Result<(), String> {
-  let abs_out = proc_util::absolute_path(out_bin)?;
-  if let Some(parent) = abs_out.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  let arg_li = build_go_tpc_arg_li(src_dir, &abs_out);
-  progress(&format!(
-    "building {} -> {}",
-    src_dir.display(),
-    abs_out.display()
-  ));
-  let pid = proc_util::spawn(
-    rt,
-    Path::new("go"),
-    &arg_li,
-    StdioMode::Inherit,
-    StdioMode::Inherit,
-    &[],
-  )?;
-  match wait_proc_exit(pid)
-    .await
-    .map_err(|err| format!("go build: {err}"))?
-  {
-    ProcExitStatus::Exited(0) => {
-      progress(&format!("built {}", abs_out.display()));
-      Ok(())
-    }
-    ProcExitStatus::Exited(code) => Err(format!("go build exited with {code}")),
-    ProcExitStatus::Signaled(signal) => Err(format!("go build killed by signal {signal}")),
-  }
 }
 
 fn require_clean(outcome: &ProcOutcome, inv: &TpchInvocation) -> Result<(), String> {
@@ -454,7 +415,9 @@ fn real_main() -> Result<(), String> {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      return rt.block_on(build_go_tpc(&rt, &src_dir, &out_bin));
+      return rt.block_on(proc_util::build_go_bin(
+        &rt, &src_dir, &out_bin, GO_TPC_PKG, None,
+      ));
     }
     CliAction::Run(cli) => *cli,
   };

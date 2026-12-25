@@ -13,11 +13,11 @@ use anydb_bench::{
     self, ClickBenchConfig, ClickBenchSample, ColumnDesc, DIAG_ROW_CNT, QueryOut, ResultDiag,
     checksum::{Checksum, canonical_cell, canonical_cell_display},
     client::{my_type_name, pg_type_name, proto},
+    measure::WarmSummary,
     query::{HIGHLIGHT_LI, QUERY_CNT, catalog, query},
     report::ClickBenchReport,
     schema::{self, COLUMN_CNT, COLUMN_KIND_LI, ColumnKind},
   },
-  hist::LatSummary,
   target::Target,
   tpch::{
     self, Phase, QUERY_CNT as TPCH_QUERY_CNT, QUERY_LI, TpchConfig, TpchMeasurement, TpchOp,
@@ -42,13 +42,11 @@ fn clickbench_sample(
     query_index,
     highlight,
     cold_us,
-    warm: LatSummary {
+    warm: WarmSummary {
       count: 1,
-      mean_us: p50_us,
       p50_us,
       p95_us: p50_us,
       p99_us: p50_us * 2.0,
-      max_us: p50_us * 2.0,
     },
     row_cnt,
     checksum,

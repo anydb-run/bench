@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub use crate::tpcc::config::{DEFAULT_GO_TPC, DEFAULT_GO_TPC_SRC};
+pub use crate::tpcc::config::{DEFAULT_GO_TPC, DEFAULT_GO_TPC_SRC, build_go_tpc_arg_li};
 use crate::{
   error::{Error, Result},
   target::Target,
@@ -563,17 +563,4 @@ const fn driver(target: Target) -> &'static str {
 fn push_pair(arg_li: &mut Vec<String>, flag: &str, value: &str) {
   arg_li.push(String::from(flag));
   arg_li.push(String::from(value));
-}
-
-/// Builds the `go build` argument list compiling `src_dir` into `out_bin`.
-#[must_use]
-pub fn build_go_tpc_arg_li(src_dir: &Path, out_bin: &Path) -> Vec<String> {
-  vec![
-    String::from("build"),
-    String::from("-C"),
-    src_dir.to_string_lossy().into_owned(),
-    String::from("-o"),
-    out_bin.to_string_lossy().into_owned(),
-    String::from("./cmd/go-tpc"),
-  ]
 }

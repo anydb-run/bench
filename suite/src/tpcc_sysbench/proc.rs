@@ -1,23 +1,15 @@
 //! Child-process lifecycle shared by the build steps and every measured run.
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
-pub(crate) use anydb_bench::proc_util::{ProcOutcome, absolute_path};
+pub(crate) use anydb_bench::proc_util::ProcOutcome;
 use anydb_bench::{proc_util, target::Target};
-use hio::{
-  Runtime,
-  proc::StdioMode,
-  time::timeout,
-  watch::{ProcExitStatus, wait_proc_exit},
-};
+use hio::Runtime;
 
 use super::{
   cli::{Cli, ServerCmd},
   report::progress,
 };
-
-/// Grace period after a build command.
-const BUILD_TIMEOUT: Duration = Duration::from_secs(3_600);
 
 /// One child process owned by the runner.
 pub(crate) struct ServerProc {
@@ -68,32 +60,4 @@ pub(crate) async fn server_stop(rt: &Runtime, server_li: &[ServerProc]) {
   }
   let pid_li: Vec<u32> = server_li.iter().map(|server| server.pid).collect();
   proc_util::stop_pid_li(rt, &pid_li, |msg| progress(&msg)).await;
-}
-
-/// Runs one build command and requires a clean exit.
-pub(crate) async fn run_build(
-  rt: &Runtime,
-  program: &Path,
-  arg_li: &[String],
-  env_li: &[(String, String)],
-) -> Result<(), String> {
-  let pid = proc_util::spawn(
-    rt,
-    program,
-    arg_li,
-    StdioMode::Inherit,
-    StdioMode::Inherit,
-    env_li,
-  )?;
-  match timeout(BUILD_TIMEOUT, wait_proc_exit(pid)).await {
-    Ok(Ok(ProcExitStatus::Exited(0))) => Ok(()),
-    Ok(Ok(ProcExitStatus::Exited(code))) => {
-      Err(format!("{} exited with {code}", program.display()))
-    }
-    Ok(Ok(ProcExitStatus::Signaled(signal))) => {
-      Err(format!("{} killed by signal {signal}", program.display()))
-    }
-    Ok(Err(err)) => Err(format!("{} wait: {err}", program.display())),
-    Err(_) => Err(format!("{} did not finish", program.display())),
-  }
 }

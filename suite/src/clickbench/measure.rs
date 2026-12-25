@@ -9,6 +9,30 @@ use crate::{
   target::Target,
 };
 
+/// Warm latency percentiles persisted and consumed by `ClickBench` reports.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WarmSummary {
+  /// Recorded warm sample count.
+  pub count: u64,
+  /// Median in microseconds.
+  pub p50_us: f64,
+  /// 95th percentile in microseconds.
+  pub p95_us: f64,
+  /// 99th percentile in microseconds.
+  pub p99_us: f64,
+}
+
+impl From<LatSummary> for WarmSummary {
+  fn from(summary: LatSummary) -> Self {
+    Self {
+      count: summary.count,
+      p50_us: summary.p50_us,
+      p95_us: summary.p95_us,
+      p99_us: summary.p99_us,
+    }
+  }
+}
+
 /// One measured query on one target.
 #[derive(Debug, Clone)]
 pub struct ClickBenchSample {
@@ -20,8 +44,8 @@ pub struct ClickBenchSample {
   pub highlight: bool,
   /// First execution after seeding, in microseconds.
   pub cold_us: f64,
-  /// Warm repetition summary in microseconds.
-  pub warm: LatSummary,
+  /// Warm repetition percentile summary in microseconds.
+  pub warm: WarmSummary,
   /// Rows returned by the first execution.
   pub row_cnt: u64,
   /// Order-independent checksum of the first execution.
@@ -63,7 +87,7 @@ pub fn measure_query(
     query_index: query.index,
     highlight: query.highlight,
     cold_us,
-    warm: hist.summary(),
+    warm: WarmSummary::from(hist.summary()),
     row_cnt,
     checksum,
     result,

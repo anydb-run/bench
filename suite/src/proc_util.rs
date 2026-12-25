@@ -25,6 +25,12 @@ const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 /// Grace period between `SIGTERM` and `SIGKILL` on a child.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Grace period after a build command.
+pub const BUILD_TIMEOUT: Duration = Duration::from_secs(3_600);
+/// Default Go package path for `go-tpc`.
+pub const GO_TPC_PKG: &str = "./cmd/go-tpc";
+/// Default Go package path for `go-ycsb`.
+pub const GO_YCSB_PKG: &str = "./cmd/go-ycsb";
 /// Shell wrapper that captures both standard streams of one child.
 const CAPTURE_SCRIPT: &str = "out=$1; shift; exec \"$@\" >\"$out\" 2>&1";
 
@@ -275,4 +281,102 @@ pub async fn stop_pid_li(rt: &Runtime, pid_li: &[u32], mut warn: impl FnMut(Stri
       }
     }
   }
+}
+
+/// Builds the `go build` argument list compiling `pkg` in `src_dir` into `out_bin`.
+#[must_use]
+pub fn build_go_arg_li(src_dir: &Path, out_bin: &Path, pkg: &str) -> Vec<String> {
+  vec![
+    String::from("build"),
+    String::from("-C"),
+    src_dir.to_string_lossy().into_owned(),
+    String::from("-o"),
+    out_bin.to_string_lossy().into_owned(),
+    String::from(pkg),
+  ]
+}
+
+/// Runs one build command with an explicit timeout and terminates it on expiry.
+///
+/// # Errors
+///
+/// Returns an error if spawning, waiting, or clean exit fails, or if
+/// `build_timeout` elapses before completion.
+pub async fn run_build_with_timeout(
+  rt: &Runtime,
+  program: &Path,
+  arg_li: &[String],
+  env_li: &[(String, String)],
+  build_timeout: Duration,
+) -> Result<(), String> {
+  let pid = spawn(
+    rt,
+    program,
+    arg_li,
+    StdioMode::Inherit,
+    StdioMode::Inherit,
+    env_li,
+  )?;
+  match timeout(build_timeout, wait_proc_exit(pid)).await {
+    Ok(Ok(ProcExitStatus::Exited(0))) => Ok(()),
+    Ok(Ok(ProcExitStatus::Exited(code))) => {
+      Err(format!("{} exited with {code}", program.display()))
+    }
+    Ok(Ok(ProcExitStatus::Signaled(signal))) => {
+      Err(format!("{} killed by signal {signal}", program.display()))
+    }
+    Ok(Err(err)) => Err(format!("{} wait: {err}", program.display())),
+    Err(_) => {
+      stop_pid_li(rt, &[pid], |msg| progress(None, &msg)).await;
+      Err(format!(
+        "{} did not finish within {build_timeout:?}",
+        program.display()
+      ))
+    }
+  }
+}
+
+/// Runs one build command with `BUILD_TIMEOUT` protection and requires a clean exit.
+///
+/// # Errors
+///
+/// Returns an error if spawning, waiting, or clean exit fails, or if
+/// `BUILD_TIMEOUT` elapses before completion.
+pub async fn run_build(
+  rt: &Runtime,
+  program: &Path,
+  arg_li: &[String],
+  env_li: &[(String, String)],
+) -> Result<(), String> {
+  run_build_with_timeout(rt, program, arg_li, env_li, BUILD_TIMEOUT).await
+}
+
+/// Resolves `out_bin`, creates its parent directory, and builds Go package `pkg`
+/// from `src_dir` with `BUILD_TIMEOUT` protection.
+///
+/// # Errors
+///
+/// Returns an error when resolving `out_bin`, creating its parent directory,
+/// or running `go build` fails.
+pub async fn build_go_bin(
+  rt: &Runtime,
+  src_dir: &Path,
+  out_bin: &Path,
+  pkg: &str,
+  prefix: Option<&str>,
+) -> Result<(), String> {
+  let abs_out = absolute_path(out_bin)?;
+  if let Some(parent) = abs_out.parent()
+    && !parent.as_os_str().is_empty()
+  {
+    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
+  }
+  let arg_li = build_go_arg_li(src_dir, &abs_out, pkg);
+  progress(
+    prefix,
+    &format!("building {} -> {}", src_dir.display(), abs_out.display()),
+  );
+  run_build(rt, Path::new("go"), &arg_li, &[]).await?;
+  progress(prefix, &format!("built {}", abs_out.display()));
+  Ok(())
 }

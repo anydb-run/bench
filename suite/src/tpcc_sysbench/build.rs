@@ -1,14 +1,14 @@
 //! Toolchain build steps for `go-tpc` and `sysbench`.
 
-use std::{fs, path::Path};
+use std::path::Path;
 
-use anydb_bench::{sysbench::DEFAULT_SYSBENCH_SRC, tpcc::build_go_tpc_arg_li};
+use anydb_bench::{
+  proc_util::{GO_TPC_PKG, absolute_path, build_go_bin, run_build},
+  sysbench::DEFAULT_SYSBENCH_SRC,
+};
 use hio::Runtime;
 
-use super::{
-  proc::{absolute_path, run_build},
-  report::progress,
-};
+use super::report::progress;
 
 /// Compiles `go-tpc` from `src_dir` into `out_bin`.
 pub(crate) async fn build_go_tpc(
@@ -16,21 +16,7 @@ pub(crate) async fn build_go_tpc(
   src_dir: &Path,
   out_bin: &Path,
 ) -> Result<(), String> {
-  let abs_out = absolute_path(out_bin)?;
-  if let Some(parent) = abs_out.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).map_err(|err| format!("mkdir {}: {err}", parent.display()))?;
-  }
-  let arg_li = build_go_tpc_arg_li(src_dir, &abs_out);
-  progress(&format!(
-    "building {} -> {}",
-    src_dir.display(),
-    abs_out.display()
-  ));
-  run_build(rt, Path::new("go"), &arg_li, &[]).await?;
-  progress(&format!("built {}", abs_out.display()));
-  Ok(())
+  build_go_bin(rt, src_dir, out_bin, GO_TPC_PKG, Some("tpcc-sysbench")).await
 }
 
 /// Builds `sysbench` into `out_bin` through the repository build script.

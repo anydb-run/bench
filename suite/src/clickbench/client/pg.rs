@@ -19,10 +19,6 @@ use crate::{
   proc_util,
 };
 
-/// Largest accepted backend frame, keeping a corrupt length from exhausting
-/// the harness process.
-const MAX_FRAME_LEN: usize = 256 << 20;
-
 /// One authenticated PostgreSQL connection.
 #[derive(Debug)]
 pub struct PgClient {
@@ -287,7 +283,7 @@ impl PgClient {
       )));
     }
     let len = usize::try_from(len).map_err(|err| Error::Wire(format!("frame length: {err}")))?;
-    if len - 4 > MAX_FRAME_LEN {
+    if len - 4 > proto::MAX_FRAME_LEN {
       return Err(Error::Wire(format!(
         "PostgreSQL frame of {} bytes exceeds the limit",
         len - 4
