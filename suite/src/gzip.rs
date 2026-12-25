@@ -189,7 +189,7 @@ pub fn run(report: &mut BenchReport, _scale: Scale) -> Result<GzipOut> {
     String::new(),
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "none",
     metric: "copr_wire_byte",
@@ -198,7 +198,7 @@ pub fn run(report: &mut BenchReport, _scale: Scale) -> Result<GzipOut> {
     baseline: copr_none.byte_cnt as f64,
     note: "baseline",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "gzip_level_2",
     metric: "copr_wire_byte",

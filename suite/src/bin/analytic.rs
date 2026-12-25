@@ -18,7 +18,6 @@ mod cli;
 use std::{
   env, fs,
   io::{self, BufWriter, Write},
-  net::{TcpStream, ToSocketAddrs},
   path::Path,
   process::ExitCode,
   time::Duration,
@@ -558,20 +557,9 @@ fn real_main() -> Result<(), String> {
 }
 
 fn validate_endpoint(host: &str, port: u16) -> Result<(), String> {
-  let address_li = (host, port)
-    .to_socket_addrs()
-    .map_err(|err| format!("resolve {host}:{port}: {err}"))?;
-  let mut last_error = None;
-  for address in address_li {
-    match TcpStream::connect_timeout(&address, Duration::from_millis(500)) {
-      Ok(_) => return Ok(()),
-      Err(error) => last_error = Some(error),
-    }
-  }
-  Err(format!(
-    "{host}:{port} is not reachable: {}",
-    last_error.map_or_else(|| String::from("no address"), |err| err.to_string())
-  ))
+  proc_util::connect_tcp(host, port, Duration::from_millis(500))
+    .map(|_| ())
+    .map_err(|err| format!("{host}:{port} is not reachable: {err}"))
 }
 
 fn main() -> ExitCode {

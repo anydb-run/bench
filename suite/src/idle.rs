@@ -612,7 +612,7 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
     "sizeof(anydb_pg_server::PgIdleSession)",
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "metering_off",
     metric: "elapsed_ns",
@@ -621,7 +621,7 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
     baseline: meter_off.as_nanos() as f64,
     note: "baseline over the tuple encode hot path",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "metering_on",
     metric: "elapsed_ns",

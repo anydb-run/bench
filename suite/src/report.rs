@@ -307,14 +307,6 @@ impl BenchReport {
     self.push_ablation_row(spec, false);
   }
 
-  /// Appends one ablation row and records its ratio against the baseline.
-  ///
-  /// Defaults to `baseline == false`; callers publishing an explicit baseline
-  /// row should use [`Self::push_ablation_baseline`].
-  pub fn push_ablation(&mut self, spec: AblationSpec<'_>) {
-    self.push_ablation_variant(spec);
-  }
-
   /// Whether every assertion passed.
   #[must_use]
   pub fn passed(&self) -> bool {

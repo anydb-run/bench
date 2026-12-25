@@ -249,7 +249,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<OrgOut> {
     String::new(),
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "full_directory",
     metric: "lookup_p99_us",
@@ -258,7 +258,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<OrgOut> {
     baseline: lookup.p99_us,
     note: "unbounded name table",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "bounded_cache",
     metric: "lookup_p99_us",

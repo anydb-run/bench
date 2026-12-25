@@ -3,14 +3,77 @@
 use std::error::Error;
 
 use anydb_bench::{
-  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, isolation, oltp, org,
+  BenchReport, Scale, batch, billing, cdc, datatype, gzip, htap, idle, isolation, oltp, org,
 };
 use hio::MockRuntime;
+use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, from_str};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn report() -> BenchReport {
   BenchReport::new("dimension test", "smoke", false)
+}
+
+fn assert_ablation_baselines(
+  report: &BenchReport,
+  expected_baselines: &[(&str, &str)],
+  expected_variants: &[(&str, &str)],
+) -> TestResult {
+  assert_eq!(
+    report.ablation_li.len(),
+    expected_baselines.len() + expected_variants.len(),
+    "unexpected ablation row count in {:?}",
+    report.ablation_li
+  );
+  for &(variant, metric) in expected_baselines {
+    let row = report
+      .ablation_li
+      .iter()
+      .find(|row| row.variant == variant && row.metric == metric)
+      .unwrap_or_else(|| panic!("missing baseline row ({variant}, {metric})"));
+    assert!(
+      row.baseline,
+      "baseline row ({variant}, {metric}) must mark baseline == true"
+    );
+  }
+  for &(variant, metric) in expected_variants {
+    let row = report
+      .ablation_li
+      .iter()
+      .find(|row| row.variant == variant && row.metric == metric)
+      .unwrap_or_else(|| panic!("missing variant row ({variant}, {metric})"));
+    assert!(
+      !row.baseline,
+      "variant row ({variant}, {metric}) must mark baseline == false"
+    );
+  }
+
+  let json = report.to_json()?;
+  let parsed: Value = from_str(&json)?;
+  let json_rows = parsed["ablation_li"]
+    .as_array()
+    .expect("ablation_li JSON array");
+  assert_eq!(json_rows.len(), report.ablation_li.len());
+  for (row, json_row) in report.ablation_li.iter().zip(json_rows.iter()) {
+    assert_eq!(
+      json_row["variant"].as_str(),
+      Some(row.variant),
+      "JSON variant mismatch"
+    );
+    assert_eq!(
+      json_row["metric"].as_str(),
+      Some(row.metric),
+      "JSON metric mismatch"
+    );
+    assert_eq!(
+      json_row["baseline"].as_bool(),
+      Some(row.baseline),
+      "JSON baseline flag mismatch for ({}, {})",
+      row.variant,
+      row.metric
+    );
+  }
+  Ok(())
 }
 
 #[test]
@@ -62,6 +125,11 @@ fn oltp_shape_is_measured() -> TestResult {
         .any(|check| check.name == "oltp_single_store_fences" && check.passed)
     );
     assert!(report.passed(), "{:?}", report.check_li);
+    assert_ablation_baselines(
+      &report,
+      &[("unary", "key_per_s")],
+      &[("coalesced", "key_per_s")],
+    )?;
     Ok::<(), Box<dyn Error>>(())
   })
 }
@@ -96,6 +164,11 @@ fn pipelined_batch_stays_under_the_heap_budget() -> TestResult {
     assert!(out.pipelined_peak_byte < batch::RSS_LIMIT_BYTE);
     assert!(out.buffered_peak_byte < batch::RSS_LIMIT_BYTE);
     assert!(report.passed(), "{:?}", report.check_li);
+    assert_ablation_baselines(
+      &report,
+      &[("pipelined", "row_per_s")],
+      &[("buffered_2pc", "row_per_s")],
+    )?;
     Ok::<(), Box<dyn Error>>(())
   })
 }
@@ -115,6 +188,17 @@ fn htap_pushdown_and_vector_ablation() -> TestResult {
     assert!(out.cache_hit);
     assert!(out.agg_on.p50_us <= out.agg_on.p99_us);
     assert!(report.passed(), "{:?}", report.check_li);
+    assert_ablation_baselines(
+      &report,
+      &[
+        ("pushdown_on", "agg_p50_us"),
+        ("vector_pushdown_on", "p50_us"),
+      ],
+      &[
+        ("pushdown_off", "agg_p50_us"),
+        ("vector_pushdown_off", "p50_us"),
+      ],
+    )?;
     Ok::<(), Box<dyn Error>>(())
   })
 }
@@ -131,6 +215,12 @@ fn org_directory_scales_with_a_bounded_cache() {
   assert!(out.cache_len <= scale.cache_cap);
   assert!(out.cache_slot_cnt <= scale.cache_cap);
   assert!(report.passed(), "{:?}", report.check_li);
+  assert_ablation_baselines(
+    &report,
+    &[("full_directory", "lookup_p99_us")],
+    &[("bounded_cache", "lookup_p99_us")],
+  )
+  .expect("org ablation baselines");
 }
 
 #[test]
@@ -177,6 +267,12 @@ fn billing_view_and_role_clamp_are_read_only() {
   assert!(out.role_col_cnt > 0);
   assert!(out.billing_col_cnt > 0);
   assert!(report.passed(), "{:?}", report.check_li);
+  assert_ablation_baselines(
+    &report,
+    &[("database_scoped", "role_projection_p50_us")],
+    &[("billing_projection", "p50_us")],
+  )
+  .expect("billing ablation baselines");
 }
 
 #[test]
@@ -188,6 +284,12 @@ fn compression_skips_small_frame_and_shrinks_large_one() {
   assert!(out.large_wire_byte < out.large_byte);
   assert!(out.large_ratio < 1.0);
   assert!(report.passed(), "{:?}", report.check_li);
+  assert_ablation_baselines(
+    &report,
+    &[("none", "copr_wire_byte")],
+    &[("gzip_level_2", "copr_wire_byte")],
+  )
+  .expect("gzip ablation baselines");
 }
 
 #[test]
@@ -199,4 +301,34 @@ fn datatype_codecs_and_ablations_pass_all_checks() {
   assert_eq!(out.jsonb_lookup_peak_byte, 0);
   assert_eq!(out.array_subscript_peak_byte, 0);
   assert!(report.passed(), "{:?}", report.check_li);
+  assert_ablation_baselines(
+    &report,
+    &[
+      ("numeric_bigdecimal_baseline", "arith_and_wire_ns"),
+      ("jsonb_raw_text_parse", "key_path_lookup_ns"),
+      ("array_vec_owned_datum", "int4_64_wire_decode_ns"),
+    ],
+    &[
+      ("numeric_small_inline", "arith_and_wire_ns"),
+      ("jsonb_indexed_binary", "key_path_lookup_ns"),
+      ("array_flat_packed", "int4_64_wire_decode_ns"),
+      ("array_flat_packed", "memory_footprint_byte"),
+      ("row_v2_partial_2col", "decode_ns"),
+      ("gin_expr_residual_elided_simple", "ns/candidate"),
+      ("gin_expr_residual_elided_auto", "ns/candidate"),
+    ],
+  )
+  .expect("datatype ablation baselines");
+}
+
+#[test]
+fn idle_metering_ablation_marks_baseline() -> TestResult {
+  let mut report = report();
+  let out = idle::run_no_reclaim(&mut report, Scale::smoke())?;
+  assert!(out.parked_cnt > 0);
+  assert_ablation_baselines(
+    &report,
+    &[("metering_off", "elapsed_ns")],
+    &[("metering_on", "elapsed_ns")],
+  )
 }

@@ -70,11 +70,23 @@ fn checksum_hex_round_trip_and_rejects_malformed() {
     Err(Error::Input(msg)) if msg.contains("row count")
   ));
 
-  // Large-integer boundary: i64::MAX must never collide with 2^63 / 2^63.0, and
-  // 2^53 must stay distinct from (2^53 + 1).0, while equivalent integer formats match.
+  // Large-integer and near-2^53 fractional boundaries: wide exact integers must not
+  // truncate to 10-digit floats, and non-integral floats must not round into integers.
   assert_ne!(
     canonical_cell(Some(b"9223372036854775807")),
     canonical_cell(Some(b"9223372036854775808"))
+  );
+  assert_ne!(
+    canonical_cell(Some(b"9223372036854775808")),
+    canonical_cell(Some(b"9223372036854775809"))
+  );
+  assert_ne!(
+    canonical_cell(Some(b"18446744073709551614")),
+    canonical_cell(Some(b"18446744073709551615"))
+  );
+  assert_ne!(
+    canonical_cell(Some(b"-9223372036854775809")),
+    canonical_cell(Some(b"-9223372036854775810"))
   );
   assert_ne!(
     canonical_cell(Some(b"9223372036854775807")),
@@ -84,12 +96,26 @@ fn checksum_hex_round_trip_and_rejects_malformed() {
     canonical_cell(Some(b"9007199254740992")),
     canonical_cell(Some(b"9007199254740993.0"))
   );
+  assert_ne!(
+    canonical_cell(Some(b"9007199254740992")),
+    canonical_cell(Some(b"9007199254740992.4"))
+  );
   assert_eq!(
     canonical_cell(Some(b"9223372036854775807")),
     canonical_cell(Some(b"9223372036854775807.0"))
   );
+  assert_eq!(
+    canonical_cell(Some(b"9223372036854775808")),
+    canonical_cell(Some(b"9223372036854775808.00"))
+  );
+  assert_eq!(
+    canonical_cell(Some(b"18446744073709551615")),
+    canonical_cell(Some(b"18446744073709551615.00"))
+  );
+  assert_eq!(canonical_cell(Some(b"0001")), canonical_cell(Some(b"1.0")));
   assert_eq!(canonical_cell(Some(b"1")), canonical_cell(Some(b"1.000")));
   assert_eq!(canonical_cell(Some(b"-0.0")), canonical_cell(Some(b"0")));
+  assert_eq!(canonical_cell(Some(b"+000.00")), canonical_cell(Some(b"0")));
 }
 
 #[test]

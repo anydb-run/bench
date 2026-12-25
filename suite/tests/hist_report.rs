@@ -53,7 +53,7 @@ fn open_loop_latency_counts_queueing_delay() -> TestResult {
 fn report_renders_markdown_and_parses_back_as_json() -> TestResult {
   let mut report = BenchReport::new("suite", "smoke", false);
   report.push("dim", "metric", 1.5, "us", "note");
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: "dim",
     variant: "variant",
     metric: "metric",

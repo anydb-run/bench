@@ -218,6 +218,23 @@ pub async fn run_capture(
   Ok(ProcOutcome { status, text })
 }
 
+/// Resolves `(host, port)` and connects the first reachable socket within `timeout`.
+///
+/// # Errors
+///
+/// Returns an I/O error when resolution fails, no address resolves, or every
+/// address fails to connect within `timeout`.
+pub fn connect_tcp(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+  let mut last_error = None;
+  for address in (host, port).to_socket_addrs()? {
+    match TcpStream::connect_timeout(&address, timeout) {
+      Ok(stream) => return Ok(stream),
+      Err(err) => last_error = Some(err),
+    }
+  }
+  Err(last_error.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address resolved")))
+}
+
 /// Waits until `host:port` accepts a TCP connection.
 ///
 /// # Errors
@@ -226,11 +243,7 @@ pub async fn run_capture(
 pub async fn wait_ready(host: &str, port: u16, pid: u32) -> Result<(), String> {
   let started = Instant::now();
   loop {
-    if (host, port).to_socket_addrs().is_ok_and(|addr_li| {
-      addr_li
-        .into_iter()
-        .any(|addr| TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok())
-    }) {
+    if connect_tcp(host, port, PROBE_TIMEOUT).is_ok() {
       return Ok(());
     }
     if started.elapsed() >= SERVER_READY_TIMEOUT {

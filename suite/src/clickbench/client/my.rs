@@ -6,8 +6,8 @@
 //! instead of sending a malformed scramble.
 
 use std::{
-  io::{self, Read, Write},
-  net::{Shutdown, TcpStream, ToSocketAddrs},
+  io::{Read, Write},
+  net::{Shutdown, TcpStream},
   time::Duration,
 };
 
@@ -20,6 +20,7 @@ use crate::{
     },
   },
   error::{Error, Result},
+  proc_util,
 };
 
 /// Largest payload one MySQL protocol frame carries; longer packets are split.
@@ -42,26 +43,12 @@ impl MyClient {
   ///
   /// Returns a network, protocol or authentication failure.
   pub fn connect(cfg: &ClientCfg) -> Result<Self> {
-    let address_li = (cfg.host.as_str(), cfg.port)
-      .to_socket_addrs()
-      .map_err(Error::Net)?;
-    let mut last_error = None;
-    let mut stream = None;
-    for address in address_li {
-      match TcpStream::connect_timeout(&address, Duration::from_secs(cfg.timeout_s)) {
-        Ok(connected) => {
-          stream = Some(connected);
-          break;
-        }
-        Err(error) => last_error = Some(error),
-      }
-    }
-    let stream = stream.ok_or_else(|| {
-      Error::Net(
-        last_error
-          .unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address resolved")),
-      )
-    })?;
+    let stream = proc_util::connect_tcp(
+      cfg.host.as_str(),
+      cfg.port,
+      Duration::from_secs(cfg.timeout_s),
+    )
+    .map_err(Error::Net)?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(cfg.timeout_s)))?;
     stream.set_write_timeout(Some(Duration::from_secs(cfg.timeout_s)))?;

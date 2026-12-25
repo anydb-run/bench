@@ -287,7 +287,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     String::new(),
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "pushdown_on",
     metric: "agg_p50_us",
@@ -296,7 +296,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     baseline: agg_on.p50_us,
     note: "baseline",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "pushdown_off",
     metric: "agg_p50_us",
@@ -305,7 +305,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     baseline: agg_on.p50_us,
     note: "full-row fold",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "vector_pushdown_on",
     metric: "p50_us",
@@ -314,7 +314,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     baseline: vector_on.p50_us,
     note: "baseline",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "vector_pushdown_off",
     metric: "p50_us",

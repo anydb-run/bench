@@ -47,7 +47,7 @@ pub(super) fn bench_numeric_ablation(report: &mut BenchReport, iter_cnt: usize) 
     Ok(start.elapsed().as_nanos() as f64 / iter_cnt as f64)
   })?;
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "numeric_small_inline",
     metric: "arith_and_wire_ns",
@@ -56,7 +56,7 @@ pub(super) fn bench_numeric_ablation(report: &mut BenchReport, iter_cnt: usize) 
     unit: "ns/op",
     note: "SqlDecimal::Small(i128) add+mul+binary vs BigDecimal",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "numeric_bigdecimal_baseline",
     metric: "arith_and_wire_ns",
@@ -98,7 +98,7 @@ pub(super) fn bench_jsonb_ablation(
     Ok(start.elapsed().as_nanos() as f64 / iter_cnt as f64)
   })?;
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "jsonb_indexed_binary",
     metric: "key_path_lookup_ns",
@@ -107,7 +107,7 @@ pub(super) fn bench_jsonb_ablation(
     unit: "ns/op",
     note: "O(log K) JsonbRef path lookup vs sonic_rs parse",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "jsonb_raw_text_parse",
     metric: "key_path_lookup_ns",
@@ -146,7 +146,7 @@ pub(super) fn bench_array_ablation(
   }
   let flat_dec_ns = flat_dec_start.elapsed().as_nanos() as f64 / iter_cnt as f64;
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "array_flat_packed",
     metric: "int4_64_wire_decode_ns",
@@ -155,7 +155,7 @@ pub(super) fn bench_array_ablation(
     unit: "ns/op",
     note: "single-buffer SqlArray wire decode vs Vec<OwnedDatum>",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "array_vec_owned_datum",
     metric: "int4_64_wire_decode_ns",
@@ -217,7 +217,7 @@ pub(super) fn bench_array_ablation(
     "ns/op",
     "SqlArray @> + && + = ANY combined",
   );
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "array_flat_packed",
     metric: "memory_footprint_byte",

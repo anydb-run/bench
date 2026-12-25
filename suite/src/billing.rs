@@ -195,7 +195,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
     "read-only OID range 9001..=9005",
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "database_scoped",
     metric: "role_projection_p50_us",
@@ -204,7 +204,7 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
     baseline: role.p50_us,
     note: "baseline",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "billing_projection",
     metric: "p50_us",

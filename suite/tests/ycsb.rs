@@ -408,7 +408,7 @@ fn ablation_explicit_baseline_and_safe_ratio() {
     baseline: 100.0,
     note: "baseline",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: "oltp",
     variant: "same_value_variant",
     metric: "ops",

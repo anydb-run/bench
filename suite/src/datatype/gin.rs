@@ -311,7 +311,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
       "ns/candidate",
       "GIN lookup only, residual elided",
     );
-    report.push_ablation(AblationSpec {
+    report.push_ablation_variant(AblationSpec {
       dimension: DIM,
       variant,
       metric: "ns/candidate",

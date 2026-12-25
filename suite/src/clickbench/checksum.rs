@@ -8,8 +8,6 @@
 
 use core::str::from_utf8;
 
-use itoa::Buffer;
-
 use crate::error::{Error, Result};
 
 /// Number of 64-bit lanes of one multiset checksum.
@@ -166,20 +164,40 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
   out
 }
 
-/// Largest integer magnitude exactly representable in IEEE 754 `f64` (`2^53`).
-const EXACT_F64_INT_MAX: f64 = 9_007_199_254_740_992.0;
-
-/// Parses exact decimal integers, stripping trailing `.0+` fractions without
-/// routing through lossy `f64` conversion.
-fn parse_exact_int(text: &str) -> Option<i64> {
-  if let Ok(value) = text.parse::<i64>() {
-    return Some(value);
+/// Normalizes an optional-signed exact decimal integer (with optional `.0+` tail)
+/// directly at the lexical level into its canonical `CellKind::Int` byte form,
+/// avoiding fixed-width `i64` limits and lossy `f64` rounding.
+fn normalize_exact_int(text: &str) -> Option<Vec<u8>> {
+  let (neg, body) = if let Some(rest) = text.strip_prefix('-') {
+    (true, rest)
+  } else if let Some(rest) = text.strip_prefix('+') {
+    (false, rest)
+  } else {
+    (false, text)
+  };
+  let whole = match body.split_once('.') {
+    Some((head, frac)) => {
+      if frac.is_empty() || !frac.bytes().all(|b| b == b'0') {
+        return None;
+      }
+      head
+    }
+    None => body,
+  };
+  if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) {
+    return None;
   }
-  let (whole, frac) = text.split_once('.')?;
-  if !frac.is_empty() && frac.bytes().all(|b| b == b'0') {
-    return whole.parse::<i64>().ok();
+  let digits = whole.trim_start_matches('0');
+  if digits.is_empty() {
+    return Some(vec![2, b'0']);
   }
-  None
+  let mut out = Vec::with_capacity(1 + usize::from(neg) + digits.len());
+  out.push(2);
+  if neg {
+    out.push(b'-');
+  }
+  out.extend_from_slice(digits.as_bytes());
+  Some(out)
 }
 
 /// Returns the canonical cell kind and its canonical byte form.
@@ -194,25 +212,12 @@ fn canonical_parts(cell: Option<&[u8]>) -> (CellKind, Vec<u8>) {
   let Ok(text) = from_utf8(raw) else {
     return (CellKind::Raw, raw.to_vec());
   };
-  if let Some(value) = parse_exact_int(text) {
-    let mut out = Vec::with_capacity(20);
-    out.push(2);
-    out.extend_from_slice(Buffer::new().format(value).as_bytes());
+  if let Some(out) = normalize_exact_int(text) {
     return (CellKind::Int, out);
   }
   if let Ok(value) = text.parse::<f64>()
     && value.is_finite()
   {
-    // Only integral floats within f64's exact 53-bit integer range normalize to
-    // CellKind::Int; values above 2^53 keep float formatting so i64::MAX and
-    // 2^63 cannot collide via saturation or mantissa rounding.
-    if value.fract() == 0.0 && (-EXACT_F64_INT_MAX..=EXACT_F64_INT_MAX).contains(&value) {
-      let value = value as i64;
-      let mut out = Vec::with_capacity(20);
-      out.push(2);
-      out.extend_from_slice(Buffer::new().format(value).as_bytes());
-      return (CellKind::Int, out);
-    }
     let value = if value == 0.0 { 0.0 } else { value };
     // Nine significant digits absorb the last-bit differences between a
     // PostgreSQL numeric average and a MySQL double average.

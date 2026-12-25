@@ -461,7 +461,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "key/s",
     format!("{} calls", batch_coalesced_call_cnt),
   );
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "unary",
     metric: "key_per_s",
@@ -470,7 +470,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     baseline: batch_unary_key_per_s,
     note: "baseline; one request per key",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "coalesced",
     metric: "key_per_s",

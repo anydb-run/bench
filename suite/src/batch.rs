@@ -225,7 +225,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<BatchOut> {
     String::new(),
   );
 
-  report.push_ablation(AblationSpec {
+  report.push_ablation_baseline(AblationSpec {
     dimension: DIM,
     variant: "pipelined",
     metric: "row_per_s",
@@ -234,7 +234,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<BatchOut> {
     baseline: pipelined_row_per_s,
     note: "baseline; per-chunk flushed RYOW",
   });
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "buffered_2pc",
     metric: "row_per_s",

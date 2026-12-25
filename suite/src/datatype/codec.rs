@@ -276,7 +276,7 @@ pub(super) fn bench_row_v2(
     "ns/row",
     "partial projection (numeric + int4[])",
   );
-  report.push_ablation(AblationSpec {
+  report.push_ablation_variant(AblationSpec {
     dimension: DIM,
     variant: "row_v2_partial_2col",
     metric: "decode_ns",
