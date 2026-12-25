@@ -112,7 +112,6 @@ dependencies = [
  "anydb_plan",
  "anydb_plugin_core",
  "anydb_runtime",
- "anydb_runtime_mock",
  "anydb_spi_kv",
  "anydb_spi_net",
  "anydb_spi_sql",
@@ -766,17 +765,6 @@ dependencies = [
  "ihash",
  "log",
  "thiserror",
-]
-
-[[package]]
-name = "anydb_runtime_mock"
-version = "0.1.0"
-dependencies = [
- "anydb_cdc",
- "anydb_mock_kv",
- "anydb_runtime",
- "anydb_spi_kv",
- "anydb_spi_type",
 ]
 
 [[package]]

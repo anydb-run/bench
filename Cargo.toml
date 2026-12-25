@@ -91,10 +91,6 @@ version = "0.1.0"
 path = "../anydb/engine/runtime"
 version = "0.1.1"
 
-[workspace.dependencies.anydb_runtime_mock]
-path = "../anydb/dev/runtime_mock"
-version = "0.1.0"
-
 [workspace.dependencies.anydb_pg_proto]
 path = "../anydb/db/pg/proto"
 version = "0.1.3"

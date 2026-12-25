@@ -73,7 +73,6 @@ anydb_plan.workspace = true
 anydb_pg_engine.workspace = true
 anydb_plugin_core.workspace = true
 anydb_runtime.workspace = true
-anydb_runtime_mock.workspace = true
 anydb_spi_kv.workspace = true
 anydb_spi_net.workspace = true
 anydb_spi_sql.workspace = true
