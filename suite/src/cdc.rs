@@ -2,11 +2,12 @@
 
 use std::{collections::BTreeSet, time::Instant};
 
-use anydb_base::{EngineKind, Tso};
+use anydb_base::Tso;
 use anydb_cdc::{CdcChange, CdcPipeline, PipelineCfg, hlc_to_tso};
-use anydb_engine_spi::ChangeOp;
-use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
-use anydb_kv_spi::{KvStore, KvTxn};
+use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_spi_kv::{KvStore, KvTxn};
+use anydb_spi_sql::ChangeOp;
+use anydb_spi_type::EngineId;
 use itoa::Buffer as IntBuffer;
 
 use crate::{
@@ -66,8 +67,9 @@ fn encode_row(event: &CdcChange, out: &mut Vec<u8>) {
 async fn write_one(store: &ScopedMemKvStore, index: usize) -> Result<u64> {
   let mut txn = store.begin(None).await?;
   let key = key_of(index);
+  let fence = store.shard_fence(&key)?;
   txn.put(key, b"cdc-payload".to_vec())?;
-  let res = txn.commit(None).await?;
+  let res = txn.commit(&[fence], None).await?;
   Ok(hlc_to_tso(res.commit_ts)?.get())
 }
 
@@ -79,7 +81,7 @@ async fn write_one(store: &ScopedMemKvStore, index: usize) -> Result<u64> {
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   let cluster = MockKvCluster::new();
   let store = cluster.scoped_by_name("anydb")?;
-  let mut cfg = PipelineCfg::new(EngineKind::Pg, Tso::ZERO);
+  let mut cfg = PipelineCfg::new(EngineId::PG, Tso::ZERO);
   cfg.filter_loop = false;
   let mut cdc = CdcPipeline::new(store.clone(), store.codec().clone(), cfg);
 

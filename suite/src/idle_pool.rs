@@ -24,11 +24,10 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::Error as BaseError;
 #[cfg(feature = "idle-mock")]
 use anydb_base::now_ms;
-use anydb_engine_spi::{DehydratedOverlay, IdleParkReq, IdleSessionSpi, IdleTls};
-use anydb_net::{IdleConnPool, IdleTake};
+use anydb_net::{IdleConnPool, IdleParkReq, IdleTake, IdleTls};
+use anydb_spi_net::{DehydratedOverlay, IdleSessionSpi, NetErr};
 #[cfg(any(target_os = "linux", feature = "idle-mock"))]
 use hio::buf::page_byte;
 use hio::{
@@ -166,7 +165,7 @@ impl IdleSessionSpi for BenchSession {
     self.overlay.take()
   }
 
-  fn rehydrate_overlay(&mut self, payload: &[u8]) -> CoreResult<(), BaseError> {
+  fn rehydrate_overlay(&mut self, payload: &[u8]) -> CoreResult<(), NetErr> {
     self.rehydrated_byte = payload.len();
     Ok(())
   }
@@ -413,7 +412,10 @@ async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
           tls: IdleTls::Plain,
           abort: abort.token(),
           session: BenchSession::new(REAL_OVERLAY_BYTE),
+          idle_timeout_ms: 0,
           deep_delay_ms,
+          tenant_id: None,
+          deadline_ms: None,
         },
       )
       .map_err(|err| Error::Idle(format!("idle park: {err:?}")))?;

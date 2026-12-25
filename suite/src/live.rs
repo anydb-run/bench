@@ -1,20 +1,21 @@
-//! Optional live endpoint path selected by `ANYDB_BENCH_LIVE=1`.
+//! Optional live PostgreSQL endpoint path selected by `ANYDB_BENCH_LIVE=1`.
 //!
 //! The deterministic mock cluster is the default because it isolates client
-//! CPU from storage noise. When an operator points the harness at a live peer
-//! endpoint, this module exercises the full embedded SQL path instead.
+//! CPU from storage and network noise. When an operator enables
+//! `ANYDB_BENCH_LIVE=1` (with optional `ANYDB_BENCH_ENDPOINT`), this module
+//! connects over the real PostgreSQL v3 wire protocol using [`PgClient`] and
+//! executes live SQL point-get and range-scan queries.
 
-use std::time::Instant;
-
-use anydb_base::SqlDiag;
-use anydb_pg_engine::AnyDbInstance;
-use anydb_runtime::AnyDbConfig;
+use std::{env, time::Instant};
 
 use crate::{
+  clickbench::client::{ClientCfg, PgClient},
   error::{Error, Result},
   hist::{Hist, LatSummary},
   report::BenchReport,
   scale::Scale,
+  target::Target,
+  tpcc::config::{DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER, DEFAULT_HOST},
 };
 
 /// Report dimension name.
@@ -33,46 +34,102 @@ pub struct LiveOut {
   pub row_cnt: usize,
 }
 
-/// Maps one SPI diagnostic into a benchmark failure.
-fn diag(error: Box<SqlDiag>) -> Error {
-  Error::Input(format!("{} ({})", error.message, error.sqlstate))
+/// Parses an endpoint string (`host`, `host:port`, `[::1]:port`, or `postgres://...`)
+/// into `(host, port, user, password, db)` with defaults for live PG runs.
+fn resolve_pg_cfg(raw: &str) -> Result<ClientCfg> {
+  let trimmed = raw.trim();
+  let mut host = String::from(DEFAULT_HOST);
+  let mut port = Target::AnyDb.port();
+  let mut db = env::var("ANYDB_BENCH_DB").unwrap_or_else(|_| String::from(DEFAULT_ANYDB_DB));
+  let mut user = env::var("ANYDB_BENCH_USER").unwrap_or_else(|_| String::from(DEFAULT_ANYDB_USER));
+  let mut password = env::var("ANYDB_BENCH_PASSWORD")
+    .or_else(|_| env::var("ANYDB_PASSWORD"))
+    .unwrap_or_else(|_| String::from(DEFAULT_ANYDB_PASSWORD));
+
+  if !trimmed.is_empty() {
+    let body = trimmed
+      .strip_prefix("postgresql://")
+      .or_else(|| trimmed.strip_prefix("postgres://"))
+      .unwrap_or(trimmed);
+    let (authority, path_part) = match body.split_once('/') {
+      Some((auth, path)) => (auth, Some(path)),
+      None => (body, None),
+    };
+    if let Some(path) = path_part {
+      let db_name = path.split('?').next().unwrap_or("").trim();
+      if !db_name.is_empty() {
+        db = db_name.to_owned();
+      }
+    }
+    let host_port = match authority.rsplit_once('@') {
+      Some((creds, hp)) => {
+        if let Some((u, p)) = creds.split_once(':') {
+          if !u.is_empty() {
+            user = u.to_owned();
+          }
+          password = p.to_owned();
+        } else if !creds.is_empty() {
+          user = creds.to_owned();
+        }
+        hp
+      }
+      None => authority,
+    };
+    if let Some(rest) = host_port.strip_prefix('[') {
+      let Some((ipv6, after)) = rest.split_once(']') else {
+        return Err(Error::Input(format!("invalid IPv6 endpoint: {raw}")));
+      };
+      host = ipv6.to_owned();
+      if let Some(port_str) = after.strip_prefix(':') {
+        port = port_str
+          .parse::<u16>()
+          .map_err(|_| Error::Input(format!("invalid port in endpoint: {raw}")))?;
+      }
+    } else if let Some((h, port_str)) = host_port.rsplit_once(':') {
+      if !h.is_empty() {
+        host = h.to_owned();
+      }
+      port = port_str
+        .parse::<u16>()
+        .map_err(|_| Error::Input(format!("invalid port in endpoint: {raw}")))?;
+    } else if !host_port.is_empty() {
+      host = host_port.to_owned();
+    }
+  }
+
+  Ok(ClientCfg {
+    target: Target::AnyDb,
+    host,
+    port,
+    db,
+    user,
+    password,
+    timeout_s: 30,
+  })
 }
 
-/// Runs the live SQL path against a configured peer endpoint.
+/// Runs the live SQL path against a real PostgreSQL wire endpoint.
 ///
 /// # Errors
 ///
-/// Returns a connection, catalog, planning, execution or histogram failure.
+/// Returns a connection, authentication, wire protocol, SQL or histogram failure.
 pub async fn run(report: &mut BenchReport, scale: Scale, peer_endpoint: &str) -> Result<LiveOut> {
-  let cfg = AnyDbConfig {
-    peer_endpoint_li: if peer_endpoint.is_empty() {
-      Vec::new()
-    } else {
-      vec![peer_endpoint.to_owned()]
-    },
-    ..AnyDbConfig::default()
-  };
-  let instance = AnyDbInstance::new(cfg).await?;
-  let mut session = instance.session()?;
+  let cfg = resolve_pg_cfg(peer_endpoint)?;
+  let endpoint_label = format!("{}:{}", cfg.host, cfg.port);
+  let mut client = PgClient::connect(&cfg)?;
 
-  session
-    .execute("CREATE TABLE IF NOT EXISTS live_bench (id int8 PRIMARY KEY, v text)")
-    .await
-    .map_err(diag)?;
-  session
-    .execute("DELETE FROM live_bench")
-    .await
-    .map_err(diag)?;
+  client.execute("CREATE TABLE IF NOT EXISTS live_bench (id int8 PRIMARY KEY, v text)")?;
+  client.execute("DELETE FROM live_bench")?;
   let row_cnt = scale.oltp_key_cnt.min(4_096);
   for index in 0..row_cnt {
     let sql = format!("INSERT INTO live_bench (id, v) VALUES ({index}, 'payload')");
-    session.execute(&sql).await.map_err(diag)?;
+    client.execute(&sql)?;
   }
 
   for index in 0..16 {
     let key = index % row_cnt.max(1);
     let sql = format!("SELECT v FROM live_bench WHERE id = {key}");
-    session.execute(&sql).await.map_err(diag)?;
+    client.query(&sql)?;
   }
 
   let mut point_hist = Hist::new()?;
@@ -81,9 +138,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale, peer_endpoint: &str) ->
     let key = index % row_cnt.max(1);
     let sql = format!("SELECT v FROM live_bench WHERE id = {key}");
     let begin = Instant::now();
-    let out = session.execute(&sql).await.map_err(diag)?;
+    let out = client.query(&sql)?;
     point_hist.record_duration(begin.elapsed())?;
     if out.row_li.is_empty() {
+      client.close();
       return Err(Error::Input(String::from("live point get missed a row")));
     }
   }
@@ -98,18 +156,15 @@ pub async fn run(report: &mut BenchReport, scale: Scale, peer_endpoint: &str) ->
   let expected_row_cnt = row_cnt.min(32);
   for _ in 0..16 {
     let begin = Instant::now();
-    let out = session
-      .execute("SELECT id FROM live_bench WHERE id < 32")
-      .await
-      .map_err(diag)?;
+    let out = client.query("SELECT id FROM live_bench WHERE id < 32")?;
     scan_hist.record_duration(begin.elapsed())?;
     if out.row_li.len() < expected_row_cnt {
+      client.close();
       return Err(Error::Input(String::from("live range scan lost rows")));
     }
   }
 
-  drop(session);
-  instance.shutdown().await?;
+  client.close();
 
   let point_get = point_hist.summary();
   let range_scan = scan_hist.summary();
@@ -119,7 +174,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale, peer_endpoint: &str) ->
     "point_get_p50",
     point_get.p50_us,
     "us",
-    "live TiKV endpoint",
+    format!("live PG endpoint ({endpoint_label})"),
   );
   report.push(DIM, "point_get_p99", point_get.p99_us, "us", String::new());
   report.push(DIM, "point_get_tps", point_get_tps, "op/s", String::new());

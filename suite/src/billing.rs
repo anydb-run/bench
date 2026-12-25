@@ -7,11 +7,13 @@
 
 use std::time::Instant;
 
-use anydb_base::{DatabaseId, OrgId, RoleId, RoleScope};
+use anydb_base::{DatabaseId, OrgId, RoleId};
 use anydb_pg_sysview::{
   BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_ORG_USAGE_OID, BILLING_USAGE_DAILY_OID,
   BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
 };
+use anydb_spi_tenant::CapMask;
+use anydb_tenant::CAP_TENANT_ADMIN;
 
 use crate::{
   error::{Error, Result},
@@ -82,10 +84,10 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<BillingOut> {
   let role_id = RoleId::new(1);
   let a = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1").clamp();
   let b = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1")
-    .with_scope(RoleScope::OrgAdmin)
+    .with_cap_mask(CapMask::from_raw(CAP_TENANT_ADMIN))
     .clamp();
   let c = SessionAuth::database_scoped(org_a, db_one, role_id, "db1", "t1", "u1")
-    .with_scope(RoleScope::ClusterSuperuser)
+    .with_superuser(true)
     .clamp();
   let mut clamp_pass_cnt = 0_usize;
   let mut clamp_check_cnt = 0_usize;

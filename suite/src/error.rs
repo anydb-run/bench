@@ -13,7 +13,7 @@ pub enum Error {
   Hist(String),
   /// KV storage failure.
   #[error("kv: {0}")]
-  Kv(#[from] anydb_kv_spi::KvErr),
+  Kv(#[from] anydb_spi_kv::KvErr),
   /// CDC pipeline failure.
   #[error("cdc: {0}")]
   Cdc(#[from] anydb_cdc::Error),
@@ -26,18 +26,21 @@ pub enum Error {
   /// DDL / safe-point queue failure.
   #[error("ddl: {0}")]
   Ddl(#[from] anydb_ddl::Error),
-  /// Embedded engine failure on the live endpoint path.
+  /// Embedded engine failure.
   #[error("embed: {0}")]
-  Embed(#[from] anydb_runtime::Error),
+  Embed(#[from] anydb_pg_engine::Error),
+  /// Runtime failure.
+  #[error("runtime: {0}")]
+  Runtime(#[from] anydb_runtime::Error),
   /// Catalog failure.
   #[error("catalog: {0}")]
   Catalog(#[from] anydb_catalog::Error),
   /// Core primitive failure.
   #[error("base: {0}")]
   Base(#[from] anydb_base::Error),
-  /// Org control-plane failure.
-  #[error("org: {0}")]
-  Org(#[from] anydb_org::Error),
+  /// Tenant control-plane failure.
+  #[error("tenant: {0}")]
+  Tenant(#[from] anydb_tenant::Error),
   /// hio driver failure.
   #[error("io: {0}")]
   Io(#[from] hio::IoError),

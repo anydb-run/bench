@@ -4,14 +4,14 @@ use core::{future::Future, hint::spin_loop};
 use std::time::{Duration, Instant};
 
 use anydb_base::{SqlDiag, Tso};
-use anydb_kv_mock::spi::{MemKvStore, MockKvCluster, ScopedMemKvStore, ScopedMemKvTxn};
-use anydb_kv_spi::{
-  CommitMode, KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, WriteCond, WriteItem, WriteOp,
+use anydb_mock_kv::spi::{MemKvStore, MockKvCluster, ScopedMemKvStore, ScopedMemKvTxn};
+use anydb_pg_engine::{
+  AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed,
 };
-use anydb_pg_engine::{AnyDbInstance, EngineCtx};
-use anydb_plugin_spi::PluginSet;
-use anydb_runtime::AnyDbConfig;
-use anydb_runtime_mock::MockCdcFeed;
+use anydb_plugin_core::PluginSet;
+use anydb_spi_kv::{
+  KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, WriteCond, WriteItem, WriteOp,
+};
 use hlc_clock::HlcTs;
 use itoa::Buffer as IntBuffer;
 
@@ -89,6 +89,13 @@ fn key_of(index: usize) -> Vec<u8> {
   key_of_prefix(b'a', index)
 }
 
+/// Commit shape exercised by an OLTP transaction measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommitShape {
+  SingleKey,
+  MultiKey,
+}
+
 /// Seeds `key_cnt` committed point rows.
 async fn seed(store: &ScopedMemKvStore, key_cnt: usize) -> KvResult<HlcTs> {
   let mut write_li = Vec::with_capacity(key_cnt);
@@ -99,7 +106,8 @@ async fn seed(store: &ScopedMemKvStore, key_cnt: usize) -> KvResult<HlcTs> {
       cond: WriteCond::None,
     });
   }
-  store.write_batch(&write_li, None).await
+  let fence = store.shard_fence(&key_of(0))?;
+  store.write_batch(&[fence], &write_li, None).await
 }
 
 /// Measures point gets with an open-loop schedule.
@@ -132,12 +140,12 @@ async fn point_get(
 async fn txn_shape<F, Fut>(
   store: &ScopedMemKvStore,
   scale: Scale,
-  expect: CommitMode,
+  expect: CommitShape,
   mut op: F,
 ) -> Result<(LatSummary, f64)>
 where
   F: FnMut(ScopedMemKvTxn) -> Fut,
-  Fut: Future<Output = Result<CommitMode>>,
+  Fut: Future<Output = Result<CommitShape>>,
 {
   let mut hist = Hist::new()?;
   let mut loop_ = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
@@ -223,7 +231,7 @@ async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
   let codec = cluster.register_keyspace("anydb")?;
   let client = cluster.scoped(codec.clone());
   let engine = EngineCtx::from_backend_with_keyspace(client, codec, &AnyDbConfig::default())?;
-  let instance: AnyDbInstance<ScopedMemKvStore, MockCdcFeed> =
+  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> =
     AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO)
       .await?;
   let mut session = instance.session()?;
@@ -268,9 +276,11 @@ fn rate(op_cnt: usize, elapsed_s: f64) -> f64 {
 ///
 /// Returns a mock KV or histogram failure.
 pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
-  let cluster = MockKvCluster::with_store(MemKvStore::new().with_shard_prefix_len(5));
+  let cluster = MockKvCluster::with_store(MemKvStore::new());
   let store = cluster.scoped_by_name("anydb")?;
   let snapshot_ts = seed(&store, scale.oltp_key_cnt).await?;
+  let fence_a = store.shard_fence(&key_of_prefix(b'a', 0))?;
+  let fence_b = store.shard_fence(&key_of_prefix(b'b', 0))?;
 
   let (point_get, point_get_tps) =
     point_get(&store, snapshot_ts, scale.oltp_key_cnt, scale).await?;
@@ -296,12 +306,12 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   let (one_pc, one_pc_tps) = txn_shape(
     &store,
     scale,
-    CommitMode::SingleShard,
+    CommitShape::SingleKey,
     |mut txn| async move {
       let key = key_of(txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1));
       txn.put(key, b"value".to_vec())?;
-      let outcome = txn.commit(None).await?;
-      Ok(outcome.mode)
+      let _ = txn.commit(&[fence_a], None).await?;
+      Ok(CommitShape::SingleKey)
     },
   )
   .await?;
@@ -319,13 +329,13 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   let (two_pc, two_pc_tps) = txn_shape(
     &store,
     scale,
-    CommitMode::CrossShard2pc,
+    CommitShape::MultiKey,
     |mut txn| async move {
       let idx = txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1);
       txn.put(key_of_prefix(b'a', idx), b"value".to_vec())?;
       txn.put(key_of_prefix(b'b', idx), b"value".to_vec())?;
-      let outcome = txn.commit(None).await?;
-      Ok(outcome.mode)
+      let _ = txn.commit(&[fence_a, fence_b], None).await?;
+      Ok(CommitShape::MultiKey)
     },
   )
   .await?;
@@ -353,7 +363,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
       .lock_keys(&[key.as_slice()], LockMode::Exclusive, LockWaitPolicy::NoWait, None)
       .await?;
     txn.put(key, b"value".to_vec())?;
-    txn.commit(None).await?;
+    txn.commit(&[fence_a], None).await?;
     let end = Instant::now();
     force_hist.record_observed(intended, begin, end)?;
   }

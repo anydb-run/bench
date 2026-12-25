@@ -9,12 +9,12 @@ mod fixture;
 use std::time::Instant;
 
 use anydb_base::{ColId, SqlType, Tso};
-use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
-use anydb_kv_spi::{KeyRange, KvStore, WriteCond, WriteItem, WriteOp};
-use anydb_pg_engine::{AnyDbInstance, EngineCtx};
-use anydb_plugin_spi::PluginSet;
-use anydb_runtime::AnyDbConfig;
-use anydb_runtime_mock::MockCdcFeed;
+use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_pg_engine::{
+  AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed,
+};
+use anydb_plugin_core::PluginSet;
+use anydb_spi_kv::{KeyRange, KvStore, WriteCond, WriteItem, WriteOp};
 use anydb_store::TableStore;
 use fixture::{
   aggregate_matches, analytic_meta, diag, embedding, local_aggregate, local_topn,
@@ -333,7 +333,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
     cache_codec,
     &AnyDbConfig::default(),
   )?;
-  let instance: AnyDbInstance<ScopedMemKvStore, MockCdcFeed> = AnyDbInstance::from_engine(
+  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> = AnyDbInstance::from_engine(
     AnyDbConfig::default(),
     engine,
     &PluginSet::new(),
@@ -458,8 +458,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   let mut read_row_cnt = 0_usize;
   for index in 0..3 {
     let key = format!("ablate:{index}").into_bytes();
+    let fence = store.shard_fence(&key)?;
     let commit_ts = store
       .write_batch(
+        &[fence],
         &[WriteItem {
           key: key.clone(),
           op: WriteOp::Put(b"v".to_vec()),

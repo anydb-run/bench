@@ -6,11 +6,14 @@ use std::{collections::BTreeMap, ops::Bound, time::Instant};
 use anydb_base::{DatabaseId, IndexId, OrgId, TimeoutBudget};
 use anydb_fts::{
   KvPair,
-  gin::{GinConfig, GinDocAlloc, GinDocKey, GinStore, GinWriteKey, ShardedGin},
+  error::{Error as FtsError, Result as FtsResult},
+  gin::ShardedGin,
+  key::GinConfig,
+  store::{GinDocAlloc, GinDocKey, GinStore, GinWriteKey},
 };
 use anydb_fts_core::{TsConfig, TsVector, parse_or_build_query, parse_or_tokenize_vector};
 use anydb_index::Handle;
-use anydb_kv_spi::WriteCond;
+use anydb_spi_kv::WriteCond;
 use hio::MockRuntime;
 
 use super::{DIM, input_err};
@@ -29,7 +32,7 @@ impl GinStore for BenchGinStore {
     &mut self,
     key: &[u8],
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<Option<Vec<u8>>> {
+  ) -> FtsResult<Option<Vec<u8>>> {
     Ok(self.map.get(key).cloned())
   }
 
@@ -37,7 +40,7 @@ impl GinStore for BenchGinStore {
     &mut self,
     key_li: &[Vec<u8>],
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<Vec<Option<Vec<u8>>>> {
+  ) -> FtsResult<Vec<Option<Vec<u8>>>> {
     Ok(key_li.iter().map(|k| self.map.get(k).cloned()).collect())
   }
 
@@ -46,7 +49,7 @@ impl GinStore for BenchGinStore {
     key: &[u8],
     value: &[u8],
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<()> {
+  ) -> FtsResult<()> {
     self.map.insert(key.to_vec(), value.to_vec());
     Ok(())
   }
@@ -57,14 +60,14 @@ impl GinStore for BenchGinStore {
     value: &[u8],
     _cond: WriteCond,
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<()> {
+  ) -> FtsResult<()> {
     // Single-owner in-memory store: no concurrent writer can invalidate the
     // existence observed before the write, so the precondition always holds.
     self.map.insert(key.to_vec(), value.to_vec());
     Ok(())
   }
 
-  async fn delete(&mut self, key: &[u8], _budget: TimeoutBudget) -> anydb_fts::Result<()> {
+  async fn delete(&mut self, key: &[u8], _budget: TimeoutBudget) -> FtsResult<()> {
     self.map.remove(key);
     Ok(())
   }
@@ -74,7 +77,7 @@ impl GinStore for BenchGinStore {
     key: &[u8],
     _cond: WriteCond,
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<()> {
+  ) -> FtsResult<()> {
     // Single-owner in-memory store: see `put_with_cond`.
     self.map.remove(key);
     Ok(())
@@ -86,7 +89,7 @@ impl GinStore for BenchGinStore {
     end: Option<&[u8]>,
     limit: u32,
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<Vec<KvPair>> {
+  ) -> FtsResult<Vec<KvPair>> {
     if let Some(end) = end
       && begin >= end
     {
@@ -116,7 +119,7 @@ impl GinDocAlloc for BenchDocAlloc {
     _key: GinDocKey,
     _now_ms: u64,
     _budget: TimeoutBudget,
-  ) -> anydb_fts::Result<u64> {
+  ) -> FtsResult<u64> {
     let next = self.0.get().saturating_add(1);
     self.0.set(next);
     Ok(next)
@@ -147,7 +150,10 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
     let (mut store, gin, query, cand_li, text_li, stored_li) = rt
       .block_on(async {
         let mut store = BenchGinStore::default();
-        let gin = ShardedGin::new(GinConfig::new(2077, IndexId::new(3)).with_tokenizer(cfg))?;
+        let gin = ShardedGin::new(
+          GinConfig::new(anydb_catalog::FIRST_USER_PHYS_TABLE_ID, IndexId::new(3))
+            .with_tokenizer(cfg),
+        )?;
         let alloc = BenchDocAlloc::default();
         let mut text_li = Vec::with_capacity(doc_cnt);
         let mut stored_li = Vec::with_capacity(doc_cnt);
@@ -182,7 +188,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
             _ => None,
           })
           .collect();
-        Ok::<_, anydb_fts::Error>((store, gin, query, cand_li, text_li, stored_li))
+        Ok::<_, FtsError>((store, gin, query, cand_li, text_li, stored_li))
       })
       .map_err(input_err)?;
 
@@ -243,7 +249,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
           stored_best =
             stored_best.min(start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64);
         }
-        Ok::<_, anydb_fts::Error>((elided_best, expr_best, stored_best))
+        Ok::<_, FtsError>((elided_best, expr_best, stored_best))
       })
       .map_err(input_err)?;
 

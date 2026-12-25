@@ -8,15 +8,15 @@ use anydb_base::{
   TimeoutBudget,
 };
 use anydb_catalog::{
-  ColumnMeta, ConstraintKind, ConstraintMeta, FIRST_NORMAL_TXID, FIRST_USER_OID, ReplicaIdentity,
-  TableMeta,
+  ColumnMeta, ConstraintKind, ConstraintMeta, FIRST_NORMAL_TXID, FIRST_USER_OID,
+  FIRST_USER_PHYS_TABLE_ID, ReplicaIdentity, TableMeta,
 };
 use anydb_exec::{
   AggSpec, AggregateExec, DataRow, ExecContext, PhysExec, ScalarExpr, ScanExec, SortKeySpec,
   SortedExec, TableScanExec,
 };
 use anydb_index::Handle;
-use anydb_kv_mock::spi::ScopedMemKvStore;
+use anydb_mock_kv::spi::ScopedMemKvStore;
 use anydb_plan::AggFunc;
 use anydb_sql_dialect::{NoSysView, PgDialect};
 use anydb_sql_ir::{NullOrder, SortDir};
@@ -29,9 +29,9 @@ use crate::{
 };
 
 /// Table id holding the partitioned analytics rows.
-const TABLE_ANALYTIC: i64 = 1024;
+const TABLE_ANALYTIC: i64 = FIRST_USER_PHYS_TABLE_ID;
 /// Table id holding the vector rows.
-const TABLE_VECTOR: i64 = 1025;
+const TABLE_VECTOR: i64 = FIRST_USER_PHYS_TABLE_ID + 1;
 /// Partitioned `TopN` limit used by the pushdown/locals comparison.
 const TOP_N_LIMIT: usize = 8;
 

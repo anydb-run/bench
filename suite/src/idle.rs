@@ -29,7 +29,8 @@ use std::{
   time::{Duration, Instant},
 };
 
-use anydb_base::{ColId, DatabaseId, KeyspaceId, OrgId, OwnedDatum};
+use anydb_base::{ColId, DatabaseId, OrgId, OwnedDatum};
+use anydb_spi_type::KeyspaceId;
 use anydb_exec::{UsageAccumulator, UsageDelta};
 use anydb_pg_server::PgIdleSession;
 use anydb_store::encode_row;

@@ -1,22 +1,26 @@
 //! Four-level timeout resolution and dual-keyspace isolation.
 
-use std::time::{Duration, Instant};
+use std::{
+  rc::Rc,
+  time::{Duration, Instant},
+};
 
 use anydb_base::{
-  AuthCredential, DatabaseId, EffectiveTimeout, EngineKind, KeyspaceCodec, KeyspaceSlot, OrgId,
-  RoleId, RoleScope, SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT,
+  DatabaseId, EffectiveTimeout, OrgId, SQLSTATE_IDLE_IN_TXN_TIMEOUT, SQLSTATE_IDLE_SESSION_TIMEOUT,
   SQLSTATE_INSUFFICIENT_PRIVILEGE, SQLSTATE_LOCK_NOT_AVAILABLE, SQLSTATE_QUERY_CANCELED,
   SQLSTATE_TRANSACTION_TIMEOUT, TimeoutBudget, TimeoutCeiling, TimeoutCfg, TimeoutKind,
 };
 use anydb_catalog::{Catalog, DatabaseMeta, FIRST_USER_PHYS_TABLE_ID, OrgPolicy};
 use anydb_cdc::SafePointRegistration;
 use anydb_ddl::{SafePointPlane, SafePointSet, validate_range};
-use anydb_kv_mock::spi::{MockKvCluster, ScopedMemKvStore};
-use anydb_kv_spi::{KeyRange, KvStore, KvTxn};
-use anydb_org::{OrgMeta, OrgRole, OrgStore};
-use anydb_tuple::{ID_LEN, TABLE_PREFIX, encode_i64, sql_range_end};
+use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
+use anydb_pg_engine::{AnyDbConfig, CreateRoleSpec, EmbedSqlSession, EngineCtx, auth::auth_lookup};
+use anydb_pg_proto::SqlSessionSpi;
+use anydb_spi_kv::{KeyRange, KvStore, KvTxn};
+use anydb_spi_tenant::CapMask;
+use anydb_spi_type::{EngineId, KeyspaceCodec, KeyspaceSlot};
+use anydb_tuple::{ID_LEN, TABLE_PREFIX, record_prefix_arr, sql_range_end};
 use hio::sync::AbortSource;
-use hipstr::LocalHipStr;
 
 use crate::{
   error::{Error, Result},
@@ -196,6 +200,13 @@ fn timeout_case_li() -> Vec<TimeoutCase> {
   case_li
 }
 
+fn encode_i64(val: i64) -> [u8; ID_LEN] {
+  let pref = record_prefix_arr(val);
+  let mut out = [0u8; ID_LEN];
+  out.copy_from_slice(&pref[1..1 + ID_LEN]);
+  out
+}
+
 /// Logical half-open bounds of one physical table.
 fn logical_table_range(table: i64) -> (Vec<u8>, Vec<u8>) {
   let mut logical = Vec::with_capacity(1 + ID_LEN);
@@ -221,34 +232,9 @@ async fn seed_table_row(store: &ScopedMemKvStore, table: i64, row_cnt: usize) ->
     logical.extend_from_slice(&encode_i64(index as i64));
     txn.put(logical.clone(), b"payload".to_vec())?;
   }
-  txn.commit(None).await?;
+  let fence = store.shard_fence(&logical)?;
+  txn.commit(&[fence], None).await?;
   Ok(())
-}
-
-/// Builds one role descriptor at a given statement ceiling.
-fn role_of(org: OrgId, role_id: u64, name: &str, db: DatabaseId, statement_ms: u64) -> OrgRole {
-  OrgRole {
-    org_id: org,
-    user_id: None,
-    role_id: RoleId::new(role_id),
-    engine: EngineKind::Pg,
-    pg_oid: 9_000 + u32::try_from(role_id).unwrap_or(0),
-    name: LocalHipStr::from(name),
-    credential: AuthCredential::None,
-    scope: RoleScope::DatabaseScoped,
-    allowed_db_id: Some(db),
-    can_login: true,
-    can_create_db: false,
-    can_create_role: false,
-    bypass_rls: false,
-    can_replicate: false,
-    conn_limit: -1,
-    valid_until_us: None,
-    timeout_ceiling: TimeoutCeiling {
-      statement_ms,
-      ..TimeoutCeiling::default()
-    },
-  }
 }
 
 /// Seeds one keyspace and returns its logical key list.
@@ -264,7 +250,8 @@ async fn seed_keyspace(
     txn.put(key.clone(), tag.as_bytes().to_vec())?;
     key_li.push(key);
   }
-  txn.commit(None).await?;
+  let fence = store.shard_fence(&key_li[0])?;
+  txn.commit(&[fence], None).await?;
   Ok(key_li)
 }
 
@@ -384,26 +371,14 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
 
   let catalog_cluster = MockKvCluster::new();
   let catalog_client = catalog_cluster.scoped_by_name("anydb")?;
-  let catalog = Catalog::new(catalog_client.clone())?;
-  let org_store = OrgStore::new(catalog_client);
+  let catalog = Catalog::new(catalog_client)?;
   let org_id = OrgId::new(7);
   let db_id = DatabaseId::new(7);
-  let org_meta = OrgMeta {
-    org_id,
-    name: LocalHipStr::from("ceiling-org"),
-    timeout_ceiling: TimeoutCeiling {
-      statement_ms: 100,
-      ..TimeoutCeiling::default()
-    },
-    ..OrgMeta::default()
+  let org_ceiling = TimeoutCeiling {
+    statement_ms: 100,
+    ..TimeoutCeiling::default()
   };
-  let org_policy = Some(OrgPolicy {
-    timeout_ceiling: org_meta.timeout_ceiling,
-    max_conn: org_meta.max_conn,
-  });
-  org_store
-    .upsert_org(&org_meta, TimeoutBudget::empty())
-    .await?;
+  let org_policy = Some(OrgPolicy::new(org_ceiling, 0));
   let wide_ceiling = TimeoutCeiling {
     statement_ms: 200,
     ..TimeoutCeiling::default()
@@ -438,17 +413,47 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     )
     .await
     .is_ok();
-  let role_reject = org_store
-    .create_role(
-      &role_of(org_id, 1, "wide_app", db_id, 200),
+
+  let role_cluster = MockKvCluster::new();
+  let role_cfg = AnyDbConfig::default();
+  let role_ks = role_cluster.register_keyspace(&role_cfg.keyspace)?;
+  let role_engine = Rc::new(EngineCtx::from_backend_with_keyspace(
+    role_cluster.scoped(role_ks.clone()),
+    role_ks,
+    &role_cfg,
+  )?);
+  let (tenant, tenant_db, alice) = role_engine
+    .seed("ceiling-org", "ceiling_db", "alice", org_ceiling)
+    .await?;
+  let bob = role_engine
+    .create_role(CreateRoleSpec::login(
+      OrgId::new(tenant.tenant_id),
+      tenant_db.db_id,
+      "bob",
+      false,
+      CapMask::EMPTY,
+      None,
+    ))
+    .await?;
+  let bob_auth = auth_lookup(tenant.clone(), tenant_db.clone(), bob)
+    .identity
+    .clone();
+  let mut bob_sess = EmbedSqlSession::new(Rc::clone(&role_engine), bob_auth);
+  let role_reject = bob_sess
+    .execute_simple(
+      "ALTER ROLE bob SET statement_timeout = '200ms'",
       TimeoutBudget::empty(),
+      &AbortSource::new().token(),
     )
     .await
-    .is_err_and(|err| err.sqlstate() == SQLSTATE_INSUFFICIENT_PRIVILEGE);
-  let role_ok = org_store
-    .create_role(
-      &role_of(org_id, 2, "narrow_app", db_id, 50),
+    .is_err_and(|err| err.sqlstate == SQLSTATE_INSUFFICIENT_PRIVILEGE);
+  let alice_auth = auth_lookup(tenant, tenant_db, alice).identity.clone();
+  let mut alice_sess = EmbedSqlSession::new(Rc::clone(&role_engine), alice_auth);
+  let role_ok = alice_sess
+    .execute_simple(
+      "ALTER ROLE bob SET statement_timeout = '50ms'",
       TimeoutBudget::empty(),
+      &AbortSource::new().token(),
     )
     .await
     .is_ok();
@@ -460,16 +465,17 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let destroy_store_b = destroy_cluster.scoped_by_name("destroy_b")?;
   let destroy_codec_a = destroy_store_a.codec().clone();
   let destroy_codec_b = destroy_store_b.codec().clone();
-  seed_table_row(&destroy_store_a, 1_024, DESTROY_ROW_CNT).await?;
-  seed_table_row(&destroy_store_b, 1_024, DESTROY_ROW_CNT).await?;
-  let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, 1_024);
+  seed_table_row(&destroy_store_a, FIRST_USER_PHYS_TABLE_ID, DESTROY_ROW_CNT).await?;
+  seed_table_row(&destroy_store_b, FIRST_USER_PHYS_TABLE_ID, DESTROY_ROW_CNT).await?;
+  let (cross_start, cross_end) = table_destroy_range(&destroy_codec_b, FIRST_USER_PHYS_TABLE_ID);
   let cross_rejected = destroy_codec_a
     .validate_physical_range(&cross_start, &cross_end)
     .is_err();
-  let (valid_start, valid_end) = logical_table_range(1_024);
+  let (valid_start, valid_end) = logical_table_range(FIRST_USER_PHYS_TABLE_ID);
   validate_range(&valid_start, &valid_end, FIRST_USER_PHYS_TABLE_ID)?;
+  let destroy_fence = destroy_store_a.shard_fence(&valid_start)?;
   destroy_store_a
-    .delete_range(&valid_start, &valid_end, None)
+    .delete_range(&[destroy_fence], &valid_start, &valid_end, None)
     .await?;
   let all_range = KeyRange::forward(Vec::new(), Vec::new(), DESTROY_ROW_CNT + 8);
   let a_left = destroy_store_a.scan(&all_range, None, None).await?.len();
@@ -485,7 +491,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let safe_point = SafePointSet::new();
   safe_point.register(gc_id_a);
   safe_point.register(gc_id_b);
-  let reg_a = SafePointRegistration::new(&gc_codec_a, KeyspaceSlot::Engine(EngineKind::Pg), 0, 1);
+  let reg_a = SafePointRegistration::new(&gc_codec_a, KeyspaceSlot::Engine(EngineId::PG), 0, 1);
   let now = Instant::now();
   safe_point.advance_txn_safe_point(gc_id_a, 100, now)?;
   let b_before = safe_point.gc_bound(gc_id_b)?.txn_safe_point;

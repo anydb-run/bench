@@ -4,9 +4,9 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, KeyspaceId, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId,
-  TierPolicy,
+  ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TierPolicy,
 };
+use anydb_spi_type::KeyspaceId;
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts_core::{TsConfig, parse_or_tokenize_vector};
 use anydb_pg_proto::{DecodeBuf, encode_datum_binary, encode_datum_text};
@@ -192,7 +192,7 @@ pub(super) fn bench_row_v2(
     table_id: TableId::new(1),
     name: "bench_datatypes".into(),
     pg_oid: 100,
-    phys_table_id: 100,
+    phys_table_id: anydb_catalog::FIRST_USER_PHYS_TABLE_ID,
     temporary: false,
     unlogged: false,
     replica_identity: ReplicaIdentity::Default,
