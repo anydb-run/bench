@@ -22,16 +22,63 @@ fn oltp_shape_is_measured() -> TestResult {
     let sample_cnt = Scale::smoke().oltp_op_cnt as u64;
     assert_eq!(out.point_get.count, sample_cnt);
     assert_eq!(out.one_pc.count, sample_cnt);
-    assert_eq!(out.two_pc.count, sample_cnt);
+    assert_eq!(out.multi_key.count, sample_cnt);
     assert_eq!(out.force_lock.count, sample_cnt);
     assert!(out.point_get_tps > 0.0);
     assert!(out.one_pc_tps > 0.0);
-    assert!(out.two_pc_tps > 0.0);
+    assert!(out.multi_key_tps > 0.0);
     assert!(out.force_lock_tps > 0.0);
     assert!(out.batch_unary_key_per_s > 0.0);
     assert!(out.batch_coalesced_key_per_s > 0.0);
     assert!(out.batch_unary.count > 0);
     assert!(out.batch_coalesced.count > 0);
+    for metric in [
+      "multi_key_p50",
+      "multi_key_p95",
+      "multi_key_p99",
+      "multi_key_tps",
+    ] {
+      assert!(
+        report.row_li.iter().any(|row| row.metric == metric),
+        "missing {metric}"
+      );
+    }
+    let multi_key_p50 = report
+      .row_li
+      .iter()
+      .find(|row| row.metric == "multi_key_p50")
+      .expect("multi_key_p50 row");
+    assert_eq!(multi_key_p50.note, "single-store multi-key commit");
+    assert!(
+      !report
+        .row_li
+        .iter()
+        .any(|row| row.metric.contains("two_pc") || row.note.contains("multi-shard"))
+    );
+    assert!(
+      report
+        .check_li
+        .iter()
+        .any(|check| check.name == "oltp_single_store_fences" && check.passed)
+    );
+    assert!(report.passed(), "{:?}", report.check_li);
+    Ok::<(), Box<dyn Error>>(())
+  })
+}
+
+#[test]
+fn oltp_single_op_boundary_succeeds() -> TestResult {
+  let rt = MockRuntime::new()?;
+  rt.block_on(async {
+    let mut report = report();
+    let mut scale = Scale::smoke();
+    scale.oltp_op_cnt = 1;
+    scale.oltp_key_cnt = 1;
+    let out = oltp::run(&mut report, scale).await?;
+    assert_eq!(out.point_get.count, 1);
+    assert_eq!(out.one_pc.count, 1);
+    assert_eq!(out.multi_key.count, 1);
+    assert_eq!(out.force_lock.count, 1);
     assert!(report.passed(), "{:?}", report.check_li);
     Ok::<(), Box<dyn Error>>(())
   })

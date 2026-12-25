@@ -1,16 +1,15 @@
-//! Open-loop OLTP: point get, one-phase commit and pessimistic force lock.
+//! Open-loop OLTP: point get, single-key/multi-key commit and pessimistic force lock.
 
 use core::{future::Future, hint::spin_loop};
 use std::time::{Duration, Instant};
 
 use anydb_base::{SqlDiag, Tso};
 use anydb_mock_kv::spi::{MemKvStore, MockKvCluster, ScopedMemKvStore, ScopedMemKvTxn};
-use anydb_pg_engine::{
-  AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed,
-};
+use anydb_pg_engine::{AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed};
 use anydb_plugin_core::PluginSet;
 use anydb_spi_kv::{
-  KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, WriteCond, WriteItem, WriteOp,
+  CommitRes, KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, ShardFence, WriteCond, WriteItem,
+  WriteOp,
 };
 use hlc_clock::HlcTs;
 use itoa::Buffer as IntBuffer;
@@ -48,10 +47,10 @@ pub struct OltpOut {
   pub one_pc: LatSummary,
   /// One-phase commit transactions per second.
   pub one_pc_tps: f64,
-  /// Flushed single-key commit forced onto two-phase commit.
-  pub two_pc: LatSummary,
-  /// Two-phase commit transactions per second.
-  pub two_pc_tps: f64,
+  /// Single-store multi-key commit.
+  pub multi_key: LatSummary,
+  /// Multi-key commit transactions per second.
+  pub multi_key_tps: f64,
   /// Pessimistic single-key force lock.
   pub force_lock: LatSummary,
   /// Force-lock transactions per second.
@@ -89,11 +88,22 @@ fn key_of(index: usize) -> Vec<u8> {
   key_of_prefix(b'a', index)
 }
 
-/// Commit shape exercised by an OLTP transaction measurement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CommitShape {
-  SingleKey,
-  MultiKey,
+/// Deduplicates identical shard fences and rejects conflicting fences for one shard.
+fn dedup_shard_fences(fence_li: &[ShardFence]) -> Result<Vec<ShardFence>> {
+  let mut out: Vec<ShardFence> = Vec::with_capacity(fence_li.len());
+  for &fence in fence_li {
+    if let Some(&existing) = out.iter().find(|existing| existing.shard == fence.shard) {
+      if existing != fence {
+        return Err(Error::Input(format!(
+          "conflicting shard fence for {:?}: {existing:?} vs {fence:?}",
+          fence.shard
+        )));
+      }
+      continue;
+    }
+    out.push(fence);
+  }
+  Ok(out)
 }
 
 /// Seeds `key_cnt` committed point rows.
@@ -136,36 +146,45 @@ async fn point_get(
   Ok((hist.summary(), rate(scale.oltp_op_cnt, elapsed)))
 }
 
-/// Measures one transaction shape.
+/// Measures one transaction shape and verifies monotonic commit timestamps.
 async fn txn_shape<F, Fut>(
   store: &ScopedMemKvStore,
   scale: Scale,
-  expect: CommitShape,
   mut op: F,
-) -> Result<(LatSummary, f64)>
+) -> Result<(LatSummary, f64, Option<HlcTs>)>
 where
-  F: FnMut(ScopedMemKvTxn) -> Fut,
-  Fut: Future<Output = Result<CommitShape>>,
+  F: FnMut(ScopedMemKvTxn, usize) -> Fut,
+  Fut: Future<Output = KvResult<CommitRes>>,
 {
   let mut hist = Hist::new()?;
   let mut loop_ = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
+  let mut last_commit_ts: Option<HlcTs> = None;
   let started = Instant::now();
-  for _ in 0..scale.oltp_op_cnt {
+  for index in 0..scale.oltp_op_cnt {
     let (intended, _) = loop_.next(Instant::now(), MAX_LAG);
     pace_until(intended);
     let txn = store.begin(None).await?;
+    let start_ts = txn.start_ts();
     let begin = Instant::now();
-    let mode = op(txn).await?;
+    let commit_res = op(txn, index).await?;
     let end = Instant::now();
-    if mode != expect {
+    if commit_res.commit_ts <= start_ts
+      || last_commit_ts.is_some_and(|prev| commit_res.commit_ts <= prev)
+    {
       return Err(Error::Input(format!(
-        "commit shape changed: expected {expect:?}, got {mode:?}"
+        "non-monotonic commit_ts {:?} (start_ts={start_ts:?}, prev={last_commit_ts:?})",
+        commit_res.commit_ts
       )));
     }
+    last_commit_ts = Some(commit_res.commit_ts);
     hist.record_observed(intended, begin, end)?;
   }
   let elapsed = started.elapsed().as_secs_f64();
-  Ok((hist.summary(), rate(scale.oltp_op_cnt, elapsed)))
+  Ok((
+    hist.summary(),
+    rate(scale.oltp_op_cnt, elapsed),
+    last_commit_ts,
+  ))
 }
 
 /// Measures one point-read request shape.
@@ -281,6 +300,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   let snapshot_ts = seed(&store, scale.oltp_key_cnt).await?;
   let fence_a = store.shard_fence(&key_of_prefix(b'a', 0))?;
   let fence_b = store.shard_fence(&key_of_prefix(b'b', 0))?;
+  let multi_fence_li = dedup_shard_fences(&[fence_a, fence_b])?;
 
   let (point_get, point_get_tps) =
     point_get(&store, snapshot_ts, scale.oltp_key_cnt, scale).await?;
@@ -303,18 +323,25 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "offered open-loop rate per shape",
   );
 
-  let (one_pc, one_pc_tps) = txn_shape(
-    &store,
-    scale,
-    CommitShape::SingleKey,
-    |mut txn| async move {
-      let key = key_of(txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1));
-      txn.put(key, b"value".to_vec())?;
-      let _ = txn.commit(&[fence_a], None).await?;
-      Ok(CommitShape::SingleKey)
-    },
-  )
+  let (one_pc, one_pc_tps, one_last_ts) = txn_shape(&store, scale, |mut txn, index| async move {
+    let key = key_of(index % scale.oltp_key_cnt.max(1));
+    txn.put(key, b"value".to_vec())?;
+    txn.commit(&[fence_a], None).await
+  })
   .await?;
+  if let Some(commit_ts) = one_last_ts {
+    let last_idx = (scale.oltp_op_cnt - 1) % scale.oltp_key_cnt.max(1);
+    if store
+      .get(&key_of(last_idx), Some(commit_ts), None)
+      .await?
+      .as_deref()
+      != Some(b"value")
+    {
+      return Err(Error::Input(String::from(
+        "one_pc committed key missing or mismatched on readback",
+      )));
+    }
+  }
   report.push(
     DIM,
     "one_pc_p50",
@@ -326,45 +353,75 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
   report.push(DIM, "one_pc_p99", one_pc.p99_us, "us", String::new());
   report.push(DIM, "one_pc_tps", one_pc_tps, "txn/s", String::new());
 
-  let (two_pc, two_pc_tps) = txn_shape(
-    &store,
-    scale,
-    CommitShape::MultiKey,
-    |mut txn| async move {
-      let idx = txn.start_ts().physical_ms as usize % scale.oltp_key_cnt.max(1);
-      txn.put(key_of_prefix(b'a', idx), b"value".to_vec())?;
-      txn.put(key_of_prefix(b'b', idx), b"value".to_vec())?;
-      let _ = txn.commit(&[fence_a, fence_b], None).await?;
-      Ok(CommitShape::MultiKey)
-    },
-  )
-  .await?;
+  let multi_fences = multi_fence_li.as_slice();
+  let (multi_key, multi_key_tps, multi_last_ts) =
+    txn_shape(&store, scale, |mut txn, index| async move {
+      let idx = index % scale.oltp_key_cnt.max(1);
+      txn.put(key_of_prefix(b'a', idx), b"multi_value".to_vec())?;
+      txn.put(key_of_prefix(b'b', idx), b"multi_value".to_vec())?;
+      txn.commit(multi_fences, None).await
+    })
+    .await?;
+  if let Some(commit_ts) = multi_last_ts {
+    let last_idx = (scale.oltp_op_cnt - 1) % scale.oltp_key_cnt.max(1);
+    if store
+      .get(&key_of_prefix(b'a', last_idx), Some(commit_ts), None)
+      .await?
+      .as_deref()
+      != Some(b"multi_value")
+      || store
+        .get(&key_of_prefix(b'b', last_idx), Some(commit_ts), None)
+        .await?
+        .as_deref()
+        != Some(b"multi_value")
+    {
+      return Err(Error::Input(String::from(
+        "multi_key committed keys missing or mismatched on readback",
+      )));
+    }
+  }
   report.push(
     DIM,
-    "two_pc_p50",
-    two_pc.p50_us,
+    "multi_key_p50",
+    multi_key.p50_us,
     "us",
-    "multi-shard coordinated commit",
+    "single-store multi-key commit",
   );
-  report.push(DIM, "two_pc_p95", two_pc.p95_us, "us", String::new());
-  report.push(DIM, "two_pc_p99", two_pc.p99_us, "us", String::new());
-  report.push(DIM, "two_pc_tps", two_pc_tps, "txn/s", String::new());
+  report.push(DIM, "multi_key_p95", multi_key.p95_us, "us", String::new());
+  report.push(DIM, "multi_key_p99", multi_key.p99_us, "us", String::new());
+  report.push(DIM, "multi_key_tps", multi_key_tps, "txn/s", String::new());
 
   let mut force_hist = Hist::new()?;
   let mut force_loop = OpenLoop::new(Instant::now(), scale.oltp_rate_per_s)?;
+  let mut prev_force_commit_ts: Option<HlcTs> = None;
   let force_started = Instant::now();
   for index in 0..scale.oltp_op_cnt {
     let (intended, _) = force_loop.next(Instant::now(), MAX_LAG);
     pace_until(intended);
     let key = key_of(index % scale.oltp_key_cnt.max(1));
     let mut txn = store.begin(None).await?;
+    let start_ts = txn.start_ts();
     let begin = Instant::now();
     txn
-      .lock_keys(&[key.as_slice()], LockMode::Exclusive, LockWaitPolicy::NoWait, None)
+      .lock_keys(
+        &[key.as_slice()],
+        LockMode::Exclusive,
+        LockWaitPolicy::NoWait,
+        None,
+      )
       .await?;
     txn.put(key, b"value".to_vec())?;
-    txn.commit(&[fence_a], None).await?;
+    let commit_res = txn.commit(&[fence_a], None).await?;
     let end = Instant::now();
+    if commit_res.commit_ts <= start_ts
+      || prev_force_commit_ts.is_some_and(|prev| commit_res.commit_ts <= prev)
+    {
+      return Err(Error::Input(format!(
+        "non-monotonic force_lock commit_ts {:?} (start_ts={start_ts:?}, prev={prev_force_commit_ts:?})",
+        commit_res.commit_ts
+      )));
+    }
+    prev_force_commit_ts = Some(commit_res.commit_ts);
     force_hist.record_observed(intended, begin, end)?;
   }
   let force_elapsed = force_started.elapsed().as_secs_f64();
@@ -468,10 +525,15 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     ),
   );
   report.check(
+    "oltp_single_store_fences",
+    fence_a == fence_b && multi_fence_li.as_slice() == [fence_a],
+    format!("deduplicated {} shard fence(s)", multi_fence_li.len()),
+  );
+  report.check(
     "oltp_samples",
     point_get.count == scale.oltp_op_cnt as u64
       && one_pc.count == scale.oltp_op_cnt as u64
-      && two_pc.count == scale.oltp_op_cnt as u64
+      && multi_key.count == scale.oltp_op_cnt as u64
       && force.count == scale.oltp_op_cnt as u64
       && sql_point_get.count == sql_op_cnt as u64,
     format!("samples per shape: {}", scale.oltp_op_cnt),
@@ -480,7 +542,16 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     "oltp_percentile_order",
     point_get.p50_us <= point_get.p95_us
       && point_get.p95_us <= point_get.p99_us
-      && point_get.p99_us <= point_get.max_us,
+      && point_get.p99_us <= point_get.max_us
+      && one_pc.p50_us <= one_pc.p95_us
+      && one_pc.p95_us <= one_pc.p99_us
+      && one_pc.p99_us <= one_pc.max_us
+      && multi_key.p50_us <= multi_key.p95_us
+      && multi_key.p95_us <= multi_key.p99_us
+      && multi_key.p99_us <= multi_key.max_us
+      && force.p50_us <= force.p95_us
+      && force.p95_us <= force.p99_us
+      && force.p99_us <= force.max_us,
     "p50 <= p95 <= p99 <= max",
   );
 
@@ -489,8 +560,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     point_get_tps,
     one_pc,
     one_pc_tps,
-    two_pc,
-    two_pc_tps,
+    multi_key,
+    multi_key_tps,
     force_lock: force,
     force_lock_tps: force_tps,
     sql_point_get,
@@ -502,4 +573,30 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     batch_coalesced_key_per_s,
     key_cnt: scale.oltp_key_cnt,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use anydb_spi_type::{Epoch, NodeId, ShardId};
+
+  use super::*;
+
+  #[test]
+  fn dedup_shard_fences_collapses_identical_single_shard() {
+    let fence = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(1));
+    let deduped = dedup_shard_fences(&[fence, fence]).expect("identical fences dedup");
+    assert_eq!(deduped, vec![fence]);
+    assert!(dedup_shard_fences(&[]).expect("empty fences").is_empty());
+  }
+
+  #[test]
+  fn dedup_shard_fences_preserves_distinct_shards_and_rejects_conflicts() {
+    let fence_a = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(1));
+    let fence_b = ShardFence::new(ShardId::new(2), NodeId::new(2), Epoch::new(3));
+    let deduped = dedup_shard_fences(&[fence_a, fence_b, fence_a]).expect("distinct shards");
+    assert_eq!(deduped, vec![fence_a, fence_b]);
+
+    let stale_a = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(2));
+    assert!(dedup_shard_fences(&[fence_a, stale_a]).is_err());
+  }
 }
