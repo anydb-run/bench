@@ -29,11 +29,13 @@ fn idle_slot_and_metering_stay_within_budget() {
   assert!(out.reclaimed_page_cnt > 0);
   assert!(out.reclaim > Duration::ZERO);
   if cfg!(any(target_os = "linux", target_os = "macos")) {
-    assert!(out.rss_base_byte.is_some());
-    assert!(out.rss_hot_byte.is_some());
-    assert!(out.rss_deep_byte.is_some());
-    assert!(out.rss_after_byte.is_some());
-    assert!(out.rss_reclaim_delta_byte.is_some());
+    let base = out.rss_base_byte.expect("baseline RSS sample");
+    let hot = out.rss_hot_byte.expect("hot RSS sample");
+    let deep = out.rss_deep_byte.expect("deep RSS sample");
+    let after = out.rss_after_byte.expect("post-reclaim RSS sample");
+    let reclaim_delta = out.rss_reclaim_delta_byte.expect("RSS reclaim delta");
+    assert!(base > 0 && hot > 0 && deep > 0 && after > 0);
+    assert!(reclaim_delta <= deep);
   }
   assert!(
     out.meter_overhead < idle::METER_LIMIT,

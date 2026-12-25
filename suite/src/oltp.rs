@@ -89,7 +89,7 @@ fn key_of(index: usize) -> Vec<u8> {
 }
 
 /// Deduplicates identical shard fences and rejects conflicting fences for one shard.
-fn dedup_shard_fences(fence_li: &[ShardFence]) -> Result<Vec<ShardFence>> {
+pub fn dedup_shard_fences(fence_li: &[ShardFence]) -> Result<Vec<ShardFence>> {
   let mut out: Vec<ShardFence> = Vec::with_capacity(fence_li.len());
   for &fence in fence_li {
     if let Some(&existing) = out.iter().find(|existing| existing.shard == fence.shard) {
@@ -573,30 +573,4 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<OltpOut> {
     batch_coalesced_key_per_s,
     key_cnt: scale.oltp_key_cnt,
   })
-}
-
-#[cfg(test)]
-mod tests {
-  use anydb_spi_type::{Epoch, NodeId, ShardId};
-
-  use super::*;
-
-  #[test]
-  fn dedup_shard_fences_collapses_identical_single_shard() {
-    let fence = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(1));
-    let deduped = dedup_shard_fences(&[fence, fence]).expect("identical fences dedup");
-    assert_eq!(deduped, vec![fence]);
-    assert!(dedup_shard_fences(&[]).expect("empty fences").is_empty());
-  }
-
-  #[test]
-  fn dedup_shard_fences_preserves_distinct_shards_and_rejects_conflicts() {
-    let fence_a = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(1));
-    let fence_b = ShardFence::new(ShardId::new(2), NodeId::new(2), Epoch::new(3));
-    let deduped = dedup_shard_fences(&[fence_a, fence_b, fence_a]).expect("distinct shards");
-    assert_eq!(deduped, vec![fence_a, fence_b]);
-
-    let stale_a = ShardFence::new(ShardId::new(1), NodeId::new(1), Epoch::new(2));
-    assert!(dedup_shard_fences(&[fence_a, stale_a]).is_err());
-  }
 }

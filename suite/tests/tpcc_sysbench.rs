@@ -242,7 +242,7 @@ fn tpcc_plan_rejects_invalid_scale() {
     let mut config = TpccConfig::smoke();
     config.warehouse_li = warehouse_li;
     assert!(
-      TpccPlan::new(config).is_err(),
+      matches!(TpccPlan::new(config), Err(Error::Input(_))),
       "warehouse list must be rejected"
     );
   }
@@ -250,16 +250,16 @@ fn tpcc_plan_rejects_invalid_scale() {
     let mut config = TpccConfig::smoke();
     config.thread_li = thread_li;
     assert!(
-      TpccPlan::new(config).is_err(),
+      matches!(TpccPlan::new(config), Err(Error::Input(_))),
       "thread list must be rejected"
     );
   }
   let mut config = TpccConfig::smoke();
   config.warmup_s = 0;
-  assert!(TpccPlan::new(config).is_err());
+  assert!(matches!(TpccPlan::new(config), Err(Error::Input(_))));
   let mut config = TpccConfig::smoke();
   config.run_s = 0;
-  assert!(TpccPlan::new(config).is_err());
+  assert!(matches!(TpccPlan::new(config), Err(Error::Input(_))));
 }
 
 #[test]
@@ -280,9 +280,18 @@ fn tpcc_measurement_parses_transaction_histogram_and_tpmc() -> TestResult {
   let measurement = TpccMeasurement::parse(&with_error)?;
   assert_eq!(measurement.error_li().count(), 1);
 
-  assert!(TpccMeasurement::parse("Finished\n").is_err());
-  assert!(TpccMeasurement::parse("[]\n").is_err());
-  assert!(TpccMeasurement::parse(r#"[{"Operation":"NEW_ORDER"}]"#).is_err());
+  assert!(matches!(
+    TpccMeasurement::parse("Finished\n"),
+    Err(Error::Input(msg)) if msg.contains("no operation row")
+  ));
+  assert!(matches!(
+    TpccMeasurement::parse("[]\n"),
+    Err(Error::Input(msg)) if msg.contains("no operation row")
+  ));
+  assert!(matches!(
+    TpccMeasurement::parse(r#"[{"Operation":"NEW_ORDER"}]"#),
+    Err(Error::Input(msg)) if msg.contains("lacks")
+  ));
   Ok(())
 }
 
@@ -553,17 +562,29 @@ fn sysbench_plan_rejects_invalid_thread() {
     let mut config = SysConfig::smoke();
     config.thread_li = thread_li;
     assert!(
-      SysPlan::new(config, SysWorkload::LIST.to_vec()).is_err(),
+      matches!(
+        SysPlan::new(config, SysWorkload::LIST.to_vec()),
+        Err(Error::Input(_))
+      ),
       "thread list must be rejected"
     );
   }
   let mut config = SysConfig::smoke();
   config.table_size = 0;
-  assert!(SysPlan::new(config, SysWorkload::LIST.to_vec()).is_err());
+  assert!(matches!(
+    SysPlan::new(config, SysWorkload::LIST.to_vec()),
+    Err(Error::Input(_))
+  ));
   let mut config = SysConfig::smoke();
   config.run_s = 0;
-  assert!(SysPlan::new(config, SysWorkload::LIST.to_vec()).is_err());
-  assert!(SysPlan::new(SysConfig::smoke(), Vec::new()).is_err());
+  assert!(matches!(
+    SysPlan::new(config, SysWorkload::LIST.to_vec()),
+    Err(Error::Input(_))
+  ));
+  assert!(matches!(
+    SysPlan::new(SysConfig::smoke(), Vec::new()),
+    Err(Error::Input(_))
+  ));
 }
 
 #[test]
@@ -581,8 +602,14 @@ fn sysbench_measurement_parses_rate_latency_and_histogram() -> TestResult {
   assert_eq!(stat.p95_ms, Some(8.0));
   assert!((stat.total_time_s - 5.0012).abs() <= 1e-9);
 
-  assert!(SysStat::parse("").is_err());
-  assert!(SysStat::parse("General statistics:\n").is_err());
+  assert!(matches!(
+    SysStat::parse(""),
+    Err(Error::Input(msg)) if msg.contains("lacks")
+  ));
+  assert!(matches!(
+    SysStat::parse("General statistics:\n"),
+    Err(Error::Input(msg)) if msg.contains("lacks")
+  ));
   Ok(())
 }
 

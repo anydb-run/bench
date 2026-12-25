@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use anydb_bench::{
-  clickbench::{Checksum, load_tidb_baseline as load_clickbench_baseline, parse_query_li as parse_cb_queries},
+  Error,
+  clickbench::{
+    Checksum, load_tidb_baseline as load_clickbench_baseline, parse_query_li as parse_cb_queries,
+  },
   target::Target,
   tpch::{
     Phase as TpchPhase, TpchConfig, TpchPlan, load_tidb_baseline as load_tpch_baseline,
@@ -20,8 +23,8 @@ fn baseline_path(name: &str) -> PathBuf {
 
 #[test]
 fn loads_repo_tidb_baselines_completely() {
-  let tpch = load_tpch_baseline(&baseline_path("analytic-pg-tpch-08c2b.json"))
-    .expect("load tpch baseline");
+  let tpch =
+    load_tpch_baseline(&baseline_path("analytic-pg-tpch-08c2b.json")).expect("load tpch baseline");
   assert_eq!(tpch.scale_factor, 1);
   assert_eq!(tpch.cold.op_li.len(), 22);
   assert_eq!(tpch.warm.op_li.len(), 22);
@@ -53,20 +56,35 @@ fn checksum_hex_round_trip_and_rejects_malformed() {
   let hex = cs.hex();
   let parsed = Checksum::from_hex(&hex).expect("parse checksum");
   assert_eq!(parsed, cs);
-  assert!(Checksum::from_hex("bad").is_err());
-  assert!(Checksum::from_hex("0123/1").is_err());
-  assert!(Checksum::from_hex(&format!("{}/not_a_num", "0".repeat(64))).is_err());
+  assert!(matches!(
+    Checksum::from_hex("bad"),
+    Err(Error::Input(msg)) if msg.contains("missing `/`")
+  ));
+  assert!(matches!(
+    Checksum::from_hex("0123/1"),
+    Err(Error::Input(msg)) if msg.contains("hex digits")
+  ));
+  assert!(matches!(
+    Checksum::from_hex(&format!("{}/not_a_num", "0".repeat(64))),
+    Err(Error::Input(msg)) if msg.contains("row count")
+  ));
 }
 
 #[test]
 fn query_subset_parsers_normalize_and_validate() {
-  assert_eq!(parse_tpch_queries("q19, 10, Q9, q19").unwrap(), vec![19, 10, 9]);
-  assert!(parse_tpch_queries("").is_err());
-  assert!(parse_tpch_queries("q23").is_err());
+  assert_eq!(
+    parse_tpch_queries("q19, 10, Q9, q19").unwrap(),
+    vec![19, 10, 9]
+  );
+  assert!(matches!(parse_tpch_queries(""), Err(Error::Input(_))));
+  assert!(matches!(parse_tpch_queries("q23"), Err(Error::Input(_))));
 
-  assert_eq!(parse_cb_queries("Q29, 24, q29, 30").unwrap(), vec![29, 24, 30]);
-  assert!(parse_cb_queries("").is_err());
-  assert!(parse_cb_queries("Q44").is_err());
+  assert_eq!(
+    parse_cb_queries("Q29, 24, q29, 30").unwrap(),
+    vec![29, 24, 30]
+  );
+  assert!(matches!(parse_cb_queries(""), Err(Error::Input(_))));
+  assert!(matches!(parse_cb_queries("Q44"), Err(Error::Input(_))));
 }
 
 #[test]
@@ -98,7 +116,9 @@ fn single_target_tpch_and_ycsb_plans_skip_tidb() {
   ycfg.tidb_baseline = Some(baseline_path("ycsb-8core.json"));
   let yplan = YcsbPlan::new(ycfg, vec![Workload::A, Workload::B]).expect("ycsb plan");
   let out_dir = Path::new("/tmp/ycsb-baseline-plan-test");
-  yplan.verify_pair_parity(out_dir).expect("ycsb single-target parity");
+  yplan
+    .verify_pair_parity(out_dir)
+    .expect("ycsb single-target parity");
   let yinv_li = yplan.invocation_li(out_dir);
   assert_eq!(yinv_li.len(), 4);
   assert!(yinv_li.iter().all(|inv| inv.target == Target::AnyDb));

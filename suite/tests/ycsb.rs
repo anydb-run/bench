@@ -198,7 +198,10 @@ fn plan_rejects_invalid_thread_list() {
     let mut config = YcsbConfig::smoke();
     config.thread_li = thread_li;
     assert!(
-      Plan::new(config, Workload::LIST.to_vec()).is_err(),
+      matches!(
+        Plan::new(config, Workload::LIST.to_vec()),
+        Err(Error::Input(_))
+      ),
       "thread list must be rejected"
     );
   }
@@ -206,7 +209,10 @@ fn plan_rejects_invalid_thread_list() {
   config.thread_li = vec![8];
   config.op_cnt = 4;
   assert!(
-    Plan::new(config, Workload::LIST.to_vec()).is_err(),
+    matches!(
+      Plan::new(config, Workload::LIST.to_vec()),
+      Err(Error::Input(_))
+    ),
     "fewer operations than workers must be rejected"
   );
 }
@@ -227,10 +233,22 @@ fn measurement_parses_hdr_percentiles_and_errors() -> TestResult {
   let measurement = Measurement::parse(&with_error)?;
   assert_eq!(measurement.error_li().count(), 1);
 
-  assert!(Measurement::parse("").is_err());
-  assert!(Measurement::parse("{}").is_err());
-  assert!(Measurement::parse("[]").is_err());
-  assert!(Measurement::parse(r#"[{"Operation":"READ"}]"#).is_err());
+  assert!(matches!(
+    Measurement::parse(""),
+    Err(Error::Input(msg)) if msg.contains("empty go-ycsb measurement")
+  ));
+  assert!(matches!(
+    Measurement::parse("{}"),
+    Err(Error::Input(msg)) if msg.contains("not a json array")
+  ));
+  assert!(matches!(
+    Measurement::parse("[]"),
+    Err(Error::Input(msg)) if msg.contains("has no row")
+  ));
+  assert!(matches!(
+    Measurement::parse(r#"[{"Operation":"READ"}]"#),
+    Err(Error::Input(msg)) if msg.contains("lacks")
+  ));
   Ok(())
 }
 
@@ -342,7 +360,10 @@ fn work_dir_removes_artifacts_unless_kept() -> TestResult {
   fs::write(removed.file("measurement.json"), b"[]").expect("write artifact");
   assert!(removed_path.exists());
   assert!(
-    WorkDir::at(removed_path.clone()).is_err(),
+    matches!(
+      WorkDir::at(removed_path.clone()),
+      Err(Error::Input(msg)) if msg.contains("work dir")
+    ),
     "an existing directory must not be adopted"
   );
   removed.finish()?;

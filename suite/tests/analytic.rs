@@ -562,12 +562,10 @@ fn tpch_plan_pairs_both_targets() -> TestResult {
   let plan = TpchPlan::new(reuse)?;
   let inv_li = plan.invocation_li();
   assert_eq!(inv_li.len(), 4);
-  assert!(
-    !inv_li.iter().any(|inv| matches!(
-      inv.phase,
-      Phase::CleanupBefore | Phase::Prepare | Phase::CleanupAfter
-    ))
-  );
+  assert!(!inv_li.iter().any(|inv| matches!(
+    inv.phase,
+    Phase::CleanupBefore | Phase::Prepare | Phase::CleanupAfter
+  )));
   Ok(())
 }
 
@@ -594,10 +592,16 @@ fn tpch_q1_official_answer_check() -> TestResult {
   tpch::verify_q1_answer(&out)?;
   let mut bad_sum = out.clone();
   bad_sum.row_li[0][2] = Some(b"37734000.00".to_vec());
-  assert!(tpch::verify_q1_answer(&bad_sum).is_err());
+  assert!(matches!(
+    tpch::verify_q1_answer(&bad_sum),
+    Err(Error::Input(msg)) if msg.contains("column 2")
+  ));
   let mut bad_avg = out.clone();
   bad_avg.row_li[0][6] = Some(b"25.900000".to_vec());
-  assert!(tpch::verify_q1_answer(&bad_avg).is_err());
+  assert!(matches!(
+    tpch::verify_q1_answer(&bad_avg),
+    Err(Error::Input(msg)) if msg.contains("column 6")
+  ));
   Ok(())
 }
 
@@ -616,14 +620,13 @@ Finished\n";
     TpchMeasurement::parse("no summary"),
     Err(Error::Input(_))
   ));
-  assert!(
-    measurement
-      .insert_op(TpchOp {
-        query_index: 1,
-        avg_s: 0.25,
-      })
-      .is_err()
-  );
+  assert!(matches!(
+    measurement.insert_op(TpchOp {
+      query_index: 1,
+      avg_s: 0.25,
+    }),
+    Err(Error::Input(_))
+  ));
   measurement.insert_op(TpchOp {
     query_index: 3,
     avg_s: 0.75,
