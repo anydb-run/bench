@@ -3,10 +3,9 @@
 use std::{collections::BTreeSet, time::Instant};
 
 use anydb_base::Tso;
-use anydb_cdc::{CdcChange, CdcPipeline, PipelineCfg, hlc_to_tso};
+use anydb_cdc::{CdcChange, CdcPipeline, MutationChange, PipelineCfg, hlc_to_tso};
 use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
 use anydb_spi_kv::{KvStore, KvTxn};
-use anydb_spi_sql::ChangeOp;
 use anydb_spi_type::EngineId;
 use itoa::Buffer as IntBuffer;
 
@@ -53,14 +52,15 @@ fn encode_row(event: &CdcChange, out: &mut Vec<u8>) {
   out.push(b'\t');
   out.extend_from_slice(num.format(event.start_ts.get()).as_bytes());
   out.push(b'\t');
-  out.push(match event.op() {
-    ChangeOp::Put => b'I',
-    ChangeOp::Delete => b'D',
-  });
+  let (op_tag, value) = match event.mutation_change() {
+    MutationChange::Put(val) => (b'I', val),
+    MutationChange::Delete => (b'D', &[][..]),
+  };
+  out.push(op_tag);
   out.push(b'\t');
   out.extend_from_slice(&event.key);
   out.push(b'\t');
-  out.extend_from_slice(event.value().unwrap_or_default());
+  out.extend_from_slice(value);
 }
 
 /// Writes one committed row and returns its commit timestamp.
