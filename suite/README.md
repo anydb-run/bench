@@ -36,6 +36,8 @@ cargo bench -p anydb_bench -- --idle-1m --json
 
 ## 对标 tidb-server 的 go-ycsb 运行器
 
+以下示例从基准仓根目录执行。请先为测试实例准备独立的配置目录，在其中放置 `node.nt` 和所需角色配置。示例用 `--conf-dir ./conf/pg` 指定 PostgreSQL 实例的配置目录。
+
 `cargo run -p anydb_bench --bin ycsb` 在同一个 TiKV 9 / PD 集群上，用同一套负载参数分别驱动已启动的 `anydbd`（PostgreSQL 线协议，5432）与 `tidb-server`（MySQL 线协议，14000）。每个负载先 `load` 建表灌数，再按 8、16、32 线程逐档执行 A/B/C/F，最后输出吞吐、p50/p95/p99 与配对比值的 JSON 和 Markdown。
 
 运行前需在两端创建同名数据库并授予登录用户建表与读写权限；两端必须连接同一个 TiKV 9 / PD 集群，否则比值没有意义。
@@ -46,7 +48,7 @@ cargo run -p anydb_bench --bin ycsb -- --smoke --out target/ycsb
 
 # 由运行器拉起服务，结束后回收子进程
 cargo run -p anydb_bench --bin ycsb -- \
-  --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' \
+  --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' \
   --tidb-cmd '../tidb/bin/tidb-server -P 14000' \
   --flamegraph anydbd
 ```
@@ -69,10 +71,10 @@ cargo run -p anydb_bench --bin ycsb -- \
 
 ### MariaDB 线协议对照
 
-`--primary anydbd-mariadb` 让同一个 `anydbd` 进程只启用 MariaDB 监听器，与 `tidb-server` 形成纯 MySQL 线协议对照，排除 PostgreSQL 驱动差异。启动配置使用 `docker/anydb-mariadb.nt`，它复用 `docker/docker-compose.yml` 的 TiKV 9 / PD 集群，并保持 `worker_core_cnt = 8` 与 TiDB 的 `cpus: "8.0"` 对称：
+`--primary anydbd-mariadb` 选择 MariaDB 端点，要求 `anydbd` 已编入 MariaDB 监听器。请在 `./conf/mariadb` 下准备 `node.nt` 和 MariaDB 监听配置。两端都使用 MySQL 线协议时，建议将 `worker_core_cnt = 8` 与 TiDB 的 `cpus: "8.0"` 对齐。
 
 ```bash
-../anydb/target/release/anydbd -c docker/anydb-mariadb.nt &
+../anydb/target/release/anydbd --conf-dir ./conf/mariadb &
 
 cargo run -p anydb_bench --bin ycsb -- \
   --primary anydbd-mariadb \
@@ -81,7 +83,7 @@ cargo run -p anydb_bench --bin ycsb -- \
   --out target/ycsb-mariadb
 ```
 
-`--anydb-mariadb-cmd '../anydb/target/release/anydbd -c docker/anydb-mariadb.nt'` 可由运行器代管进程生命周期；未给出时要求 3306 已有服务。报告文件名使用 `anydbd-mariadb` 前缀，与 PostgreSQL 结果不会相互覆盖。
+`--anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./conf/mariadb'` 可由运行器代管进程生命周期；未给出时要求 3306 已有服务。报告文件名使用 `anydbd-mariadb` 前缀，与 PostgreSQL 结果不会相互覆盖。
 
 ## 对标 tidb-server 的 TPC-C 与 sysbench 运行器
 
@@ -99,7 +101,7 @@ cargo run -p anydb_bench --bin tpcc_sysbench -- --smoke
 
 # 由运行器拉起服务，结束后回收子进程
 cargo run -p anydb_bench --bin tpcc_sysbench -- \
-  --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' \
+  --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' \
   --tidb-cmd '../tidb/bin/tidb-server -P 14000'
 ```
 
@@ -122,7 +124,7 @@ sysbench 先清表并灌入 `sbtest`，再对两个负载逐线程档位执行�
 
 两端只在数据库驱动与连接参数上不同，仓库、线程、表规模、预热与测量窗口完全一致。计划一致性与输出解析由 `tests/tpcc_sysbench.rs` 覆盖。
 
-MariaDB 对照同样使用 `docker/anydb-mariadb.nt`。`go-tpc` 与 `sysbench` 都切换到 MySQL 驱动和 3306 端口，TPC-C 一致性检查与 sysbench 断言保持不变：
+MariaDB 对照沿用前面以 `--conf-dir ./conf/mariadb` 启动的测试实例。`go-tpc` 与 `sysbench` 都切换到 MySQL 驱动和 3306 端口，TPC-C 一致性检查与 sysbench 断言保持不变：
 
 ```bash
 cargo run -p anydb_bench --bin tpcc_sysbench -- \

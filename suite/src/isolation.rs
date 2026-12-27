@@ -15,7 +15,9 @@ use anydb_catalog::{Catalog, DatabaseMeta, FIRST_USER_PHYS_TABLE_ID, OrgPolicy};
 use anydb_cdc::SafePointRegistration;
 use anydb_ddl::{SafePointPlane, SafePointSet, validate_range};
 use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
-use anydb_pg_engine::{AnyDbConfig, CreateRoleSpec, EmbedSqlSession, EngineCtx, auth::auth_lookup};
+use anydb_pg_engine::{
+  AnyDbConfig, CreateRoleSpec, EmbedSqlSession, EngineCtx, auth::try_auth_lookup,
+};
 use anydb_pg_proto::SqlSessionSpi;
 use anydb_spi_kv::{KeyRange, KvStore, KvTxn};
 use anydb_spi_tenant::CapMask;
@@ -443,7 +445,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
       None,
     ))
     .await?;
-  let bob_auth = auth_lookup(tenant.clone(), tenant_db.clone(), bob)
+  let bob_auth = try_auth_lookup(tenant.clone(), tenant_db.clone(), bob)
+    .map_err(anydb_tenant::Error::from)?
     .identity
     .clone();
   let mut bob_sess = EmbedSqlSession::new(Rc::clone(&role_engine), bob_auth);
@@ -455,7 +458,10 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     )
     .await
     .is_err_and(|err| err.sqlstate == SQLSTATE_INSUFFICIENT_PRIVILEGE);
-  let alice_auth = auth_lookup(tenant, tenant_db, alice).identity.clone();
+  let alice_auth = try_auth_lookup(tenant, tenant_db, alice)
+    .map_err(anydb_tenant::Error::from)?
+    .identity
+    .clone();
   let mut alice_sess = EmbedSqlSession::new(Rc::clone(&role_engine), alice_auth);
   let role_ok = alice_sess
     .execute_simple(

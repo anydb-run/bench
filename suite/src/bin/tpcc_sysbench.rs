@@ -4,13 +4,16 @@
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- --smoke
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- --out target/tpcc-sysbench
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- \
-//!   --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' \
+//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' \
 //!   --tidb-cmd '../tidb/bin/tidb-server -P 14000'
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- \
 //!   --primary anydbd-mariadb \
-//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd -c docker/anydb-mariadb.nt' \
+//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./conf/mariadb' \
 //!   --tidb-cmd '../tidb/bin/tidb-server -P 14000'
 //! ```
+//!
+//! Each test configuration directory must contain node.nt. The MariaDB
+//! example requires a build with a MariaDB listener.
 //!
 //! Both servers must already listen on their configured ports, or be supplied
 //! as `--anydbd-cmd` / `--anydb-mariadb-cmd` / `--tidb-cmd`. `--primary`

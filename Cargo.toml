@@ -36,23 +36,24 @@ useless_transmute = "deny"
 transmutes_expressible_as_ptr_casts = "deny"
 
 [workspace.dependencies.anydb_int]
-path = "../anydb/core/int"
+path = "../anydb/type/core/int"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_base]
-path = "../anydb/core/base"
+path = "../anydb/type/core/base"
 version = "0.1.4"
 
 [workspace.dependencies.anydb_fts_core]
-path = "../anydb/core/fts"
-version = "0.1.2"
+package = "fts_kernel"
+path = "../anydb/alg/text/fts_kernel"
+version = "0.1.0"
 
 [workspace.dependencies.anydb_tuple]
-path = "../anydb/core/tuple"
+path = "../anydb/type/core/tuple"
 version = "0.1.1"
 
 [workspace.dependencies.anydb_expr]
-path = "../anydb/core/expr"
+path = "../anydb/type/core/expr"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_spi_type]
@@ -84,7 +85,7 @@ path = "../anydb/mock/kv"
 version = "0.1.0"
 
 [workspace.dependencies.anydb_runtime]
-path = "../anydb/engine/runtime"
+path = "../anydb/app/engine/runtime"
 version = "0.1.1"
 
 [workspace.dependencies.anydb_pg_proto]
@@ -112,11 +113,11 @@ path = "../anydb/db/pg/parser"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_catalog]
-path = "../anydb/engine/catalog"
+path = "../anydb/rel/engine/catalog"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_autoid]
-path = "../anydb/engine/autoid"
+path = "../anydb/rel/engine/autoid"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_plan]
@@ -124,7 +125,7 @@ path = "../anydb/sql/plan"
 version = "0.1.1"
 
 [workspace.dependencies.anydb_index]
-path = "../anydb/engine/index"
+path = "../anydb/rel/engine/index"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_gen]
@@ -136,20 +137,20 @@ path = "../anydb/db/pg/sysview"
 version = "0.1.1"
 
 [workspace.dependencies.anydb_store]
-path = "../anydb/engine/store"
+path = "../anydb/rel/engine/store"
 version = "0.1.2"
 default-features = false
 
 [workspace.dependencies.anydb_ddl]
-path = "../anydb/engine/ddl"
+path = "../anydb/rel/engine/ddl"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_partition]
-path = "../anydb/engine/partition"
+path = "../anydb/rel/engine/partition"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_fts]
-path = "../anydb/engine/fts"
+path = "../anydb/rel/engine/fts"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_exec]
@@ -185,11 +186,11 @@ path = "../anydb/net"
 version = "0.1.4"
 
 [workspace.dependencies.anydb_usage]
-path = "../anydb/engine/usage"
+path = "../anydb/tenant/engine/usage"
 version = "0.1.1"
 
 [workspace.dependencies.anydb_cdc]
-path = "../anydb/engine/cdc"
+path = "../anydb/rel/engine/cdc"
 version = "0.1.2"
 
 [workspace.dependencies.anydb_trigger]

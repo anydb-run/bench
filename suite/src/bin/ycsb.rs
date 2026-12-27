@@ -4,11 +4,14 @@
 //! cargo run -p anydb_bench --bin ycsb -- --smoke
 //! cargo run -p anydb_bench --bin ycsb -- --out target/ycsb --keep
 //! cargo run -p anydb_bench --bin ycsb -- \
-//!   --anydbd-cmd '../anydb/target/release/anydbd -c anydb.nt' --flamegraph anydbd
+//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' --flamegraph anydbd
 //! cargo run -p anydb_bench --bin ycsb -- \
 //!   --primary anydbd-mariadb \
-//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd -c docker/anydb-mariadb.nt'
+//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./conf/mariadb'
 //! ```
+//!
+//! Each test configuration directory must contain node.nt. The MariaDB
+//! example requires a build with a MariaDB listener.
 //!
 //! Both servers must already listen on their configured ports, or be supplied
 //! as `--anydbd-cmd` / `--anydb-mariadb-cmd` / `--tidb-cmd`. `--primary`
