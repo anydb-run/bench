@@ -267,6 +267,7 @@ dependencies = [
  "ord_histogram",
  "ordkey",
  "pg_bytea",
+ "pg_copy_wire",
  "record_boundary",
  "sampled_ndv",
  "smallvec",
