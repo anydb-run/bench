@@ -221,6 +221,10 @@ version = "0.1.1"
 path = "../anydb/app/cli"
 version = "0.1.2"
 
+[workspace.dependencies.wsieve]
+path = "../anydb/alg/cache/wsieve"
+version = "0.1.1"
+
 [workspace.dependencies.hlc_clock]
 path = "../anydb/alg/dist/hlc_clock"
 version = "0.2.0"

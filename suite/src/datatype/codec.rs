@@ -4,12 +4,12 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use anydb_base::{
-  ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, SqlType, TableId, TierPolicy,
+  ColId, DatabaseId, Datum, OrgId, OwnedDatum, RoleId, SchemaId, TableId, TierPolicy,
 };
 use anydb_catalog::{ColumnMeta, ReplicaIdentity, TableMeta};
 use anydb_fts_core::{TsConfig, parse_or_tokenize_vector};
 use anydb_pg_proto::{DecodeBuf, encode_datum_binary, encode_datum_text};
-use anydb_spi_type::KeyspaceId;
+use anydb_spi_type::{KeyspaceId, SqlType};
 use anydb_store::{decode_row, encode_row};
 use anydb_tuple::RowKeyAad;
 

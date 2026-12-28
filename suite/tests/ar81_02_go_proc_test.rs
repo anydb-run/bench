@@ -47,9 +47,9 @@ fn run_build_handles_success_env_exit_and_signal() {
 
   let env_args = [
     String::from("-c"),
-    String::from("test \"$AR81_02_ENV\" = ready"),
+    String::from("test \"$GO_PROC_TEST_ENV\" = ready"),
   ];
-  let env_li = [(String::from("AR81_02_ENV"), String::from("ready"))];
+  let env_li = [(String::from("GO_PROC_TEST_ENV"), String::from("ready"))];
   rt.block_on(run_build(&rt, sh, &env_args, &env_li))
     .expect("env var must be forwarded");
 
@@ -69,7 +69,7 @@ fn run_build_handles_success_env_exit_and_signal() {
 #[test]
 fn run_build_with_timeout_kills_and_reaps_timed_out_child() {
   let rt = RuntimeBuilder::new().build().expect("runtime");
-  let dir = temp_dir().join(format!("ar81-02-timeout-{}", id()));
+  let dir = temp_dir().join(format!("go-proc-timeout-{}", id()));
   let _ = remove_dir_all(&dir);
   create_dir_all(&dir).expect("create temp dir");
   let pid_file = dir.join("child.pid");
@@ -108,7 +108,7 @@ fn run_build_with_timeout_kills_and_reaps_timed_out_child() {
 #[test]
 fn build_go_bin_creates_parent_directory_before_running_go() {
   let rt = RuntimeBuilder::new().build().expect("runtime");
-  let dir = temp_dir().join(format!("ar81-02-build-bin-{}", id()));
+  let dir = temp_dir().join(format!("go-proc-build-bin-{}", id()));
   let _ = remove_dir_all(&dir);
   let out_bin = dir.join("nested").join("bin").join("go-tpc");
   let missing_src = dir.join("nonexistent-src");

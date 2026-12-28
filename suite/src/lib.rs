@@ -48,6 +48,7 @@ pub mod oltp;
 pub mod org;
 pub mod proc_util;
 pub mod report;
+pub mod s3;
 pub mod scale;
 pub mod sysbench;
 pub mod target;

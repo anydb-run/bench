@@ -1,10 +1,10 @@
 //! Synthetic tables, seeders and execution kernels for the HTAP benchmark.
 
 use core::{cmp::Ordering, num::NonZeroU32};
-use std::{collections::BTreeMap, rc::Rc};
+use std::collections::BTreeMap;
 
 use anydb_base::{
-  ColId, DatabaseId, OrgId, OwnedDatum, RoleId, SchemaId, SqlDiag, SqlType, TableId, TierPolicy,
+  ColId, DatabaseId, OrgId, OwnedDatum, RoleId, SchemaId, SqlDiag, TableId, TierPolicy,
   TimeoutBudget,
 };
 use anydb_catalog::{
@@ -18,10 +18,10 @@ use anydb_exec::{
 use anydb_index::Handle;
 use anydb_mock_kv::spi::ScopedMemKvStore;
 use anydb_plan::AggFunc;
+use anydb_spi_type::SqlType;
 use anydb_sql_dialect::{NoSysView, PgDialect};
 use anydb_sql_ir::{NullOrder, SortDir};
-use anydb_store::{SqlTxn, SqlTxnCfg, TableStore};
-use hio::sync::Mutex;
+use anydb_store::{SqlTxn, SqlTxnCfg, SqlTxnOwner, TableStore};
 
 use crate::{
   error::{Error, Result},
@@ -203,10 +203,10 @@ pub(super) async fn run_agg_on(
   table: &TableStore,
 ) -> Result<Vec<DataRow>> {
   let cfg = SqlTxnCfg::new().with_keyspace_id(store.codec().id());
-  let txn = Rc::new(Mutex::new(SqlTxn::begin(store.clone(), cfg).await?));
+  let txn = SqlTxnOwner::new(SqlTxn::begin(store.clone(), cfg).await?);
   let scan = TableScanExec::new(
     TableStore::new(table.meta().clone(), ColId::new(1))?,
-    txn,
+    txn.handle(),
     vec![ColId::new(2), ColId::new(4)],
     vec![SqlType::Int8, SqlType::Float8],
   );
@@ -217,7 +217,9 @@ pub(super) async fn run_agg_on(
     vec![AggSpec::new(AggFunc::Sum, Some(ScalarExpr::Col(1)))],
     vec![SqlType::Int8, SqlType::Float8],
   )));
-  collect_exec(&mut exec).await
+  let rows = collect_exec(&mut exec).await;
+  txn.rollback().await?;
+  rows
 }
 
 /// Full-row pull of the analytics table.
@@ -228,15 +230,17 @@ pub(super) async fn pull_analytic(
   out_ty: Vec<SqlType>,
 ) -> Result<Vec<DataRow>> {
   let cfg = SqlTxnCfg::new().with_keyspace_id(store.codec().id());
-  let txn = Rc::new(Mutex::new(SqlTxn::begin(store.clone(), cfg).await?));
+  let txn = SqlTxnOwner::new(SqlTxn::begin(store.clone(), cfg).await?);
   let scan = TableScanExec::new(
     TableStore::new(table.meta().clone(), ColId::new(1))?,
-    txn,
+    txn.handle(),
     projection,
     out_ty,
   );
   let mut exec = PhysExec::Scan(Box::new(ScanExec::Table(scan)));
-  collect_exec(&mut exec).await
+  let rows = collect_exec(&mut exec).await;
+  txn.rollback().await?;
+  rows
 }
 
 /// Projected scan + full `SortedExec` followed by client-side partition truncation to `TOP_N_LIMIT`.
@@ -245,10 +249,10 @@ pub(super) async fn run_topn_on(
   table: &TableStore,
 ) -> Result<Vec<(i64, i64)>> {
   let cfg = SqlTxnCfg::new().with_keyspace_id(store.codec().id());
-  let txn = Rc::new(Mutex::new(SqlTxn::begin(store.clone(), cfg).await?));
+  let txn = SqlTxnOwner::new(SqlTxn::begin(store.clone(), cfg).await?);
   let scan = TableScanExec::new(
     TableStore::new(table.meta().clone(), ColId::new(1))?,
-    txn,
+    txn.handle(),
     vec![ColId::new(2), ColId::new(4)],
     vec![SqlType::Int8, SqlType::Float8],
   );
@@ -268,7 +272,9 @@ pub(super) async fn run_topn_on(
       },
     ],
   )));
-  let row_li = collect_exec(&mut exec).await?;
+  let row_li = collect_exec(&mut exec).await;
+  txn.rollback().await?;
+  let row_li = row_li?;
   let mut out = Vec::new();
   let mut cur_group: Option<i64> = None;
   let mut cur_cnt = 0_usize;
@@ -334,15 +340,17 @@ pub(super) async fn pull_vector(
   out_ty: Vec<SqlType>,
 ) -> Result<Vec<DataRow>> {
   let cfg = SqlTxnCfg::new().with_keyspace_id(store.codec().id());
-  let txn = Rc::new(Mutex::new(SqlTxn::begin(store.clone(), cfg).await?));
+  let txn = SqlTxnOwner::new(SqlTxn::begin(store.clone(), cfg).await?);
   let scan = TableScanExec::new(
     TableStore::new(table.meta().clone(), ColId::new(1))?,
-    txn,
+    txn.handle(),
     projection,
     out_ty,
   );
   let mut exec = PhysExec::Scan(Box::new(ScanExec::Table(scan)));
-  collect_exec(&mut exec).await
+  let rows = collect_exec(&mut exec).await;
+  txn.rollback().await?;
+  rows
 }
 
 /// Computes squared L2 distance.

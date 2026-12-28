@@ -8,11 +8,12 @@ mod fixture;
 
 use std::time::Instant;
 
-use anydb_base::{ColId, SqlType, Tso};
+use anydb_base::{ColId, Tso};
 use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
 use anydb_pg_engine::{AnyDbConfig, AnyDbInstance, EngineCtx, cdc_feed::BackgroundCdcFeed};
 use anydb_plugin_core::PluginSet;
 use anydb_spi_kv::{KeyRange, KvStore, WriteCond, WriteItem, WriteOp};
+use anydb_spi_type::SqlType;
 use anydb_store::TableStore;
 use fixture::{
   aggregate_matches, analytic_meta, diag, embedding, local_aggregate, local_topn,

@@ -1,0 +1,44 @@
+//! Independent mixed-object S3 workload benchmark.
+//!
+//! The module owns the whole measurement path: an async per-core HTTP/1.1 S3
+//! client with pure SigV4 header signing, deterministic object generation and
+//! streaming verification, resource telemetry, and the report that renders
+//! Markdown, JSON and a [`crate::report::BenchReport`] projection. It never
+//! touches the gateway, the protocol or the connection pool, so the numbers
+//! describe a real object store without depending on the benchmark harness'
+//! mock cluster.
+
+pub mod client;
+pub mod config;
+pub mod report;
+pub mod run;
+pub mod sigv4;
+pub mod telemetry;
+
+/// Objects at or below this length stay inline in the object metadata path.
+pub const INLINE_THRESHOLD_BYTE: usize = 16 * 1024;
+/// Objects above this length are stored across multiple packed stripes.
+pub const PACK_THRESHOLD_BYTE: usize = 1024 * 1024;
+/// Payload length of one streaming write or read window.
+pub const STREAM_CHUNK_BYTE: usize = 4 * 1024 * 1024;
+/// Default streaming window budget of one in-flight request.
+pub const DEFAULT_STREAM_WINDOW_BYTE: usize = 4 * 1024 * 1024;
+/// Benchmark dimension name used by every report row.
+pub const DIM: &str = "s3_object";
+
+pub use client::{
+  ByteRange, HeadOutcome, ListOutcome, OpRecord, RangeAbortOutcome, S3Client, is_success,
+};
+pub use config::{AccessDist, RoundPhase, S3BenchConfig, WorkloadMix, key_index, payload_seed};
+pub use report::{
+  CancelAudit, CleanupInventory, GroupKey, GroupSummary, MemoryModelAblation, RoundSample,
+  S3BenchReport,
+};
+pub use run::{run, run_in_runtime};
+pub use sigv4::{
+  SignInput, SignedHeaders, StreamDigest, UNSIGNED_PAYLOAD, expected_digest, fill_payload_chunk,
+  format_amz_date, hex_encode, sign_headers, verify_payload_chunk,
+};
+pub use telemetry::{
+  BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck, snapshot,
+};

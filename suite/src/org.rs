@@ -3,8 +3,9 @@
 use core::mem::size_of;
 use std::time::Instant;
 
-use anydb_base::{BoundedLru, DatabaseId, OrgId};
+use anydb_base::{DatabaseId, OrgId};
 use anydb_pg_engine::OrgCatalog;
+use wsieve::WSieve;
 
 use crate::{
   alloc::snapshot,
@@ -142,9 +143,9 @@ pub fn run(report: &mut BenchReport, scale: Scale) -> Result<OrgOut> {
   }
 
   let cache_cap = scale.cache_cap.max(1);
-  let cache = BoundedLru::new(cache_cap)?;
+  let mut cache = WSieve::try_new(cache_cap, usize::MAX)?;
   for index in 0..org_cnt {
-    let _ = cache.insert(index as u64, index as u64);
+    let _ = cache.insert(index as u64, index as u64, 0)?;
   }
   let cache_peak = cache.slot_cnt() * size_of::<(u64, u64, usize)>() + cache.len() * 8;
   let mut cache_hist = Hist::new()?;

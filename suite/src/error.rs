@@ -38,6 +38,9 @@ pub enum Error {
   /// Core primitive failure.
   #[error("base: {0}")]
   Base(#[from] anydb_base::Error),
+  /// Cache failure.
+  #[error("cache: {0}")]
+  Cache(#[from] wsieve::Error),
   /// Tenant control-plane failure.
   #[error("tenant: {0}")]
   Tenant(#[from] anydb_tenant::Error),

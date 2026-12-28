@@ -1,0 +1,4 @@
+# Enable the MariaDB wire protocol listener (--conf-dir ./docker/conf/mariadb).
+# All other protocol listeners remain disabled by omitting their .nt files.
+enabled: true
+plain_listen: 127.0.0.1:3306

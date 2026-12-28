@@ -95,7 +95,7 @@ fn clickbench_warm_summary_round_trips_persisted_fields() {
   report.push_pair(anydb, tidb).expect("push pair");
   let json = report.to_json().expect("render json");
 
-  let dir = TempDir::new("ar81-03-cb-roundtrip");
+  let dir = TempDir::new("baseline-cb-roundtrip");
   let path = dir.write_json("cb.json", &json);
   let loaded = load_clickbench_baseline(&path).expect("reload clickbench baseline");
   let loaded_q1 = loaded.sample_map.get(&1).expect("loaded q1");
@@ -107,7 +107,7 @@ fn clickbench_warm_summary_round_trips_persisted_fields() {
 
 #[test]
 fn shared_baseline_validation_rejects_missing_overflow_and_negative_fields() {
-  let dir = TempDir::new("ar81-03-validation");
+  let dir = TempDir::new("baseline-validation");
 
   let cb_missing = dir.write_json("cb_missing.json", r#"{"warm_cnt":3,"row_li":[]}"#);
   assert!(matches!(

@@ -4,7 +4,7 @@
 use std::{
   cell::Cell,
   env::temp_dir,
-  fs::{canonicalize, create_dir_all, read_to_string, remove_dir_all, write},
+  fs::{canonicalize, create_dir_all, read_dir, read_to_string, remove_dir_all, write},
   path::{Path, PathBuf},
   process::id,
 };
@@ -61,6 +61,58 @@ fn docker_dir() -> PathBuf {
     .join("../docker")
     .canonicalize()
     .expect("docker dir")
+}
+
+/// Reads every file of a multi-file `.nt` configuration directory, sorted by name.
+fn read_conf_dir(dir: &Path) -> Vec<(String, String)> {
+  let mut entries = read_dir(dir)
+    .unwrap_or_else(|err| panic!("read conf dir {}: {err}", dir.display()))
+    .map(|entry| entry.expect("conf dir entry").path())
+    .collect::<Vec<_>>();
+  entries.sort();
+  entries
+    .into_iter()
+    .map(|path| {
+      let name = path
+        .file_name()
+        .expect("conf file name")
+        .to_string_lossy()
+        .into_owned();
+      let body = read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read conf file {}: {err}", path.display()));
+      (name, body)
+    })
+    .collect()
+}
+
+/// Looks up the body of one named `.nt` file inside a conf dir listing.
+fn conf_body<'a>(files: &'a [(String, String)], name: &str) -> &'a str {
+  files
+    .iter()
+    .find(|(file, _)| file == name)
+    .map(|(_, body)| body.as_str())
+    .unwrap_or_else(|| panic!("conf dir must contain {name}"))
+}
+
+/// Asserts a conf dir exposes exactly `expected_li` and none of `forbidden_li`.
+fn assert_conf_dir_files(files: &[(String, String)], expected_li: &[&str], forbidden_li: &[&str]) {
+  let name_li = files
+    .iter()
+    .map(|(name, _)| name.as_str())
+    .collect::<Vec<_>>();
+  for forbidden in forbidden_li {
+    assert!(
+      !name_li.contains(forbidden),
+      "protocol file {forbidden} must stay absent so its listener stays disabled"
+    );
+  }
+  assert_eq!(name_li, expected_li);
+  for (name, body) in files {
+    assert!(
+      !body.contains("-c "),
+      "{name} must not advertise the legacy single-file `-c` invocation"
+    );
+  }
 }
 
 #[test]
@@ -341,8 +393,48 @@ fn compose_files_share_conf_dir_contract_and_drop_legacy_template() {
     !dir.join("anydb.nt").exists(),
     "legacy docker/anydb.nt must be removed"
   );
-  assert!(dir.join("anydb-mariadb.nt").exists());
-  assert!(dir.join("anydb-valkey.nt").exists());
+  assert!(
+    !dir.join("anydb-mariadb.nt").exists(),
+    "legacy monolithic docker/anydb-mariadb.nt must be removed in favor of conf/mariadb"
+  );
+  assert!(
+    !dir.join("anydb-valkey.nt").exists(),
+    "legacy monolithic docker/anydb-valkey.nt must be removed in favor of conf/valkey"
+  );
+
+  let mariadb_files = read_conf_dir(&dir.join("conf").join("mariadb"));
+  assert_conf_dir_files(
+    &mariadb_files,
+    &["mariadb.nt", "node.nt", "obj.nt"],
+    &["pg.nt", "valkey.nt", "oracle.nt"],
+  );
+  let mariadb_node = conf_body(&mariadb_files, "node.nt");
+  assert!(mariadb_node.contains("node_id: 1"));
+  assert!(mariadb_node.contains("worker_core_cnt: 8"));
+  assert!(mariadb_node.contains("keyspace_prefix: anydb"));
+  assert!(mariadb_node.contains("admin_listen: 127.0.0.1:9187"));
+  assert!(conf_body(&mariadb_files, "obj.nt").contains("enabled: true"));
+  let mariadb_proto = conf_body(&mariadb_files, "mariadb.nt");
+  assert!(mariadb_proto.contains("enabled: true"));
+  assert!(mariadb_proto.contains("plain_listen: 127.0.0.1:3306"));
+  assert!(!mariadb_proto.contains("inline_value_max_byte"));
+
+  let valkey_files = read_conf_dir(&dir.join("conf").join("valkey"));
+  assert_conf_dir_files(
+    &valkey_files,
+    &["node.nt", "obj.nt", "valkey.nt"],
+    &["pg.nt", "mariadb.nt", "oracle.nt"],
+  );
+  let valkey_node = conf_body(&valkey_files, "node.nt");
+  assert!(valkey_node.contains("node_id: 1"));
+  assert!(valkey_node.contains("worker_core_cnt: 8"));
+  assert!(valkey_node.contains("keyspace_prefix: anydb"));
+  assert!(valkey_node.contains("admin_listen: 127.0.0.1:9187"));
+  assert!(conf_body(&valkey_files, "obj.nt").contains("enabled: true"));
+  let valkey_proto = conf_body(&valkey_files, "valkey.nt");
+  assert!(valkey_proto.contains("enabled: true"));
+  assert!(valkey_proto.contains("plain_listen: 127.0.0.1:6379"));
+  assert!(valkey_proto.contains("inline_value_max_byte: 1024"));
 
   let wait_ready = read_to_string(dir.join("wait_ready.sh")).expect("read wait_ready.sh");
   assert!(

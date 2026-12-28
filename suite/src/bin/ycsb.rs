@@ -4,10 +4,10 @@
 //! cargo run -p anydb_bench --bin ycsb -- --smoke
 //! cargo run -p anydb_bench --bin ycsb -- --out target/ycsb --keep
 //! cargo run -p anydb_bench --bin ycsb -- \
-//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' --flamegraph anydbd
+//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./docker/conf/pg' --flamegraph anydbd
 //! cargo run -p anydb_bench --bin ycsb -- \
 //!   --primary anydbd-mariadb \
-//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./conf/mariadb'
+//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./docker/conf/mariadb'
 //! ```
 //!
 //! Each test configuration directory must contain node.nt. The MariaDB

@@ -1,0 +1,7 @@
+# Multi-file AnyDB node configuration for the MariaDB OLTP benchmark (--conf-dir).
+# Usage: ../anydb/target/release/anydbd --conf-dir ./docker/conf/mariadb
+
+node_id: 1
+worker_core_cnt: 8
+keyspace_prefix: anydb
+admin_listen: 127.0.0.1:9187

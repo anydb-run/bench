@@ -3,11 +3,12 @@
 use core::{hint::black_box, mem::size_of, str::FromStr};
 use std::time::Instant;
 
-use anydb_base::{Datum, OwnedDatum, SqlArray, SqlArrayRef, SqlDecimal, SqlType};
+use anydb_base::{Datum, OwnedDatum, SqlArray, SqlArrayRef, SqlDecimal};
 use anydb_fts_core::{TsConfig, parse_or_build_query, parse_or_tokenize_vector};
 use anydb_pg_proto::{
   decode_array_binary, decode_pg_array_binary, encode_array_binary, encode_datum_binary,
 };
+use anydb_spi_type::SqlType;
 use bigdecimal::BigDecimal;
 use sonic_rs::{JsonValueTrait, Value};
 

@@ -4,11 +4,11 @@
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- --smoke
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- --out target/tpcc-sysbench
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- \
-//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./conf/pg' \
+//!   --anydbd-cmd '../anydb/target/release/anydbd --conf-dir ./docker/conf/pg' \
 //!   --tidb-cmd '../tidb/bin/tidb-server -P 14000'
 //! cargo run -p anydb_bench --bin tpcc_sysbench -- \
 //!   --primary anydbd-mariadb \
-//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./conf/mariadb' \
+//!   --anydb-mariadb-cmd '../anydb/target/release/anydbd --conf-dir ./docker/conf/mariadb' \
 //!   --tidb-cmd '../tidb/bin/tidb-server -P 14000'
 //! ```
 //!

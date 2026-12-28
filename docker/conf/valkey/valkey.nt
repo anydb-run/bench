@@ -1,0 +1,5 @@
+# Enable the Valkey protocol listener (--conf-dir ./docker/conf/valkey).
+# All other protocol listeners remain disabled by omitting their .nt files.
+enabled: true
+plain_listen: 127.0.0.1:6379
+inline_value_max_byte: 1024

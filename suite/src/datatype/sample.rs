@@ -66,9 +66,9 @@ impl SampleSet {
       .collect();
 
     let vector: Vec<f32> = (0..1536).map(|i| ((i % 97) as f32) * 0.01).collect();
-    let ts = Timestamp::from_microsecond(1_735_689_600_123_456).unwrap_or(Timestamp::UNIX_EPOCH);
-    let inet = IpNet::from_str("10.42.19.7/24").unwrap_or_default();
-    let cidr = IpNet::from_str("192.168.0.0/16").unwrap_or_default();
+    let ts = Timestamp::from_microsecond(1_735_689_600_123_456).map_err(input_err)?;
+    let inet = IpNet::from_str("10.42.19.7/24").map_err(input_err)?;
+    let cidr = IpNet::from_str("192.168.0.0/16").map_err(input_err)?;
     let uuid = Uuid::from_bytes([
       0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0x4d, 0xef, 0x80, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
       0x77,

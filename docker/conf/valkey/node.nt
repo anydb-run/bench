@@ -1,0 +1,6 @@
+# Multi-file AnyDB node configuration for the Valkey comparison benchmark (--conf-dir).
+# Worker core count matches the cpus: "8.0" quota of valkey-server and kvrocks.
+node_id: 1
+worker_core_cnt: 8
+keyspace_prefix: anydb
+admin_listen: 127.0.0.1:9187
