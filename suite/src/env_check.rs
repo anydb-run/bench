@@ -22,7 +22,6 @@ use sonic_rs::{Array, Object, Value};
 
 pub use self::conf_dir::{ConfDirOutcome, resolve_conf_dir_request, validate_explicit_conf_dir};
 use self::conf_dir::{evaluate_conf, parse_anydb_container_line};
-
 use crate::{
   error::{Error, Result},
   work_dir::WorkDir,

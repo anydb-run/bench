@@ -360,7 +360,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
       cold_out.row_li
     )));
   }
-  let cached_after_cold = engine_handle.plan_cache_len();
+  let cached_after_cold = engine_handle.probe().plan_cache_len();
   let mut warm_hist = Hist::new()?;
   for _ in 0..sample_total {
     let begin = Instant::now();
@@ -378,7 +378,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
       )));
     }
   }
-  let cached_after_warm = engine_handle.plan_cache_len();
+  let cached_after_warm = engine_handle.probe().plan_cache_len();
   let cache_hit = cached_after_cold > 0 && cached_after_warm == cached_after_cold;
   report.push(
     DIM,

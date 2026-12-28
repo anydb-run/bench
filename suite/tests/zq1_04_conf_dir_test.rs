@@ -176,7 +176,10 @@ fn probe_rejects_invalid_conf_dir_before_sampling() {
 #[test]
 fn probe_rejects_stale_container_mount_for_explicit_conf_dir() {
   let dir = TempDir::new("stale");
-  dir.write("node.nt", "worker_core_cnt: 8\nadmin_listen: 0.0.0.0:9187\n");
+  dir.write(
+    "node.nt",
+    "worker_core_cnt: 8\nadmin_listen: 0.0.0.0:9187\n",
+  );
   let explicit = ConfDirOutcome::Valid {
     dir: canon(dir.path()),
     worker_core_cnt: 8,
@@ -185,8 +188,7 @@ fn probe_rejects_stale_container_mount_for_explicit_conf_dir() {
 DOCKER=1
 ANYDB_CONTAINER=anydb-bench-anydb|bind|1|/srv/other/conf|1|1|8|8
 ";
-  let input =
-    ProbeInput::new("release", "linux", "x86_64", 16, 1).with_conf_dir_request(explicit);
+  let input = ProbeInput::new("release", "linux", "x86_64", 16, 1).with_conf_dir_request(explicit);
   let info = parse_probe_output(sample, &input);
   assert!(!info.passed);
   assert_eq!(info.conf_valid, Some(false));
@@ -204,9 +206,15 @@ ANYDB_CONTAINER=anydb-bench-anydb|bind|1|/srv/other/conf|1|1|8|8
 #[test]
 fn server_cmd_hint_parses_and_validates_conf_dir() {
   let dir4 = TempDir::new("hint4");
-  dir4.write("node.nt", "worker_core_cnt: 4\nadmin_listen: 0.0.0.0:9187\n");
+  dir4.write(
+    "node.nt",
+    "worker_core_cnt: 4\nadmin_listen: 0.0.0.0:9187\n",
+  );
   let dir8 = TempDir::new("hint8");
-  dir8.write("node.nt", "worker_core_cnt: 8\nadmin_listen: 0.0.0.0:9187\n");
+  dir8.write(
+    "node.nt",
+    "worker_core_cnt: 8\nadmin_listen: 0.0.0.0:9187\n",
+  );
 
   let hint4 = format!(
     "../anydb/target/release/anydbd --conf-dir {}",
@@ -308,11 +316,9 @@ fn compose_files_share_conf_dir_contract_and_drop_legacy_template() {
   let dir = docker_dir();
   let compose = read_to_string(dir.join("docker-compose.yml")).expect("read compose");
   assert!(compose.contains("name: ${COMPOSE_PROJECT_NAME:-anydb-bench}"));
-  assert!(
-    compose.contains(
-      "container_name: ${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}"
-    )
-  );
+  assert!(compose.contains(
+    "container_name: ${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}"
+  ));
   assert!(compose.contains("- --conf-dir"));
   assert!(compose.contains("- /etc/anydb"));
   assert!(compose.contains("${ANYDB_CONF_DIR:-./conf/pg}:/etc/anydb:ro"));
@@ -333,7 +339,9 @@ fn compose_files_share_conf_dir_contract_and_drop_legacy_template() {
   assert!(dir.join("anydb-valkey.nt").exists());
 
   let wait_ready = read_to_string(dir.join("wait_ready.sh")).expect("read wait_ready.sh");
-  assert!(wait_ready.contains("${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}"));
+  assert!(
+    wait_ready.contains("${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}")
+  );
   assert!(!wait_ready.contains("anydb-bench-anydb"));
 }
 
@@ -403,7 +411,10 @@ fn validate_pg_conf_dir_accepts_repo_conf_in_bridge_and_host_mode() {
   assert!(text.contains("network_mode=bridge"));
 
   let (ok, text) = runner.validate_pg_conf_dir(&conf_pg, "linux", &[]);
-  assert!(ok, "docker/conf/pg must validate in Linux host mode: {text}");
+  assert!(
+    ok,
+    "docker/conf/pg must validate in Linux host mode: {text}"
+  );
   assert!(text.contains("network_mode=host"));
 }
 
@@ -460,7 +471,10 @@ fn validate_pg_conf_dir_requires_explicit_admin_listen_and_non_loopback() {
     "enabled: true\nplain_listen: 0.0.0.0:5432\n",
   );
   let (ok, text) = runner.validate_pg_conf_dir(loopback_admin.path(), "darwin", &[]);
-  assert!(!ok, "loopback admin_listen must fail in bridge mode: {text}");
+  assert!(
+    !ok,
+    "loopback admin_listen must fail in bridge mode: {text}"
+  );
   assert!(text.contains("unreachable in bridge mode"));
 
   let wrong_port = TempDir::new("wrong-admin-port");
@@ -495,7 +509,10 @@ fn validate_pg_conf_dir_checks_pg_enabled_and_plain_listen() {
     "enabled: true\nplain_listen: 127.0.0.1:5432\n",
   );
   let (ok, text) = runner.validate_pg_conf_dir(loopback_pg.path(), "darwin", &[]);
-  assert!(!ok, "loopback plain_listen must fail in bridge mode: {text}");
+  assert!(
+    !ok,
+    "loopback plain_listen must fail in bridge mode: {text}"
+  );
   assert!(text.contains("unreachable in bridge mode"));
 
   let disabled = TempDir::new("disabled");
@@ -546,7 +563,10 @@ fn validate_pg_conf_dir_checks_linux_host_mode_ports() {
   assert!(ok, "matching host mode ports must validate: {text}");
 
   let (ok, text) = runner.validate_pg_conf_dir(host_ports.path(), "linux", &[]);
-  assert!(!ok, "default ADMIN_PORT must reject admin port 9999: {text}");
+  assert!(
+    !ok,
+    "default ADMIN_PORT must reject admin port 9999: {text}"
+  );
   assert!(text.contains("ADMIN_PORT=9187"));
 
   let host_admin_ok = TempDir::new("host-admin-ok");
@@ -568,7 +588,10 @@ fn validate_pg_conf_dir_checks_linux_host_mode_ports() {
 #[test]
 fn probe_rejects_mismatched_worker_cnt_across_containers_and_explicit_dir() {
   let dir = TempDir::new("worker-drift");
-  dir.write("node.nt", "worker_core_cnt: 4\nadmin_listen: 0.0.0.0:9187\n");
+  dir.write(
+    "node.nt",
+    "worker_core_cnt: 4\nadmin_listen: 0.0.0.0:9187\n",
+  );
   let explicit = ConfDirOutcome::Valid {
     dir: canon(dir.path()),
     worker_core_cnt: 4,

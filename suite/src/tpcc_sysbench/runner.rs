@@ -159,7 +159,9 @@ async fn run_compare(
 ) -> Result<bool, String> {
   let mut failed = false;
   if let Some(plan) = tpcc_plan {
-    let report = run_tpcc(rt, plan, work_dir).await?.with_env(env_info.clone());
+    let report = run_tpcc(rt, plan, work_dir)
+      .await?
+      .with_env(env_info.clone());
     let json = report.to_json().map_err(|err| err.to_string())?;
     write_report_pair(base, "tpcc", &json, &report.to_markdown())?;
     write_stdout(&report.to_markdown())?;
