@@ -29,7 +29,7 @@ use crate::{
       S3BenchReport,
     },
     sigv4::fill_payload_chunk,
-    telemetry::{ResourceDelta, SaturationCheck, classify_bottleneck, snapshot},
+    telemetry::{BottleneckKind, ResourceDelta, SaturationCheck, classify_bottleneck, snapshot},
   },
 };
 
@@ -324,7 +324,15 @@ fn median_sample(round_li: &[RoundSample]) -> RoundSample {
     .map(|round| round.elapsed_s)
     .sum::<f64>()
     .max(1.0e-9);
+  out.saturation.socket_error_cnt = out.socket_error_cnt;
   out.saturation.valid = round_li.iter().all(|round| round.saturation.valid);
+  if !out.saturation.valid {
+    out.bottleneck = if round_li.iter().any(|round| round.saturation.saturated()) {
+      BottleneckKind::ClientSaturated
+    } else {
+      BottleneckKind::Unclassified
+    };
+  }
   out
 }
 
