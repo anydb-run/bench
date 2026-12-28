@@ -82,6 +82,7 @@ dependencies = [
  "ihash",
  "log",
  "thiserror",
+ "wsieve",
 ]
 
 [[package]]
@@ -94,7 +95,6 @@ dependencies = [
  "bigdecimal",
  "getrandom 0.4.4",
  "hashbrown",
- "hio",
  "hio_ctrl",
  "hio_exec",
  "hio_sync",
@@ -184,6 +184,7 @@ dependencies = [
  "ordkey",
  "strum",
  "thiserror",
+ "wsieve",
  "zerocopy",
 ]
 
@@ -194,6 +195,7 @@ dependencies = [
  "anydb_base",
  "anydb_spi_kv",
  "anydb_spi_type",
+ "byte_ancestor",
  "hio",
  "hio_chan",
  "hio_mesh",
@@ -232,6 +234,7 @@ dependencies = [
  "loser_tree",
  "ordkey",
  "thiserror",
+ "wsieve",
  "zerocopy",
 ]
 
@@ -308,6 +311,7 @@ dependencies = [
  "strum",
  "thiserror",
  "uuid",
+ "wsieve",
  "zmij",
 ]
 
@@ -353,6 +357,7 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_type",
  "anydb_tuple",
+ "hio",
  "hipstr",
  "hlc_clock",
  "icode",
@@ -363,6 +368,7 @@ dependencies = [
  "thiserror",
  "uuid",
  "vec_dist",
+ "wsieve",
  "zerocopy",
 ]
 
@@ -692,6 +698,7 @@ dependencies = [
  "anydb_tuple",
  "equi_depth",
  "freq_sketch",
+ "hio",
  "hipstr",
  "ihash",
  "ord_histogram",
@@ -699,6 +706,7 @@ dependencies = [
  "sampled_ndv",
  "smallvec",
  "thiserror",
+ "wsieve",
  "xor_filter",
 ]
 
@@ -1070,6 +1078,10 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "byte_ancestor"
+version = "0.1.1"
 
 [[package]]
 name = "byte_wild"
@@ -1490,7 +1502,6 @@ dependencies = [
  "hio_cert_trait",
  "hio_chan",
  "hio_conn",
- "hio_ctrl",
  "hio_dns",
  "hio_exec",
  "hio_fs",
