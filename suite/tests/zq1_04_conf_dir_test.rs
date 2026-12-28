@@ -329,7 +329,13 @@ fn compose_files_share_conf_dir_contract_and_drop_legacy_template() {
   assert!(linux.contains("  anydb:"));
   assert!(linux.contains("network_mode: host"));
   assert!(linux.contains("ports: !reset []"));
-  assert!(!linux.contains("--conf-dir"));
+  assert!(
+    linux
+      .lines()
+      .filter(|line| !line.trim_start().starts_with('#'))
+      .all(|line| !line.contains("--conf-dir")),
+    "linux override must inherit --conf-dir from base compose"
+  );
 
   assert!(
     !dir.join("anydb.nt").exists(),
