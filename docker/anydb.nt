@@ -1,4 +1,5 @@
-# anydbd configuration template matching bench/docker/docker-compose.yml.
+# Legacy single-file anydbd template retained only for manual `-c` runs.
+# Containerized bench/docker compose stacks mount `./conf/pg` (`node.nt`, `pg.nt`, `obj.nt`) via `--conf-dir /etc/anydb`.
 
 worker_core_cnt: 8
 admin_listen: 127.0.0.1:9187

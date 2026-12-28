@@ -58,6 +58,212 @@ compose_file_args() {
   esac
 }
 
+# Report effective Docker networking mode for the pg stack.
+pg_network_mode() {
+  if [ "$ANYDB_HOST_OS" = linux ]; then
+    printf 'host\n'
+  else
+    printf 'bridge\n'
+  fi
+}
+
+# Canonicalize a path when it refers to an existing directory.
+canonical_dir() {
+  local dir=$1
+  if [ -d "$dir" ]; then
+    (cd "$dir" && pwd -P)
+  else
+    printf '%s\n' "$dir"
+  fi
+}
+
+# Resolve the active PG node configuration directory (`ANYDB_CONF_DIR` or `./conf/pg`).
+resolve_pg_conf_dir() {
+  local raw=${ANYDB_CONF_DIR:-$BENCH_DOCKER_DIR/conf/pg}
+  if [ -d "$raw" ]; then
+    canonical_dir "$raw"
+  elif [[ "$raw" != /* ]] && [ -d "$BENCH_DOCKER_DIR/$raw" ]; then
+    canonical_dir "$BENCH_DOCKER_DIR/$raw"
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+
+# Read a top-level `key: value` scalar from a NestedText `.nt` file.
+nt_field_value() {
+  local file=$1
+  local key=$2
+  [ -f "$file" ] || return 0
+  awk -v k="$key" '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    $0 ~ "^" k ":[[:space:]]*" {
+      sub("^" k ":[[:space:]]*", "", $0)
+      sub(/[[:space:]]*#.*$/, "", $0)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+      if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") ||
+          (substr($0, 1, 1) == "'"'"'" && substr($0, length($0), 1) == "'"'"'")) {
+        $0 = substr($0, 2, length($0) - 2)
+      }
+      print $0
+      exit
+    }
+  ' "$file"
+}
+
+# Extract trailing `:port` from an `ip:port` listener address.
+listen_port() {
+  local addr=$1
+  case "$addr" in
+    *:*) printf '%s\n' "${addr##*:}" ;;
+    *) ;;
+  esac
+}
+
+# Validate multi-file `--conf-dir` directory before starting or sampling the pg stack.
+validate_pg_conf_dir() {
+  local conf_dir=$1
+  local node_nt="$conf_dir/node.nt"
+  local pg_nt="$conf_dir/pg.nt"
+  local net_mode worker_cnt pg_enabled admin_listen pg_listen data_dir
+  local admin_lport pg_lport expected_admin expected_pg f nt_files
+
+  if [ ! -d "$conf_dir" ]; then
+    echo "conf_check: FAIL configuration directory '$conf_dir' does not exist" >&2
+    return 1
+  fi
+  if [ ! -f "$node_nt" ] || [ ! -s "$node_nt" ]; then
+    echo "conf_check: FAIL missing required non-empty node.nt in '$conf_dir'" >&2
+    return 1
+  fi
+
+  worker_cnt=$(nt_field_value "$node_nt" worker_core_cnt)
+  case "$worker_cnt" in
+    ''|*[!0-9]*|0*)
+      echo "conf_check: FAIL invalid or missing worker_core_cnt='$worker_cnt' in '$node_nt' (expected integer >= 1)" >&2
+      return 1
+      ;;
+  esac
+
+  if [ ! -f "$pg_nt" ]; then
+    echo "conf_check: FAIL missing required pg.nt in '$conf_dir' for pg stack" >&2
+    return 1
+  fi
+  pg_enabled=$(nt_field_value "$pg_nt" enabled)
+  case "$pg_enabled" in
+    false|False|FALSE|no|0)
+      echo "conf_check: FAIL pg.nt has enabled=$pg_enabled in '$conf_dir'" >&2
+      return 1
+      ;;
+  esac
+
+  net_mode=$(pg_network_mode)
+  admin_listen=$(nt_field_value "$node_nt" admin_listen)
+  pg_listen=$(nt_field_value "$pg_nt" plain_listen)
+  data_dir=$(nt_field_value "$node_nt" data_dir)
+  expected_admin=${ADMIN_PORT:-9187}
+  expected_pg=${PG_PORT:-5432}
+
+  if [ "$net_mode" = bridge ]; then
+    case "$admin_listen" in
+      127.0.0.1:*|localhost:*)
+        echo "conf_check: FAIL node.nt admin_listen='$admin_listen' is unreachable in bridge mode (use 0.0.0.0:9187)" >&2
+        return 1
+        ;;
+    esac
+    case "$pg_listen" in
+      127.0.0.1:*|localhost:*)
+        echo "conf_check: FAIL pg.nt plain_listen='$pg_listen' is unreachable in bridge mode (use 0.0.0.0:5432)" >&2
+        return 1
+        ;;
+    esac
+    admin_lport=$(listen_port "$admin_listen")
+    if [ -n "$admin_lport" ] && [ "$admin_lport" != 9187 ]; then
+      echo "conf_check: FAIL node.nt admin_listen='$admin_listen' must target container port 9187 for docker-compose port mapping" >&2
+      return 1
+    fi
+    pg_lport=$(listen_port "$pg_listen")
+    if [ -n "$pg_lport" ] && [ "$pg_lport" != 5432 ]; then
+      echo "conf_check: FAIL pg.nt plain_listen='$pg_listen' must target container port 5432 for docker-compose port mapping" >&2
+      return 1
+    fi
+  else
+    admin_lport=$(listen_port "$admin_listen")
+    if [ -n "$admin_lport" ] && [ "$admin_lport" != "$expected_admin" ]; then
+      echo "conf_check: FAIL node.nt admin_listen='$admin_listen' port differs from ADMIN_PORT=$expected_admin in Linux host network mode" >&2
+      return 1
+    fi
+    pg_lport=$(listen_port "$pg_listen")
+    if [ -n "$pg_lport" ] && [ "$pg_lport" != "$expected_pg" ]; then
+      echo "conf_check: FAIL pg.nt plain_listen='$pg_listen' port differs from PG_PORT=$expected_pg in Linux host network mode" >&2
+      return 1
+    fi
+  fi
+
+  if [ -e "$conf_dir/anydb.nt" ]; then
+    echo "conf_check: WARN '$conf_dir/anydb.nt' is ignored by anydbd --conf-dir; node.nt and role .nt files take effect" >&2
+  fi
+
+  nt_files=''
+  for f in "$conf_dir"/*.nt; do
+    [ -e "$f" ] || continue
+    nt_files="${nt_files:+${nt_files},}${f##*/}"
+  done
+
+  echo "conf_check: conf_dir=$conf_dir files=${nt_files:-none}"
+  echo "conf_check: worker_core_cnt=$worker_cnt admin_listen=${admin_listen:-default} pg_listen=${pg_listen:-default} data_dir=${data_dir:-default} network_mode=$net_mode bench_cpus=$BENCH_CPUS image=${ANYDB_IMAGE:-anydb/anydb:latest}"
+}
+
+# Verify running container mount, command arguments, and live /metrics worker_core_cnt.
+verify_anydb_container_runtime() {
+  local cid=$1
+  local expected_dir=$2
+  local expected_canon mount_info mount_type mount_src mount_canon
+  local cmd_args cmd_line img img_id configured_workers metrics observed_workers
+  local admin_port=${ADMIN_PORT:-9187}
+
+  expected_canon=$(canonical_dir "$expected_dir")
+  mount_info=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/anydb"}}{{.Type}}|{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null || true)
+  mount_type=${mount_info%%|*}
+  mount_src=${mount_info#*|}
+
+  if [ -z "$mount_info" ] || [ "$mount_type" != bind ] || [ ! -d "$mount_src" ]; then
+    echo "${0##*/}: FAIL container $cid /etc/anydb mount is '$mount_info' instead of bind directory '$expected_canon' (stale container or single-file mount)" >&2
+    return 1
+  fi
+  mount_canon=$(canonical_dir "$mount_src")
+  if [ "$mount_canon" != "$expected_canon" ]; then
+    echo "${0##*/}: FAIL container $cid mounts '$mount_canon' instead of expected '$expected_canon'" >&2
+    return 1
+  fi
+
+  cmd_args=$(docker inspect -f '{{join .Args " "}}' "$cid" 2>/dev/null || true)
+  cmd_line=$(docker inspect -f '{{.Path}} {{join .Args " "}}' "$cid" 2>/dev/null || true)
+  case " $cmd_line " in
+    *" --conf-dir /etc/anydb "*|*" --conf-dir=/etc/anydb "*) ;;
+    *)
+      echo "${0##*/}: FAIL container $cid command '$cmd_line' does not pass '--conf-dir /etc/anydb'" >&2
+      return 1
+      ;;
+  esac
+
+  img=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || echo unknown)
+  img_id=$(docker inspect -f '{{.Image}}' "$cid" 2>/dev/null || echo unknown)
+  configured_workers=$(nt_field_value "$expected_canon/node.nt" worker_core_cnt)
+
+  metrics=$(curl -fsS --max-time 2 "http://127.0.0.1:$admin_port/metrics" 2>/dev/null || true)
+  observed_workers=$(printf '%s\n' "$metrics" | awk '/^anydb_core_cnt\{role="worker"\}[[:space:]]+/ { print $2; exit }')
+  if [ -z "$observed_workers" ]; then
+    echo "${0##*/}: FAIL /metrics on 127.0.0.1:$admin_port did not report anydb_core_cnt{role=\"worker\"}" >&2
+    return 1
+  fi
+  if [ -n "$configured_workers" ] && [ "$observed_workers" != "$configured_workers" ]; then
+    echo "${0##*/}: FAIL effective worker_core_cnt=$observed_workers differs from node.nt worker_core_cnt=$configured_workers (stale container, old image, or port conflict)" >&2
+    return 1
+  fi
+
+  echo "wait_ready: verified conf_dir=$mount_canon worker_core_cnt=$observed_workers image=$img ($img_id) args=\"$cmd_args\""
+}
+
 # Inspect the ELF e_machine field of a container entrypoint binary without
 # needing a shell inside distroless images. Prints amd64/arm64, or empty if
 # the entrypoint is not an ELF binary or cannot be inspected.
@@ -183,6 +389,14 @@ check_host_interference() {
     printf '%s\n' "$high_cpu" | sed 's/^/  /'
   fi
 
+  if [ -n "${ANYDB_CONF_DIR:-}" ]; then
+    local resolved_conf
+    resolved_conf=$(resolve_pg_conf_dir)
+    if ! validate_pg_conf_dir "$resolved_conf"; then
+      rc=1
+    fi
+  fi
+
   if command -v docker >/dev/null 2>&1; then
     running_li=$(docker ps --filter 'name=^anydb-bench' --format '{{.ID}} {{.Names}}' 2>/dev/null || true)
     if [ -n "$running_li" ]; then
@@ -193,6 +407,18 @@ check_host_interference() {
         else
           echo "env-check: FAIL container $name failed native/no-QEMU check" >&2
           rc=1
+        fi
+        local etc_mount
+        etc_mount=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/anydb"}}{{.Type}}|{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null || true)
+        if [ -n "$etc_mount" ]; then
+          local etc_type=${etc_mount%%|*}
+          local etc_src=${etc_mount#*|}
+          if [ "$etc_type" != bind ] || [ ! -d "$etc_src" ] || [ ! -f "$etc_src/node.nt" ]; then
+            echo "env-check: FAIL container $name /etc/anydb mount '$etc_mount' is not a valid --conf-dir with node.nt" >&2
+            rc=1
+          else
+            echo "env-check: container $name conf_dir=$(canonical_dir "$etc_src")"
+          fi
         fi
       done <<< "$running_li"
     else

@@ -1,5 +1,6 @@
 # Linux host-networking override for docker-compose.yml.
-# Binds directly on 127.0.0.1 without Docker NAT overhead.
+# Binds directly on 127.0.0.1 without Docker NAT overhead while reusing
+# the same --conf-dir command and mounted configuration directory.
 
 services:
   anydb:

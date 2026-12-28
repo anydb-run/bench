@@ -33,12 +33,22 @@ cmd_env_check() {
 cmd_up() {
   local stack=${1:-pg}
   local compose_args=()
+  local conf_dir=''
+  local net_mode=''
   require_tools docker
   while IFS= read -r line; do
     compose_args+=("$line")
   done < <(compose_file_args "$stack")
 
-  echo "bench.sh: starting stack=$stack os=$ANYDB_HOST_OS arch=$ANYDB_NATIVE_ARCH bench_cpus=$BENCH_CPUS"
+  if [ "$stack" = pg ]; then
+    conf_dir=$(resolve_pg_conf_dir)
+    validate_pg_conf_dir "$conf_dir"
+    export ANYDB_CONF_DIR="$conf_dir"
+    net_mode=$(pg_network_mode)
+    echo "bench.sh: starting stack=$stack os=$ANYDB_HOST_OS arch=$ANYDB_NATIVE_ARCH network_mode=$net_mode bench_cpus=$BENCH_CPUS conf_dir=$conf_dir"
+  else
+    echo "bench.sh: starting stack=$stack os=$ANYDB_HOST_OS arch=$ANYDB_NATIVE_ARCH bench_cpus=$BENCH_CPUS"
+  fi
   docker compose --env-file "$ENV_FILE" "${compose_args[@]}" pull --policy missing
   docker compose --env-file "$ENV_FILE" "${compose_args[@]}" up -d
 

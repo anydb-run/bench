@@ -13,14 +13,17 @@ name: anydb-bench
 services:
   anydb:
     image: ${ANYDB_IMAGE:-anydb/anydb:latest}
-    container_name: anydb-bench-anydb
+    container_name: ${ANYDB_CONTAINER_NAME:-anydb-bench-anydb}
     restart: unless-stopped
     cpus: '${BENCH_CPUS:-8.0}'
+    command:
+      - --conf-dir
+      - /etc/anydb
     ports:
       - '127.0.0.1:${PG_PORT:-5432}:5432'
       - '127.0.0.1:${ADMIN_PORT:-9187}:9187'
     volumes:
-      - ./anydb.nt:/etc/anydb/anydb.nt:ro
+      - ${ANYDB_CONF_DIR:-./conf/pg}:/etc/anydb:ro
       - anydb_data:/var/lib/anydb
 
 volumes:

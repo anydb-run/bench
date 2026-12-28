@@ -1,0 +1,3 @@
+# Enable PostgreSQL wire protocol listener for bench/docker PG/SQL benchmarks.
+enabled: true
+plain_listen: 0.0.0.0:5432

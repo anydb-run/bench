@@ -15,6 +15,9 @@ ADMIN_PORT=${ADMIN_PORT:-9187}
 
 require_tools curl docker
 
+CONF_DIR=$(resolve_pg_conf_dir)
+validate_pg_conf_dir "$CONF_DIR"
+
 compose_args=()
 if [ -n "${COMPOSE_FILE:-}" ]; then
   compose_args=(-f "$COMPOSE_FILE")
@@ -40,4 +43,9 @@ until ready; do
 done
 
 echo 'wait_ready: anydb is ready'
-check_container_native_no_qemu anydb-bench-anydb anydb-bench-anydb
+cid=$(docker compose --env-file "$ENV_FILE" "${compose_args[@]}" ps -q anydb 2>/dev/null || true)
+if [ -z "$cid" ]; then
+  cid=${ANYDB_CONTAINER_NAME:-anydb-bench-anydb}
+fi
+check_container_native_no_qemu "$cid" anydb-bench-anydb
+verify_anydb_container_runtime "$cid" "$CONF_DIR"
