@@ -5,7 +5,7 @@ use std::{
   io::{self, Write},
 };
 
-use anydb_bench::{sysbench::SysPlan, tpcc::TpccPlan, work_dir::WorkDir};
+use anydb_bench::{env_check::EnvInfo, sysbench::SysPlan, tpcc::TpccPlan, work_dir::WorkDir};
 use hio::{Runtime, RuntimeBuilder};
 
 use super::{
@@ -93,6 +93,17 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     None
   };
   validate_input(tpcc_plan.as_ref(), sys_plan.as_ref())?;
+  let server_cmd_hint = cli
+    .server_cmd_li
+    .iter()
+    .find(|cmd| cmd.target.is_anydb())
+    .map(|cmd| cmd.cmd.as_str());
+  let env_info = EnvInfo::run_preflight(rt, None, server_cmd_hint).await;
+  progress(&env_info.summary_line());
+  for warn in &env_info.warning_li {
+    progress(&format!("WARN {warn}"));
+  }
+  env_info.ensure_ready().map_err(|err| err.to_string())?;
   let mut work_dir = match &cli.work_dir {
     Some(path) => WorkDir::at(path.clone()),
     None => WorkDir::create(&env::temp_dir(), "anydb-tpcc-sysbench"),
@@ -109,7 +120,15 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   }
 
   let base = report_base(&cli.out);
-  let result = run_compare(rt, tpcc_plan.as_ref(), sys_plan.as_ref(), &work_dir, &base).await;
+  let result = run_compare(
+    rt,
+    tpcc_plan.as_ref(),
+    sys_plan.as_ref(),
+    &work_dir,
+    &base,
+    &env_info,
+  )
+  .await;
   server_stop(rt, &server_li).await;
   let failed = result?;
 
@@ -136,17 +155,20 @@ async fn run_compare(
   sys_plan: Option<&SysPlan>,
   work_dir: &WorkDir,
   base: &str,
+  env_info: &EnvInfo,
 ) -> Result<bool, String> {
   let mut failed = false;
   if let Some(plan) = tpcc_plan {
-    let report = run_tpcc(rt, plan, work_dir).await?;
+    let report = run_tpcc(rt, plan, work_dir).await?.with_env(env_info.clone());
     let json = report.to_json().map_err(|err| err.to_string())?;
     write_report_pair(base, "tpcc", &json, &report.to_markdown())?;
     write_stdout(&report.to_markdown())?;
     failed |= !report.passed();
   }
   if let Some(plan) = sys_plan {
-    let report = run_sysbench(rt, plan, work_dir).await?;
+    let report = run_sysbench(rt, plan, work_dir)
+      .await?
+      .with_env(env_info.clone());
     let json = report.to_json().map_err(|err| err.to_string())?;
     write_report_pair(base, "sysbench", &json, &report.to_markdown())?;
     write_stdout(&report.to_markdown())?;

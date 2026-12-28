@@ -436,7 +436,7 @@ fn real_main() -> Result<(), String> {
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));
   }
-  env_info.ensure_no_qemu().map_err(|err| err.to_string())?;
+  env_info.ensure_ready().map_err(|err| err.to_string())?;
   validate_endpoint(&cli.tpch.host, cli.tpch.anydb_port)?;
   if cli.needs_live_tidb() {
     validate_endpoint(&cli.tpch.host, cli.tpch.tidb_port)?;

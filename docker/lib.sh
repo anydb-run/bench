@@ -235,6 +235,7 @@ verify_anydb_container_runtime() {
   local expected_canon mount_info mount_type mount_src mount_canon
   local cmd_args cmd_line img img_id configured_workers metrics observed_workers
   local admin_port=${ADMIN_PORT:-9187}
+  local mapped_admin eff_admin_port
 
   expected_canon=$(canonical_dir "$expected_dir")
   mount_info=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/anydb"}}{{.Type}}|{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null || true)
@@ -271,10 +272,12 @@ verify_anydb_container_runtime() {
       ;;
   esac
 
-  metrics=$(curl -fsS --max-time 2 "http://127.0.0.1:$admin_port/metrics" 2>/dev/null || true)
+  mapped_admin=$(docker port "$cid" 9187/tcp 2>/dev/null | awk -F: 'NR==1 { print $NF }' || true)
+  eff_admin_port=${mapped_admin:-$admin_port}
+  metrics=$(curl -fsS --max-time 2 "http://127.0.0.1:$eff_admin_port/metrics" 2>/dev/null || true)
   observed_workers=$(printf '%s\n' "$metrics" | awk '/^anydb_core_cnt\{role="worker"\}[[:space:]]+/ { print $2; exit }')
   if [ -z "$observed_workers" ]; then
-    echo "${0##*/}: FAIL /metrics on 127.0.0.1:$admin_port did not report anydb_core_cnt{role=\"worker\"}" >&2
+    echo "${0##*/}: FAIL /metrics on 127.0.0.1:$eff_admin_port did not report anydb_core_cnt{role=\"worker\"}" >&2
     return 1
   fi
   if [ "$observed_workers" != "$configured_workers" ]; then
@@ -415,7 +418,10 @@ check_host_interference() {
   running_li=''
   if command -v docker >/dev/null 2>&1; then
     project=${COMPOSE_PROJECT_NAME:-anydb-bench}
-    running_li=$(docker ps --filter "name=^${project}" --filter 'name=^anydb-bench' --format '{{.ID}} {{.Names}}' 2>/dev/null | sort -u || true)
+    running_li=$({
+      docker ps --filter "label=com.docker.compose.project=${project}" --format '{{.ID}} {{.Names}}' 2>/dev/null || true
+      docker ps --filter "name=^${project}" --format '{{.ID}} {{.Names}}' 2>/dev/null || true
+    } | awk 'NF && !seen[$1]++' || true)
   fi
 
   anydb_service_li=''

@@ -14,6 +14,7 @@ use sonic_rs::{Array, Object, Value, to_string_pretty};
 use zmij::Buffer as FloatBuffer;
 
 use crate::{
+  env_check::EnvInfo,
   error::{Error, Result},
   report::{CheckRow, check_value_li, float_value, fmt_opt, safe_ratio, write_check_li},
   sysbench::{SYSBENCH_VERSION, SysStat, SysWorkload},
@@ -120,6 +121,8 @@ pub struct SysReport {
   pub row_li: Vec<SysPairRow>,
   /// Assertions executed by the run.
   pub check_li: Vec<CheckRow>,
+  /// Optional preflight environment metadata.
+  pub env: Option<EnvInfo>,
 }
 
 impl SysReport {
@@ -139,7 +142,15 @@ impl SysReport {
       run_s,
       row_li: Vec::new(),
       check_li: Vec::new(),
+      env: None,
     }
+  }
+
+  /// Attaches preflight environment metadata to the report.
+  #[must_use]
+  pub fn with_env(mut self, env: EnvInfo) -> Self {
+    self.env = Some(env);
+    self
   }
 
   /// Appends one completed pair and its assertions.
@@ -295,6 +306,9 @@ impl SysReport {
     }
     obj.insert("row_li", row_li);
     obj.insert("check_li", check_value_li(&self.check_li));
+    if let Some(env) = &self.env {
+      obj.insert("env", env.to_value());
+    }
     obj.into_value()
   }
 
@@ -316,6 +330,9 @@ impl SysReport {
       self.check_li.len()
     );
     let _ = writeln!(out);
+    if let Some(env) = &self.env {
+      env.write_markdown(&mut out);
+    }
     self.write_throughput(&mut out);
     self.write_latency(&mut out);
     self.write_ratio(&mut out);

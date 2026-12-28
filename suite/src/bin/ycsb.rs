@@ -420,7 +420,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));
   }
-  env_info.ensure_no_qemu().map_err(|err| err.to_string())?;
+  env_info.ensure_ready().map_err(|err| err.to_string())?;
   let mut work_dir = match &cli.work_dir {
     Some(path) => WorkDir::at(path.clone()),
     None => WorkDir::create(&env::temp_dir(), "anydb-ycsb"),

@@ -1,10 +1,14 @@
 //! Pre-benchmark environment check, QEMU guard, and report metadata.
 //!
-//! Runs read-only host and container checks before live `analytic` and `ycsb`
-//! comparisons so benchmark reports capture the exact build profile, host
-//! architecture, core count, and interference warnings. Host processes (such
-//! as external emulators) are only reported and never terminated; containers
-//! running under QEMU emulation cause the benchmark to refuse to start.
+//! Runs read-only host and container checks before live `analytic`, `ycsb`, and
+//! `tpcc_sysbench` runs so benchmark reports capture the exact build profile,
+//! host architecture, core count, effective `--conf-dir` configuration, and
+//! interference warnings. Host processes (such as external emulators) are only
+//! reported and never terminated; containers running under QEMU emulation or
+//! whose `/etc/anydb` configuration disagrees with `--conf-dir`, `node.nt`, or
+//! `/metrics` cause the benchmark to refuse to start.
+
+mod conf_dir;
 
 use std::{env, fmt::Write, fs, path::Path, process, result, thread};
 
@@ -15,6 +19,9 @@ use hio::{
 };
 use hio_trait::PathView;
 use sonic_rs::{Array, Object, Value};
+
+pub use self::conf_dir::{ConfDirOutcome, resolve_conf_dir_request, validate_explicit_conf_dir};
+use self::conf_dir::{evaluate_conf, parse_anydb_container_line};
 
 use crate::{
   error::{Error, Result},
@@ -49,7 +56,12 @@ if command -v docker >/dev/null 2>&1; then
     x86_64|amd64) expected=amd64 ;;
     aarch64|arm64) expected=arm64 ;;
   esac
-  docker ps --filter 'name=^anydb-bench' --format '{{.ID}} {{.Names}}' 2>/dev/null | while read -r cid name; do
+  project=${COMPOSE_PROJECT_NAME:-anydb-bench}
+  admin_port=${ADMIN_PORT:-9187}
+  {
+    docker ps --filter "label=com.docker.compose.project=${project}" --format '{{.ID}} {{.Names}}' 2>/dev/null || true
+    docker ps --filter "name=^${project}" --format '{{.ID}} {{.Names}}' 2>/dev/null || true
+  } | awk 'NF && !seen[$1]++' | while read -r cid name; do
     [ -n "$cid" ] || continue
     img=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null || true)
     img_arch=$(docker image inspect -f '{{.Architecture}}' "$img" 2>/dev/null || true)
@@ -76,11 +88,92 @@ if command -v docker >/dev/null 2>&1; then
         ;;
     esac
     printf 'CONTAINER=%s|%s|%s|%s|%s|%s\n' "$name" "$expected" "$img_arch" "$elf_arch" "$qemu" "$img"
+    svc=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$cid" 2>/dev/null || true)
+    [ "$svc" = anydb ] || continue
+    mount_type=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/anydb"}}{{.Type}}{{end}}{{end}}' "$cid" 2>/dev/null || true)
+    mount_src=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/anydb"}}{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null || true)
+    mount_dir=0
+    if [ -n "$mount_src" ] && [ -d "$mount_src" ]; then
+      mount_dir=1
+    fi
+    cmd_line=$(docker inspect -f '{{.Path}} {{join .Args " "}}' "$cid" 2>/dev/null || true)
+    conf_arg=0
+    case " $cmd_line " in
+      *" --conf-dir /etc/anydb "*|*" --conf-dir=/etc/anydb "*) conf_arg=1 ;;
+    esac
+    node_nt_ok=0
+    worker_raw=""
+    if [ "$mount_dir" = 1 ] && [ -f "$mount_src/node.nt" ] && [ -s "$mount_src/node.nt" ]; then
+      node_nt_ok=1
+      worker_raw=$(awk -v k=worker_core_cnt '
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        $0 ~ "^" k ":[[:space:]]*" {
+          sub("^" k ":[[:space:]]*", "", $0)
+          sub(/[[:space:]]*#.*$/, "", $0)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+          if ((substr($0, 1, 1) == "\"" && substr($0, length($0), 1) == "\"") ||
+              (substr($0, 1, 1) == "'"'"'" && substr($0, length($0), 1) == "'"'"'")) {
+            $0 = substr($0, 2, length($0) - 2)
+          }
+          print $0
+          exit
+        }
+      ' "$mount_src/node.nt" 2>/dev/null || true)
+    fi
+    mapped_admin=$(docker port "$cid" 9187/tcp 2>/dev/null | awk -F: 'NR==1 { print $NF }' || true)
+    eff_admin_port=${mapped_admin:-$admin_port}
+    observed=$(curl -fsS --max-time 2 "http://127.0.0.1:${eff_admin_port}/metrics" 2>/dev/null | awk '/^anydb_core_cnt\{role="worker"\}[[:space:]]+/ { print $2; exit }' || true)
+    printf 'ANYDB_CONTAINER=%s|%s|%s|%s|%s|%s|%s|%s\n' "$name" "$mount_type" "$mount_dir" "$mount_src" "$conf_arg" "$node_nt_ok" "$worker_raw" "$observed"
   done
 else
   printf 'DOCKER=0\n'
 fi
 "#;
+
+/// Inputs resolved before [`PROBE_SCRIPT`] executes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeInput {
+  /// Build profile (`perf`, `release`, or `debug`).
+  pub build_profile: String,
+  /// Host operating system (`linux`, `macos`, etc.).
+  pub host_os: String,
+  /// Host CPU architecture (`x86_64`, `aarch64`, etc.).
+  pub host_arch: String,
+  /// Logical CPU cores detected on the host.
+  pub cpu_cores: usize,
+  /// Current process id excluded from interference scanning.
+  pub self_pid: u32,
+  /// Explicit `--conf-dir` request resolved from the command line or env.
+  pub conf_dir_request: ConfDirOutcome,
+}
+
+impl ProbeInput {
+  /// Builds probe inputs without an explicit `--conf-dir` request.
+  #[must_use]
+  pub fn new(
+    build_profile: &str,
+    host_os: &str,
+    host_arch: &str,
+    cpu_cores: usize,
+    self_pid: u32,
+  ) -> Self {
+    Self {
+      build_profile: build_profile.to_owned(),
+      host_os: host_os.to_owned(),
+      host_arch: host_arch.to_owned(),
+      cpu_cores,
+      self_pid,
+      conf_dir_request: ConfDirOutcome::Absent,
+    }
+  }
+
+  /// Attaches the resolved explicit `--conf-dir` request.
+  #[must_use]
+  pub fn with_conf_dir_request(mut self, conf_dir_request: ConfDirOutcome) -> Self {
+    self.conf_dir_request = conf_dir_request;
+    self
+  }
+}
 
 /// Captured environment metadata and pre-benchmark interference check summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +191,15 @@ pub struct EnvInfo {
   pub qemu_container_clean: Option<bool>,
   /// Human-readable container architecture and QEMU check summary.
   pub qemu_detail: String,
+  /// `Some(true)` when the `--conf-dir`, `node.nt`, and `/metrics` worker count
+  /// verified, `Some(false)` when validation failed, `None` when unchecked.
+  pub conf_valid: Option<bool>,
+  /// Effective canonical `--conf-dir` directory when resolved.
+  pub anydb_conf_dir: Option<String>,
+  /// Effective `worker_core_cnt` declared by `node.nt`.
+  pub worker_core_cnt: Option<usize>,
+  /// Human-readable conf-dir and worker count validation summary.
+  pub conf_detail: String,
   /// Linux CPU scaling governor when readable.
   pub cpu_governor: Option<String>,
   /// Open file descriptor soft limit (`ulimit -n`).
@@ -110,7 +212,7 @@ pub struct EnvInfo {
   pub high_cpu_proc_li: Vec<String>,
   /// Flattened warning messages emitted during preflight checks.
   pub warning_li: Vec<String>,
-  /// `false` only when a container failed the native/no-QEMU check.
+  /// `false` when a container failed the native/no-QEMU or conf-dir check.
   pub passed: bool,
 }
 
@@ -127,10 +229,12 @@ impl EnvInfo {
     let cpu_cores = thread::available_parallelism()
       .map(usize::from)
       .unwrap_or(1);
+    let conf_dir_request = validate_explicit_conf_dir(server_cmd_hint);
 
     let probe_text = match run_probe(rt).await {
       Ok(text) => text,
       Err(err) => {
+        let conf = evaluate_conf(conf_dir_request, &[], &[]);
         return Self {
           build_profile,
           host_os,
@@ -138,25 +242,30 @@ impl EnvInfo {
           cpu_cores,
           qemu_container_clean: None,
           qemu_detail: format!("preflight probe unavailable: {err}"),
+          conf_valid: conf.valid,
+          anydb_conf_dir: conf.anydb_conf_dir,
+          worker_core_cnt: conf.worker_core_cnt,
+          conf_detail: conf.detail,
           cpu_governor: None,
           ulimit_nofile: None,
           disk_free_gib: None,
           stale_anydbd_li: Vec::new(),
           high_cpu_proc_li: Vec::new(),
           warning_li: vec![format!("preflight probe unavailable: {err}")],
-          passed: true,
+          passed: conf.valid != Some(false),
         };
       }
     };
 
-    parse_probe_output(
-      &probe_text,
-      build_profile,
-      host_os,
-      host_arch,
+    let input = ProbeInput::new(
+      &build_profile,
+      &host_os,
+      &host_arch,
       cpu_cores,
       process::id(),
     )
+    .with_conf_dir_request(conf_dir_request);
+    parse_probe_output(&probe_text, &input)
   }
 
   /// Refuses to run when any `anydb-bench-*` container is under QEMU or wrong arch.
@@ -174,6 +283,22 @@ impl EnvInfo {
     Ok(())
   }
 
+  /// Refuses to run when the native/no-QEMU or conf-dir preflight checks fail.
+  ///
+  /// # Errors
+  ///
+  /// Returns an input error explaining which preflight check failed.
+  pub fn ensure_ready(&self) -> Result<()> {
+    self.ensure_no_qemu()?;
+    if self.conf_valid == Some(false) {
+      return Err(Error::Input(format!(
+        "conf-dir/worker_core_cnt check failed: {}",
+        self.conf_detail
+      )));
+    }
+    Ok(())
+  }
+
   /// Compact one-line summary suitable for progress logs.
   #[must_use]
   pub fn summary_line(&self) -> String {
@@ -182,13 +307,24 @@ impl EnvInfo {
       Some(false) => "FAIL",
       None => "unchecked",
     };
+    let conf_state = match self.conf_valid {
+      Some(true) => "clean",
+      Some(false) => "FAIL",
+      None => "unchecked",
+    };
+    let worker_state = self
+      .worker_core_cnt
+      .map_or_else(|| String::from("-"), |count| count.to_string());
     format!(
-      "env: profile={} os={} arch={} cores={} qemu={} warnings={}",
+      "env: profile={} os={} arch={} cores={} qemu={} conf={} conf_dir={} worker_core_cnt={} warnings={}",
       self.build_profile,
       self.host_os,
       self.host_arch,
       self.cpu_cores,
       qemu_state,
+      conf_state,
+      self.anydb_conf_dir.as_deref().unwrap_or("-"),
+      worker_state,
       self.warning_li.len()
     )
   }
@@ -210,6 +346,31 @@ impl EnvInfo {
       }
     }
     obj.insert("qemu_detail", self.qemu_detail.as_str());
+    match self.conf_valid {
+      Some(flag) => {
+        obj.insert("conf_valid", flag);
+      }
+      None => {
+        obj.insert("conf_valid", Value::new_null());
+      }
+    }
+    match &self.anydb_conf_dir {
+      Some(dir) => {
+        obj.insert("anydb_conf_dir", dir.as_str());
+      }
+      None => {
+        obj.insert("anydb_conf_dir", Value::new_null());
+      }
+    }
+    match self.worker_core_cnt {
+      Some(count) => {
+        obj.insert("worker_core_cnt", u64::try_from(count).unwrap_or(0));
+      }
+      None => {
+        obj.insert("worker_core_cnt", Value::new_null());
+      }
+    }
+    obj.insert("conf_detail", self.conf_detail.as_str());
     match &self.cpu_governor {
       Some(gov) => {
         obj.insert("cpu_governor", gov.as_str());
@@ -262,15 +423,27 @@ impl EnvInfo {
       Some(false) => "FAIL",
       None => "unchecked",
     };
+    let conf_state = match self.conf_valid {
+      Some(true) => "clean",
+      Some(false) => "FAIL",
+      None => "unchecked",
+    };
+    let worker_state = self
+      .worker_core_cnt
+      .map_or_else(|| String::from("unchecked"), |count| count.to_string());
     let _ = writeln!(
       out,
-      "- build_profile: `{}`\n- host_os: `{}`\n- host_arch: `{}`\n- cpu_cores: `{}`\n- container_qemu: `{}` ({})",
+      "- build_profile: `{}`\n- host_os: `{}`\n- host_arch: `{}`\n- cpu_cores: `{}`\n- container_qemu: `{}` ({})\n- anydb_conf_dir: `{}`\n- worker_core_cnt: `{}`\n- conf_valid: `{}`\n- conf_detail: {}",
       self.build_profile,
       self.host_os,
       self.host_arch,
       self.cpu_cores,
       qemu_state,
-      self.qemu_detail
+      self.qemu_detail,
+      self.anydb_conf_dir.as_deref().unwrap_or("unchecked"),
+      worker_state,
+      conf_state,
+      self.conf_detail
     );
     if let Some(gov) = &self.cpu_governor {
       let _ = writeln!(out, "- cpu_governor: `{gov}`");
@@ -352,16 +525,9 @@ async fn run_probe(rt: &Runtime) -> Result<String> {
   }
 }
 
-/// Parses tagged output emitted by `PROBE_SCRIPT` into [`EnvInfo`].
+/// Parses tagged output emitted by [`PROBE_SCRIPT`] into [`EnvInfo`].
 #[must_use]
-pub fn parse_probe_output(
-  text: &str,
-  build_profile: String,
-  host_os: String,
-  host_arch: String,
-  cpu_cores: usize,
-  self_pid: u32,
-) -> EnvInfo {
+pub fn parse_probe_output(text: &str, input: &ProbeInput) -> EnvInfo {
   let mut ulimit_nofile = None;
   let mut disk_free_gib = None;
   let mut cpu_governor = None;
@@ -369,6 +535,8 @@ pub fn parse_probe_output(
   let mut ps_line_li = Vec::new();
   let mut container_ok_li = Vec::new();
   let mut container_fail_li = Vec::new();
+  let mut anydb_fail_li = Vec::new();
+  let mut anydb_container_li = Vec::new();
 
   for line in text.lines() {
     if let Some(val) = line.strip_prefix("NOFILE=") {
@@ -389,10 +557,15 @@ pub fn parse_probe_output(
         Ok(name) => container_ok_li.push(name),
         Err(reason) => container_fail_li.push(reason),
       }
+    } else if let Some(val) = line.strip_prefix("ANYDB_CONTAINER=") {
+      match parse_anydb_container_line(val) {
+        Ok(container) => anydb_container_li.push(container),
+        Err(reason) => anydb_fail_li.push(reason),
+      }
     }
   }
 
-  let (stale_anydbd_li, high_cpu_proc_li) = scan_ps_lines(&ps_line_li, self_pid);
+  let (stale_anydbd_li, high_cpu_proc_li) = scan_ps_lines(&ps_line_li, input.self_pid);
   let mut warning_li = Vec::new();
 
   if let Some(limit) = ulimit_nofile
@@ -423,7 +596,7 @@ pub fn parse_probe_output(
     ));
   }
 
-  let (qemu_container_clean, qemu_detail, passed) = if !container_fail_li.is_empty() {
+  let (qemu_container_clean, qemu_detail, qemu_passed) = if !container_fail_li.is_empty() {
     (Some(false), container_fail_li.join("; "), false)
   } else if !container_ok_li.is_empty() {
     (
@@ -441,13 +614,24 @@ pub fn parse_probe_output(
     (None, String::from("docker unavailable"), true)
   };
 
+  let conf = evaluate_conf(
+    input.conf_dir_request.clone(),
+    &anydb_fail_li,
+    &anydb_container_li,
+  );
+  let passed = qemu_passed && conf.valid != Some(false);
+
   EnvInfo {
-    build_profile,
-    host_os,
-    host_arch,
-    cpu_cores,
+    build_profile: input.build_profile.clone(),
+    host_os: input.host_os.clone(),
+    host_arch: input.host_arch.clone(),
+    cpu_cores: input.cpu_cores,
     qemu_container_clean,
     qemu_detail,
+    conf_valid: conf.valid,
+    anydb_conf_dir: conf.anydb_conf_dir,
+    worker_core_cnt: conf.worker_core_cnt,
+    conf_detail: conf.detail,
     cpu_governor,
     ulimit_nofile,
     disk_free_gib,

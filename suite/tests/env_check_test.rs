@@ -2,7 +2,7 @@
 
 use anydb_bench::{
   Error,
-  env_check::{detect_build_profile, parse_probe_output},
+  env_check::{ProbeInput, detect_build_profile, parse_probe_output},
 };
 
 #[test]
@@ -42,19 +42,20 @@ PS=999 99.0 analytic ./analytic
 CONTAINER=anydb-bench-pd|amd64|amd64|amd64|0|anydb/pd:tag
 CONTAINER=anydb-bench-tikv|amd64|amd64|amd64|0|anydb/tikv:tag
 ";
-  let info = parse_probe_output(
-    sample,
-    String::from("perf"),
-    String::from("linux"),
-    String::from("x86_64"),
-    32,
-    999,
-  );
+  let input = ProbeInput::new("perf", "linux", "x86_64", 32, 999);
+  let info = parse_probe_output(sample, &input);
   assert!(info.passed);
   info
     .ensure_no_qemu()
     .expect("clean containers must pass preflight");
+  info
+    .ensure_ready()
+    .expect("clean containers must pass readiness preflight");
   assert_eq!(info.qemu_container_clean, Some(true));
+  assert_eq!(info.conf_valid, None);
+  assert_eq!(info.anydb_conf_dir, None);
+  assert_eq!(info.worker_core_cnt, None);
+  assert_eq!(info.conf_detail, "unchecked");
   assert_eq!(info.ulimit_nofile, Some(8192));
   assert_eq!(info.disk_free_gib, Some(5));
   assert_eq!(info.cpu_governor.as_deref(), Some("powersave"));
@@ -69,6 +70,9 @@ CONTAINER=anydb-bench-tikv|amd64|amd64|amd64|0|anydb/tikv:tag
   let mut md = String::new();
   info.write_markdown(&mut md);
   assert!(md.contains("build_profile: `perf`"));
+  assert!(md.contains("- anydb_conf_dir: `unchecked`"));
+  assert!(md.contains("- worker_core_cnt: `unchecked`"));
+  assert!(md.contains("- conf_detail: unchecked"));
   assert!(!md.contains("**"));
 }
 
@@ -78,14 +82,8 @@ fn parse_probe_rejects_qemu_and_arch_mismatch() {
 DOCKER=1
 CONTAINER=anydb-bench-pd|amd64|amd64|amd64|1|anydb/pd:tag
 ";
-  let info = parse_probe_output(
-    sample_qemu,
-    String::from("release"),
-    String::from("linux"),
-    String::from("x86_64"),
-    16,
-    1,
-  );
+  let input = ProbeInput::new("release", "linux", "x86_64", 16, 1);
+  let info = parse_probe_output(sample_qemu, &input);
   assert!(!info.passed);
   assert_eq!(info.qemu_container_clean, Some(false));
   assert!(matches!(
@@ -98,14 +96,8 @@ CONTAINER=anydb-bench-pd|amd64|amd64|amd64|1|anydb/pd:tag
 DOCKER=1
 CONTAINER=anydb-bench-tikv|arm64|amd64|amd64|0|anydb/tikv:tag
 ";
-  let info2 = parse_probe_output(
-    sample_mismatch,
-    String::from("release"),
-    String::from("macos"),
-    String::from("aarch64"),
-    8,
-    1,
-  );
+  let input2 = ProbeInput::new("release", "macos", "aarch64", 8, 1);
+  let info2 = parse_probe_output(sample_mismatch, &input2);
   assert!(!info2.passed);
   assert!(info2.qemu_detail.contains("does not match"));
   assert!(matches!(
