@@ -8,12 +8,12 @@
 #   ./docker/bench.sh up pg
 #   ./docker/bench.sh env-check
 
-name: anydb-bench
+name: ${COMPOSE_PROJECT_NAME:-anydb-bench}
 
 services:
   anydb:
     image: ${ANYDB_IMAGE:-anydb/anydb:latest}
-    container_name: ${ANYDB_CONTAINER_NAME:-anydb-bench-anydb}
+    container_name: ${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}
     restart: unless-stopped
     cpus: '${BENCH_CPUS:-8.0}'
     command:

@@ -12,6 +12,7 @@ WAIT_TIMEOUT=${WAIT_TIMEOUT:-180}
 load_env "$ENV_FILE"
 
 ADMIN_PORT=${ADMIN_PORT:-9187}
+CONTAINER_NAME=${ANYDB_CONTAINER_NAME:-${COMPOSE_PROJECT_NAME:-anydb-bench}-anydb}
 
 require_tools curl docker
 
@@ -45,7 +46,7 @@ done
 echo 'wait_ready: anydb is ready'
 cid=$(docker compose --env-file "$ENV_FILE" "${compose_args[@]}" ps -q anydb 2>/dev/null || true)
 if [ -z "$cid" ]; then
-  cid=${ANYDB_CONTAINER_NAME:-anydb-bench-anydb}
+  cid=$CONTAINER_NAME
 fi
-check_container_native_no_qemu "$cid" anydb-bench-anydb
+check_container_native_no_qemu "$cid" "$CONTAINER_NAME"
 verify_anydb_container_runtime "$cid" "$CONF_DIR"
