@@ -83,7 +83,8 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<CdcOut> {
   let store = cluster.scoped_by_name("anydb")?;
   let mut cfg = PipelineCfg::new(EngineId::PG, Tso::ZERO);
   cfg.filter_loop = false;
-  let mut cdc = CdcPipeline::new(store.clone(), store.codec().clone(), cfg);
+  // Poll the unscoped physical store so CdcPipeline strips the keyspace prefix once.
+  let mut cdc = CdcPipeline::new(cluster.store(), store.codec().clone(), cfg);
 
   let mut poll_hist = Hist::new()?;
   let mut encode_hist = Hist::new()?;
