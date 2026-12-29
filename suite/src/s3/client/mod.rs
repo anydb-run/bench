@@ -23,8 +23,10 @@ use crate::{
   s3::{
     STREAM_CHUNK_BYTE,
     sigv4::{
-      SignInput, UNSIGNED_PAYLOAD, expected_digest, fill_payload_chunk, sha256_hex, sign_headers,
+      SignInput, UNSIGNED_PAYLOAD, expected_digest_pattern, fill_payload_chunk,
+      fill_payload_chunk_pattern, sha256_hex, sign_headers,
     },
+    tier_amp::PayloadPattern,
   },
 };
 
@@ -222,9 +224,12 @@ impl S3Client {
     window: usize,
   ) -> Result<OpRecord> {
     let limit = self.timeout;
-    timeout(limit, self.put_streamed_inner(key, size, seed, window))
-      .await
-      .map_err(|_| timeout_err("put_object_streamed"))?
+    timeout(
+      limit,
+      self.put_streamed_inner(key, size, seed, window, PayloadPattern::Uniform),
+    )
+    .await
+    .map_err(|_| timeout_err("put_object_streamed"))?
   }
 
   /// Uploads one object from a single `O(N)` buffer.
@@ -256,9 +261,55 @@ impl S3Client {
     seed: u64,
   ) -> Result<OpRecord> {
     let limit = self.timeout;
-    timeout(limit, self.get_streamed_inner(key, expected_byte, seed))
-      .await
-      .map_err(|_| timeout_err("get_object_streamed"))?
+    timeout(
+      limit,
+      self.get_streamed_inner(key, expected_byte, seed, PayloadPattern::Uniform),
+    )
+    .await
+    .map_err(|_| timeout_err("get_object_streamed"))?
+  }
+
+  /// Streams one object body using the given [`PayloadPattern`].
+  ///
+  /// # Errors
+  ///
+  /// Returns a transport or protocol failure.
+  pub async fn put_object_streamed_pattern(
+    &mut self,
+    key: &str,
+    size: usize,
+    seed: u64,
+    window: usize,
+    pattern: PayloadPattern,
+  ) -> Result<OpRecord> {
+    let limit = self.timeout;
+    timeout(
+      limit,
+      self.put_streamed_inner(key, size, seed, window, pattern),
+    )
+    .await
+    .map_err(|_| timeout_err("put_object_streamed_pattern"))?
+  }
+
+  /// Reads one object body and verifies it against the expected [`PayloadPattern`].
+  ///
+  /// # Errors
+  ///
+  /// Returns a transport or protocol failure.
+  pub async fn get_object_streamed_pattern(
+    &mut self,
+    key: &str,
+    expected_byte: usize,
+    seed: u64,
+    pattern: PayloadPattern,
+  ) -> Result<OpRecord> {
+    let limit = self.timeout;
+    timeout(
+      limit,
+      self.get_streamed_inner(key, expected_byte, seed, pattern),
+    )
+    .await
+    .map_err(|_| timeout_err("get_object_streamed_pattern"))?
   }
 
   /// Reads object metadata.
@@ -458,6 +509,7 @@ impl S3Client {
     size: usize,
     seed: u64,
     window: usize,
+    pattern: PayloadPattern,
   ) -> Result<OpRecord> {
     let req_id = self.take_id();
     let start = Instant::now();
@@ -477,7 +529,7 @@ impl S3Client {
     let mut offset = 0_usize;
     while offset < size {
       let take = chunk_byte.min(size - offset);
-      fill_payload_chunk(seed, offset as u64, &mut tmp[..take]);
+      fill_payload_chunk_pattern(pattern, seed, offset as u64, &mut tmp[..take]);
       write_bytes(&mut stream, tmp[..take].to_vec()).await?;
       offset += take;
     }
@@ -532,6 +584,7 @@ impl S3Client {
     key: &str,
     expected_byte: usize,
     seed: u64,
+    pattern: PayloadPattern,
   ) -> Result<OpRecord> {
     let req_id = self.take_id();
     let start = Instant::now();
@@ -541,13 +594,14 @@ impl S3Client {
     write_bytes(&mut stream, head).await?;
     let cfg = ReadCfg {
       verify_seed: Some(seed),
+      verify_pattern: pattern,
       ..ReadCfg::default()
     };
     let reply = finish_exchange(&mut stream, &cfg, start).await?;
     let digest_ok = is_success(reply.status)
       && reply.verify_ok
       && reply.decoded_byte == expected_byte as u64
-      && reply.digest == expected_digest(seed, expected_byte as u64);
+      && reply.digest == expected_digest_pattern(pattern, seed, expected_byte as u64);
     Ok(make_record(
       &reply,
       req_id,

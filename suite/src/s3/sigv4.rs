@@ -13,6 +13,8 @@ use core::hash::Hasher;
 use anydb_base::crypto::{hmac_sha256, sha256};
 use ihash::IHasher;
 
+use crate::s3::tier_amp::PayloadPattern;
+
 /// `x-amz-content-sha256` marker of an unsigned request body.
 pub const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 /// Service name of every SigV4 credential scope.
@@ -281,18 +283,43 @@ fn collapse_ows(raw: &str) -> String {
 
 /// Fills `out` with the payload bytes of `[offset, offset + out.len())`.
 pub fn fill_payload_chunk(seed: u64, offset: u64, out: &mut [u8]) {
+  fill_payload_chunk_pattern(PayloadPattern::Uniform, seed, offset, out);
+}
+
+/// Fills `out` using the requested [`PayloadPattern`].
+pub fn fill_payload_chunk_pattern(pattern: PayloadPattern, seed: u64, offset: u64, out: &mut [u8]) {
   for (idx, slot) in out.iter_mut().enumerate() {
-    *slot = payload_byte(seed, offset.wrapping_add(idx as u64));
+    *slot = pattern_byte(pattern, seed, offset.wrapping_add(idx as u64));
   }
 }
 
 /// Whether `data` matches the payload bytes of `[offset, offset + data.len())`.
 #[must_use]
 pub fn verify_payload_chunk(seed: u64, offset: u64, data: &[u8]) -> bool {
+  verify_payload_chunk_pattern(PayloadPattern::Uniform, seed, offset, data)
+}
+
+/// Whether `data` matches the deterministic payload for `pattern`.
+#[must_use]
+pub fn verify_payload_chunk_pattern(
+  pattern: PayloadPattern,
+  seed: u64,
+  offset: u64,
+  data: &[u8],
+) -> bool {
   data
     .iter()
     .enumerate()
-    .all(|(idx, byte)| *byte == payload_byte(seed, offset.wrapping_add(idx as u64)))
+    .all(|(idx, byte)| *byte == pattern_byte(pattern, seed, offset.wrapping_add(idx as u64)))
+}
+
+/// One byte of the deterministic payload of `pattern` and `seed` at `index`.
+fn pattern_byte(pattern: PayloadPattern, seed: u64, index: u64) -> u8 {
+  let effective_idx = match pattern {
+    PayloadPattern::Uniform => index,
+    PayloadPattern::Repeated => index & 63,
+  };
+  payload_byte(seed, effective_idx)
 }
 
 /// One byte of the deterministic payload of `seed` at `index`.
@@ -393,12 +420,18 @@ impl Default for StreamDigest {
 /// costs `O(1)` memory to compare against a streamed read.
 #[must_use]
 pub fn expected_digest(seed: u64, len: u64) -> u64 {
+  expected_digest_pattern(PayloadPattern::Uniform, seed, len)
+}
+
+/// Digest of the first `len` generated payload bytes for `pattern` and `seed`.
+#[must_use]
+pub fn expected_digest_pattern(pattern: PayloadPattern, seed: u64, len: u64) -> u64 {
   let mut digest = StreamDigest::new();
   let mut buf = [0_u8; EXPECTED_CHUNK_BYTE];
   let mut offset = 0_u64;
   while offset < len {
     let take = ((len - offset) as usize).min(EXPECTED_CHUNK_BYTE);
-    fill_payload_chunk(seed, offset, &mut buf[..take]);
+    fill_payload_chunk_pattern(pattern, seed, offset, &mut buf[..take]);
     digest.update(&buf[..take]);
     offset += take as u64;
   }

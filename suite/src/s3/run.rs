@@ -8,34 +8,36 @@
 //! resources it created.
 
 use std::{
-  cell::RefCell,
   future::Future,
-  hint::black_box,
   io, process,
   rc::Rc,
-  result::Result as CoreResult,
   time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use hio::{RuntimeBuilder, spawn_local, time::sleep};
+use hio::{RuntimeBuilder, spawn_local};
 use ihash::{HashSet, HashSetExt};
 
 use crate::{
-  alloc::{begin_peak, measure_peak, peak_since},
+  alloc::{begin_peak, peak_since},
   error::{Error, Result},
   hist::Hist,
   report::safe_ratio,
   s3::{
-    client::{ByteRange, ListOutcome, OpRecord, S3Client, is_success},
-    config::{RoundPhase, S3BenchConfig, key_index, payload_seed, preflight_object_budget},
-    report::{
-      CancelAudit, CleanupInventory, GroupKey, GroupSummary, MemoryModelAblation, RoundSample,
-      S3BenchReport,
+    audit::{cancel_audit, memory_ablation},
+    cleanup::{cleanup_bucket, retained_inventory},
+    client::{ListOutcome, OpRecord, S3Client, is_success},
+    config::{
+      PATTERN_CONTRAST_BYTE, RoundPhase, S3BenchConfig, key_index, payload_seed,
+      preflight_object_budget,
     },
-    sigv4::fill_payload_chunk,
+    report::{GroupKey, GroupSummary, RoundSample, S3BenchReport},
     telemetry::{
       BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck,
       rss_byte_per_obj, snapshot,
+    },
+    tier_amp::{
+      PayloadPattern, PlacementTier, S3RunOpt, ServerWriteAmpDelta, TierAmpSample,
+      estimate_group_write_bytes, fetch_server_metrics, run_pattern_contrast,
     },
   },
 };
@@ -48,12 +50,17 @@ const PRE_READ_CONCURRENCY: usize = 4;
 const MIN_OP_PER_WORKER: usize = 1;
 /// Sequence stride separating the draws of two workers.
 const WORKER_SEQ_STRIDE: u64 = 1_000_003;
-/// Settle time after an aborted upload before probing the key.
-const SETTLE_MS: u64 = 20;
-/// Payload seed of both ablation uploads.
-const ABLATION_SEED: u64 = 0xAB1A_7100_0000_0001;
-/// Stack prefix of every model buffer that is really written.
-const MODEL_TOUCH_BYTE: usize = 4_096;
+
+/// Target size class, byte pattern, and key prefix for a round worker pass.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RoundTarget {
+  /// Size class index inside [`S3BenchConfig::size_li`].
+  pub(super) size_idx: usize,
+  /// Byte pattern generated and verified for each payload.
+  pub(super) pattern: PayloadPattern,
+  /// Key prefix separating standard (`obj`) and pattern-contrast (`rep`) keys.
+  pub(super) prefix: &'static str,
+}
 
 /// Runs the benchmark on a fresh single-core runtime.
 ///
@@ -61,10 +68,19 @@ const MODEL_TOUCH_BYTE: usize = 4_096;
 ///
 /// Returns a runtime, configuration, transport or protocol failure.
 pub fn run_in_runtime(config: &S3BenchConfig) -> Result<S3BenchReport> {
+  run_in_runtime_with_opt(config, &S3RunOpt::for_config(config))
+}
+
+/// Runs the benchmark with explicit [`S3RunOpt`] on a fresh single-core runtime.
+///
+/// # Errors
+///
+/// Returns a runtime, configuration, transport or protocol failure.
+pub fn run_in_runtime_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3BenchReport> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| Error::Wire(format!("s3 runtime: {err}")))?;
-  rt.block_on(Box::pin(run(config)))
+  rt.block_on(Box::pin(run_with_opt(config, opt)))
 }
 
 /// Runs the benchmark inside the active runtime.
@@ -73,8 +89,21 @@ pub fn run_in_runtime(config: &S3BenchConfig) -> Result<S3BenchReport> {
 ///
 /// Returns a configuration, transport or protocol failure.
 pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
+  run_with_opt(config, &S3RunOpt::for_config(config)).await
+}
+
+/// Runs the benchmark inside the active runtime with explicit [`S3RunOpt`].
+///
+/// # Errors
+///
+/// Returns a configuration, transport or protocol failure.
+pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3BenchReport> {
   config.validate()?;
   preflight_object_budget(config)?;
+  let run_before = match opt.admin_port {
+    Some(port) => Some(fetch_server_metrics(&config.host, port).await?),
+    None => None,
+  };
   let bucket = isolated_bucket(&config.bucket);
   let mut admin = client_of(config, &bucket)?;
   let created = admin.create_bucket().await?;
@@ -85,12 +114,45 @@ pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
     )));
   }
   let before_seed = snapshot();
-  let seeded_obj_cnt = seed_objects(config, &bucket).await?;
+  let mut seeded_obj_cnt = seed_objects(config, &bucket).await?;
   let after_seed = snapshot();
   let seed_rss_delta_byte = checked_rss_delta(&before_seed, &after_seed);
   let rss_byte_per_obj = rss_byte_per_obj(seed_rss_delta_byte, seeded_obj_cnt);
   let (ryow_passed, ryow_checked_cnt, ryow_detail) = ryow_check(config, &bucket).await?;
-  let group_li = measure_matrix(config, &bucket).await?;
+  let (group_li, mut tier_amp_li) = measure_matrix_with_opt(config, &bucket, opt).await?;
+  if opt.compare_64k_patterns
+    && let Some(idx) = config.size_pos(PATTERN_CONTRAST_BYTE)
+  {
+    let (extra_seeded, extra_tier_li) = run_pattern_contrast(config, &bucket, opt, idx).await?;
+    seeded_obj_cnt += extra_seeded;
+    tier_amp_li.extend(extra_tier_li);
+  }
+  let server_write_amp = match (opt.admin_port, run_before) {
+    (Some(port), Some(ref pre)) => {
+      let post = fetch_server_metrics(&config.host, port).await?;
+      let mut write_bytes = config.estimated_total_bytes().min(u128::from(u64::MAX)) as u64;
+      let mut write_ops = seeded_obj_cnt as u64;
+      for entry in &tier_amp_li {
+        let (gb, gops) = estimate_group_write_bytes(&entry.summary);
+        write_bytes = write_bytes.saturating_add(gb);
+        write_ops = write_ops.saturating_add(gops);
+      }
+      if tier_amp_li.is_empty() {
+        for g in &group_li {
+          let (gb, gops) = estimate_group_write_bytes(g);
+          write_bytes = write_bytes.saturating_add(gb);
+          write_ops = write_ops.saturating_add(gops);
+        }
+      }
+      Some(ServerWriteAmpDelta::from_samples(
+        pre,
+        &post,
+        write_bytes,
+        write_ops,
+      ))
+    }
+    _ => None,
+  };
   let cancel = if config.cancel {
     cancel_audit(config, &bucket).await?
   } else {
@@ -109,6 +171,8 @@ pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
   report.seed_rss_delta_byte = seed_rss_delta_byte;
   report.rss_byte_per_obj = rss_byte_per_obj;
   report.group_li = group_li;
+  report.tier_amp_li = tier_amp_li;
+  report.server_write_amp = server_write_amp;
   report.ablation = ablation;
   report.cancel = cancel;
   report.cleanup = cleanup;
@@ -116,7 +180,7 @@ pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
 }
 
 /// Builds one client for the configured endpoint and bucket.
-fn client_of(config: &S3BenchConfig, bucket: &str) -> Result<S3Client> {
+pub(super) fn client_of(config: &S3BenchConfig, bucket: &str) -> Result<S3Client> {
   S3Client::new(
     &config.host,
     config.port,
@@ -149,7 +213,7 @@ fn max_concurrency(config: &S3BenchConfig) -> usize {
 }
 
 /// Number of concurrent seeding workers.
-fn seed_worker_cnt(config: &S3BenchConfig) -> usize {
+pub(super) fn seed_worker_cnt(config: &S3BenchConfig) -> usize {
   max_concurrency(config).clamp(1, SEED_CONCURRENCY)
 }
 
@@ -243,13 +307,23 @@ async fn ryow_check(config: &S3BenchConfig, bucket: &str) -> Result<(bool, usize
   Ok((passed, checked, detail))
 }
 
-/// Measures every combination of the configured matrix.
-async fn measure_matrix(config: &S3BenchConfig, bucket: &str) -> Result<Vec<GroupSummary>> {
+/// Measures every combination of the configured matrix with optional server `/metrics`.
+async fn measure_matrix_with_opt(
+  config: &S3BenchConfig,
+  bucket: &str,
+  opt: &S3RunOpt,
+) -> Result<(Vec<GroupSummary>, Vec<TierAmpSample>)> {
+  let collect_tier = opt.admin_port.is_some() || opt.compare_64k_patterns;
   let mut out = Vec::with_capacity(config.group_cnt());
+  let mut tier_li = Vec::new();
   for (size_idx, &size_byte) in config.size_li.iter().enumerate() {
     for &dist in &config.dist_li {
       for &mix in &config.mix_li {
         for &concurrency in &config.concurrency_li {
+          let before = match opt.admin_port {
+            Some(port) => Some(fetch_server_metrics(&config.host, port).await?),
+            None => None,
+          };
           let key = GroupKey {
             size_byte,
             dist,
@@ -257,12 +331,30 @@ async fn measure_matrix(config: &S3BenchConfig, bucket: &str) -> Result<Vec<Grou
             concurrency,
           };
           let summary = measure_group(config, bucket, &key, size_idx).await?;
+          if collect_tier {
+            let server_amp = match (opt.admin_port, before) {
+              (Some(port), Some(ref pre)) => {
+                let post = fetch_server_metrics(&config.host, port).await?;
+                let (write_b, write_ops) = estimate_group_write_bytes(&summary);
+                Some(ServerWriteAmpDelta::from_samples(
+                  pre, &post, write_b, write_ops,
+                ))
+              }
+              _ => None,
+            };
+            tier_li.push(TierAmpSample {
+              tier: PlacementTier::for_size(size_byte),
+              pattern: PayloadPattern::Uniform,
+              summary: summary.clone(),
+              server_amp,
+            });
+          }
           out.push(summary);
         }
       }
     }
   }
-  Ok(out)
+  Ok((out, tier_li))
 }
 
 /// Measures one group: cold round, warm pre-read, then the warm rounds.
@@ -272,15 +364,31 @@ async fn measure_group(
   key: &GroupKey,
   size_idx: usize,
 ) -> Result<GroupSummary> {
-  let cold = measure_round(config, bucket, key, size_idx, RoundPhase::Cold, 0).await?;
-  pre_read(config, bucket, size_idx).await?;
+  let target = RoundTarget {
+    size_idx,
+    pattern: PayloadPattern::Uniform,
+    prefix: "obj",
+  };
+  let cold = measure_round_with_pattern(config, bucket, key, RoundPhase::Cold, 0, target).await?;
+  pre_read_with_pattern(config, bucket, target).await?;
   let mut warm_li = Vec::with_capacity(config.round_cnt);
   let mut throughput_li = Vec::with_capacity(config.round_cnt);
   for round_idx in 0..config.round_cnt {
-    let sample = measure_round(config, bucket, key, size_idx, RoundPhase::Warm, round_idx).await?;
+    let sample =
+      measure_round_with_pattern(config, bucket, key, RoundPhase::Warm, round_idx, target).await?;
     throughput_li.push(sample.throughput_byte_s);
     warm_li.push(sample);
   }
+  Ok(summarize_group(*key, cold, warm_li, throughput_li))
+}
+
+/// Aggregates cold and warm round samples into one [`GroupSummary`].
+pub(super) fn summarize_group(
+  key: GroupKey,
+  cold: RoundSample,
+  warm_li: Vec<RoundSample>,
+  throughput_li: Vec<f64>,
+) -> GroupSummary {
   let warm = median_sample(&warm_li);
   let median_throughput_byte_s = warm.throughput_byte_s;
   let min = throughput_li.iter().copied().fold(f64::INFINITY, f64::min);
@@ -296,8 +404,8 @@ async fn measure_group(
   let cold_vs_warm_ratio = safe_ratio(cold.throughput_byte_s, median_throughput_byte_s);
   let bottleneck = warm.bottleneck;
   let warm_round_cnt = warm_li.len();
-  Ok(GroupSummary {
-    key: *key,
+  GroupSummary {
+    key,
     cold,
     warm,
     median_throughput_byte_s,
@@ -306,7 +414,7 @@ async fn measure_group(
     bottleneck,
     warm_round_cnt,
     warm_throughput_li: throughput_li,
-  })
+  }
 }
 
 /// Builds the representative warm sample of a group.
@@ -342,14 +450,18 @@ fn median_sample(round_li: &[RoundSample]) -> RoundSample {
 }
 
 /// Reads every object of one size class once before the warm rounds.
-async fn pre_read(config: &S3BenchConfig, bucket: &str, size_idx: usize) -> Result<()> {
+pub(super) async fn pre_read_with_pattern(
+  config: &S3BenchConfig,
+  bucket: &str,
+  target: RoundTarget,
+) -> Result<()> {
   let workers = pre_read_worker_cnt(config);
   let mut handle_li = Vec::with_capacity(workers);
   for worker_idx in 0..workers {
     let cfg = config.clone();
     let bucket = bucket.to_owned();
     handle_li.push(spawn_local(async move {
-      pre_read_worker(&cfg, &bucket, size_idx, worker_idx, workers).await
+      pre_read_worker(&cfg, &bucket, worker_idx, workers, target).await
     }));
   }
   for handle in handle_li {
@@ -362,19 +474,21 @@ async fn pre_read(config: &S3BenchConfig, bucket: &str, size_idx: usize) -> Resu
 async fn pre_read_worker(
   config: &S3BenchConfig,
   bucket: &str,
-  size_idx: usize,
   worker_idx: usize,
   workers: usize,
+  target: RoundTarget,
 ) -> Result<()> {
   let mut client = client_of(config, bucket)?;
   let class_cnt = config.class_cnt();
   let mut ordinal = worker_idx as u64;
   while ordinal < class_cnt {
-    let index = config.class_object_index(size_idx, ordinal);
-    let key = config.key_of(index);
+    let index = config.class_object_index(target.size_idx, ordinal);
     let size = config.size_of(index);
+    let key = format!("{}/{size}/{index:06}.bin", target.prefix);
     let seed = payload_seed(index);
-    let record = client.get_object_streamed(&key, size, seed).await?;
+    let record = client
+      .get_object_streamed_pattern(&key, size, seed, target.pattern)
+      .await?;
     if !is_success(record.status) || !record.digest_ok {
       return Err(Error::Wire(format!(
         "pre-read {key} failed with status {} digest_ok={}",
@@ -387,13 +501,13 @@ async fn pre_read_worker(
 }
 
 /// Measures one round of one group with `key.concurrency` workers.
-async fn measure_round(
+pub(super) async fn measure_round_with_pattern(
   config: &S3BenchConfig,
   bucket: &str,
   key: &GroupKey,
-  size_idx: usize,
   phase: RoundPhase,
   round_idx: usize,
+  target: RoundTarget,
 ) -> Result<RoundSample> {
   let before = snapshot();
   let heap_base = begin_peak();
@@ -406,7 +520,7 @@ async fn measure_round(
     let bucket = bucket.to_owned();
     let group = *key;
     handle_li.push(spawn_local(async move {
-      run_worker(&cfg, &bucket, &group, size_idx, worker_idx, duration).await
+      run_worker(&cfg, &bucket, &group, worker_idx, duration, target).await
     }));
   }
   let mut op_cnt = 0_u64;
@@ -469,9 +583,9 @@ async fn run_worker(
   config: &S3BenchConfig,
   bucket: &str,
   group: &GroupKey,
-  size_idx: usize,
   worker_idx: usize,
   duration: Duration,
+  target: RoundTarget,
 ) -> Result<WorkerOut> {
   let mut client = client_of(config, bucket)?;
   let deadline = Instant::now() + duration;
@@ -483,14 +597,22 @@ async fn run_worker(
   };
   loop {
     let ordinal = key_index(config.class_cnt(), group.dist, seq);
-    let index = config.class_object_index(size_idx, ordinal);
-    let key_name = config.key_of(index);
+    let index = config.class_object_index(target.size_idx, ordinal);
+    let key_name = format!("{}/{size}/{index:06}.bin", target.prefix);
     let seed = payload_seed(index);
     let result = if group.mix.selects_read(seq) {
-      client.get_object_streamed(&key_name, size, seed).await
+      client
+        .get_object_streamed_pattern(&key_name, size, seed, target.pattern)
+        .await
     } else {
       client
-        .put_object_streamed(&key_name, size, seed, config.stream_window_bytes)
+        .put_object_streamed_pattern(
+          &key_name,
+          size,
+          seed,
+          config.stream_window_bytes,
+          target.pattern,
+        )
         .await
     };
     match result {
@@ -568,7 +690,10 @@ where
 }
 
 /// Follows `ListObjectsV2` continuation tokens for one client bucket.
-async fn list_all_keys(client: &mut S3Client, expected_obj_cnt: usize) -> Result<KeyList> {
+pub(super) async fn list_all_keys(
+  client: &mut S3Client,
+  expected_obj_cnt: usize,
+) -> Result<KeyList> {
   let shared = Rc::new(RefCell::new(Some(client)));
   collect_listed_pages(expected_obj_cnt, move |token| {
     let shared = Rc::clone(&shared);
@@ -584,183 +709,6 @@ async fn list_all_keys(client: &mut S3Client, expected_obj_cnt: usize) -> Result
   .await
 }
 
-/// Audits both cancel-after-first-chunk paths and the consistency re-read.
-async fn cancel_audit(config: &S3BenchConfig, bucket: &str) -> Result<CancelAudit> {
-  let mut client = client_of(config, bucket)?;
-  let size_idx = config.size_li.len().saturating_sub(1);
-  let index = config.class_object_index(size_idx, 0);
-  let key_name = config.key_of(index);
-  let size = config.size_of(index);
-  let seed = payload_seed(index);
-  let range = ByteRange {
-    start: 0,
-    end: size.saturating_sub(1) as u64,
-  };
-  let range_out = client
-    .get_range_aborted_after_first_chunk(&key_name, range, seed)
-    .await?;
-  let abort_key = format!("aborted/partial-{}.bin", config.obj_cnt);
-  let abort_size = size
-    .max(config.stream_window_bytes.saturating_mul(2))
-    .max(1);
-  let put_rec = client
-    .put_aborted_after_first_chunk(&abort_key, abort_size, seed)
-    .await?;
-  // Let the server observe the closed upload socket before probing the key.
-  sleep(Duration::from_millis(SETTLE_MS)).await;
-  let head = client.head_object(&abort_key).await?;
-  let get = client
-    .get_object_streamed(&abort_key, abort_size, seed)
-    .await?;
-  let listed = list_all_keys(&mut client, config.obj_cnt as usize).await?;
-  let listed_absent =
-    is_success(listed.status) && !listed.key_li.iter().any(|key| key == &abort_key);
-  let put_absent_ok = head.record.status == 404 && get.status == 404 && listed_absent;
-  let reread = client.get_object_streamed(&key_name, size, seed).await?;
-  let reread_ok = is_success(reread.status) && reread.digest_ok && reread.bytes == size as u64;
-  let range_ok = matches!(range_out.record.status, 200 | 206)
-    && range_out.record.digest_ok
-    && range_out.terminal_chunk_absent
-    && range_out.record.cancelled;
-  let passed = range_ok && put_absent_ok && reread_ok;
-  Ok(CancelAudit {
-    executed: true,
-    key: key_name,
-    range_status: range_out.record.status,
-    range_prefix_ok: range_out.record.digest_ok,
-    range_terminal_chunk_absent: range_out.terminal_chunk_absent,
-    range_decoded_byte: range_out.decoded_byte,
-    range_content_range: range_out.content_range,
-    put_status: put_rec.status,
-    put_absent_ok,
-    reread_status: reread.status,
-    reread_ok,
-    passed,
-  })
-}
-
-/// Measures the `O(C * N)` buffered and `O(C * W)` streamed memory models.
-async fn memory_ablation(config: &S3BenchConfig, bucket: &str) -> Result<MemoryModelAblation> {
-  let client_cnt = config.concurrency_li.iter().copied().max().unwrap_or(1);
-  let obj_byte = config.size_li.iter().copied().max().unwrap_or(1);
-  let window_byte = config.stream_window_bytes.min(obj_byte).max(1);
-  let (_, buffered_peak_byte) = measure_peak(|| -> CoreResult<(), Error> {
-    black_box(model_buffers(client_cnt, obj_byte));
-    Ok(())
-  })?;
-  let (_, streamed_peak_byte) = measure_peak(|| -> CoreResult<(), Error> {
-    black_box(model_buffers(client_cnt, window_byte));
-    Ok(())
-  })?;
-  let mut client = client_of(config, bucket)?;
-  let buffered_key = format!("ablation/buffered-{obj_byte}.bin");
-  let start = Instant::now();
-  let buffered_rec = client
-    .put_object_buffered(&buffered_key, obj_byte, ABLATION_SEED)
-    .await?;
-  let buffered_time_ns = start.elapsed().as_nanos() as u64;
-  let streamed_key = format!("ablation/streamed-{obj_byte}.bin");
-  let start = Instant::now();
-  let streamed_rec = client
-    .put_object_streamed(&streamed_key, obj_byte, ABLATION_SEED, window_byte)
-    .await?;
-  let streamed_time_ns = start.elapsed().as_nanos() as u64;
-  let _ = client.delete_object(&buffered_key).await?;
-  let _ = client.delete_object(&streamed_key).await?;
-  Ok(MemoryModelAblation {
-    client_cnt,
-    obj_byte,
-    window_byte,
-    buffered_peak_byte,
-    streamed_peak_byte,
-    buffered_time_ns,
-    streamed_time_ns,
-    buffered_status: buffered_rec.status,
-    streamed_status: streamed_rec.status,
-  })
-}
-
-/// Allocates one retained buffer per concurrent client and touches its front.
-fn model_buffers(client_cnt: usize, chunk_byte: usize) -> Vec<Vec<u8>> {
-  let mut bufs = Vec::with_capacity(client_cnt);
-  for idx in 0..client_cnt {
-    let mut buf = vec![0_u8; chunk_byte];
-    let touch = chunk_byte.min(MODEL_TOUCH_BYTE);
-    fill_payload_chunk(
-      ABLATION_SEED,
-      (idx as u64).wrapping_mul(chunk_byte as u64),
-      &mut buf[..touch],
-    );
-    bufs.push(buf);
-  }
-  bufs
-}
-
-/// Releases only the isolated bucket of this run and verifies the inventory.
-async fn cleanup_bucket(
-  config: &S3BenchConfig,
-  bucket: &str,
-  seeded_obj_cnt: usize,
-) -> Result<CleanupInventory> {
-  let mut client = client_of(config, bucket)?;
-  let listed = list_all_keys(&mut client, seeded_obj_cnt).await?;
-  let listed_obj_cnt = listed.key_li.len();
-  let deleted_obj_cnt = delete_keys(config, bucket, &listed.key_li).await?;
-  let remaining = list_all_keys(&mut client, seeded_obj_cnt).await?;
-  let remaining_obj_cnt = remaining.key_li.len() * usize::from(is_success(remaining.status));
-  if deleted_obj_cnt != listed_obj_cnt || remaining_obj_cnt != 0 {
-    return Err(Error::Wire(format!(
-      "cleanup incomplete: listed {listed_obj_cnt} deleted {deleted_obj_cnt} remaining {remaining_obj_cnt}"
-    )));
-  }
-  let deleted = client.delete_bucket().await?;
-  let after_delete = list_all_keys(&mut client, 0).await?;
-  let bucket_deleted = is_success(deleted.status) && after_delete.status == 404;
-  let clean = bucket_deleted && listed_obj_cnt == seeded_obj_cnt;
-  Ok(CleanupInventory {
-    bucket: bucket.to_owned(),
-    seeded_obj_cnt,
-    listed_obj_cnt,
-    deleted_obj_cnt,
-    remaining_obj_cnt,
-    bucket_deleted,
-    clean,
-  })
-}
-
-/// Deletes every listed key across worker shards of one client bucket.
-async fn delete_keys(config: &S3BenchConfig, bucket: &str, key_li: &[String]) -> Result<usize> {
-  if key_li.is_empty() {
-    return Ok(0);
-  }
-  let workers = seed_worker_cnt(config).min(key_li.len());
-  let shared_key_li = Rc::new(key_li.to_vec());
-  let mut handle_li = Vec::with_capacity(workers);
-  for worker_idx in 0..workers {
-    let cfg = config.clone();
-    let bucket = bucket.to_owned();
-    let shared = Rc::clone(&shared_key_li);
-    handle_li.push(spawn_local(async move {
-      let mut client = client_of(&cfg, &bucket)?;
-      let mut deleted = 0_usize;
-      let mut idx = worker_idx;
-      while idx < shared.len() {
-        let record = client.delete_object(&shared[idx]).await?;
-        if is_success(record.status) || record.status == 404 {
-          deleted += 1;
-        }
-        idx += workers;
-      }
-      Ok::<usize, Error>(deleted)
-    }));
-  }
-  let mut deleted = 0_usize;
-  for handle in handle_li {
-    deleted += handle.await.map_err(join_err)??;
-  }
-  Ok(deleted)
-}
-
 /// Checked RSS difference of two snapshots, absent when either sample is missing.
 fn checked_rss_delta(before: &ResourceSnapshot, after: &ResourceSnapshot) -> Option<i64> {
   let before = i64::try_from(before.rss_byte?).ok()?;
@@ -768,17 +716,7 @@ fn checked_rss_delta(before: &ResourceSnapshot, after: &ResourceSnapshot) -> Opt
   after.checked_sub(before)
 }
 
-/// Inventory of a run that keeps its isolated bucket.
-fn retained_inventory(bucket: &str, seeded_obj_cnt: usize) -> CleanupInventory {
-  CleanupInventory {
-    bucket: bucket.to_owned(),
-    seeded_obj_cnt,
-    remaining_obj_cnt: seeded_obj_cnt,
-    ..CleanupInventory::default()
-  }
-}
-
 /// Wraps a worker join failure.
-fn join_err(err: io::Error) -> Error {
+pub(super) fn join_err(err: io::Error) -> Error {
   Error::Wire(format!("s3 worker join: {err}"))
 }

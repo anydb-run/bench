@@ -22,6 +22,10 @@ use crate::{
     client::is_success,
     config::{AccessDist, RoundPhase, S3BenchConfig, WorkloadMix},
     telemetry::{BottleneckKind, ResourceDelta, SaturationCheck},
+    tier_amp::{
+      ServerWriteAmpDelta, TierAmpSample, insert_tier_json, push_tier_bench_metrics,
+      write_tier_markdown,
+    },
   },
 };
 
@@ -283,6 +287,10 @@ pub struct S3BenchReport {
   pub rss_byte_per_obj: Option<f64>,
   /// Measured matrix.
   pub group_li: Vec<GroupSummary>,
+  /// Three-tier placement and pattern-contrast telemetry samples.
+  pub tier_amp_li: Vec<TierAmpSample>,
+  /// Run-wide server KV and object-pool write amplification delta.
+  pub server_write_amp: Option<ServerWriteAmpDelta>,
   /// Memory model ablation.
   pub ablation: MemoryModelAblation,
   /// Cancel audit.
@@ -317,6 +325,8 @@ impl S3BenchReport {
       seed_rss_delta_byte: None,
       rss_byte_per_obj: None,
       group_li: Vec::new(),
+      tier_amp_li: Vec::new(),
+      server_write_amp: None,
       ablation: MemoryModelAblation::default(),
       cancel: CancelAudit::skipped(),
       cleanup: CleanupInventory {
@@ -409,6 +419,11 @@ impl S3BenchReport {
         report.push(DIM, metric, value, unit, note.clone());
       }
     }
+    push_tier_bench_metrics(
+      &mut report,
+      &self.tier_amp_li,
+      self.server_write_amp.as_ref(),
+    );
     let buffered_peak = self.ablation.buffered_peak_byte as f64;
     report.push_ablation_baseline(AblationSpec {
       dimension: DIM,
@@ -545,6 +560,7 @@ impl S3BenchReport {
       group_li.push(group.to_value());
     }
     obj.insert("group_li", group_li);
+    insert_tier_json(&mut obj, &self.tier_amp_li, self.server_write_amp.as_ref());
     obj.insert("memory_ablation", self.ablation.to_value());
     obj.insert("cancel", self.cancel.to_value());
     obj.insert("cleanup", self.cleanup.to_value());
@@ -601,6 +617,8 @@ impl S3BenchReport {
         );
       }
     }
+    let _ = writeln!(out);
+    write_tier_markdown(&mut out, &self.tier_amp_li, self.server_write_amp.as_ref());
     let _ = writeln!(out);
     let _ = writeln!(out, "## Memory model ablation");
     let _ = writeln!(out);

@@ -73,7 +73,7 @@ fn real_main() -> Result<(), String> {
     cli.config.stream_window_bytes
   ));
   let report = rt
-    .block_on(Box::pin(s3::run(&cli.config)))
+    .block_on(Box::pin(s3::run_with_opt(&cli.config, &cli.opt)))
     .map_err(|err| err.to_string())?;
   progress(&format!(
     "s3 bucket={} seeded={} groups={} valid={} ryow={} cancel={} cleanup={}",

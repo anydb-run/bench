@@ -13,6 +13,20 @@ use crate::{
 
 /// Full-run seeded object count.
 pub const FULL_OBJ_CNT: u64 = 10_000;
+/// Pack tier upper bound in bytes (`1 MiB`).
+pub const PACK_THRESHOLD_BYTE: usize = 1024 * 1024;
+/// Seeded object count for the tier-boundary adjacent-byte profile.
+pub const TIER_BOUNDARY_OBJ_CNT: u64 = 700;
+/// Boundary-adjacent byte sizes straddling `16 KiB` inline and `1 MiB` pack edges, plus `64 KiB`.
+pub const TIER_BOUNDARY_SIZE_LI: [usize; 7] = [
+  16_383, 16_384, 16_385, 65_536, 1_048_575, 1_048_576, 1_048_577,
+];
+/// Client concurrency levels compared in the tier-boundary profile.
+pub const TIER_BOUNDARY_CONCURRENCY_LI: [usize; 2] = [1, 4];
+/// Seconds per warm/cold round in the tier-boundary profile.
+pub const TIER_BOUNDARY_ROUND_SECS: u64 = 30;
+/// Object byte length used for uniform vs repeated compression contrast (`64 KiB`).
+pub const PATTERN_CONTRAST_BYTE: usize = 65_536;
 /// One-million-object ladder rung.
 pub const SMALL_1M_OBJ_CNT: u64 = 1_000_000;
 /// Ladder object sizes in bytes, small enough to fit one million objects.
@@ -247,6 +261,30 @@ impl S3BenchConfig {
       ],
       round_cnt: FULL_ROUND_CNT,
       round_secs: FULL_ROUND_SECS,
+      stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
+      cancel: true,
+      cleanup: true,
+    }
+  }
+
+  /// Tier-boundary preset straddling `16 KiB +/- 1 B`, `1 MiB +/- 1 B`, and `64 KiB`.
+  #[must_use]
+  pub fn tier_boundary() -> Self {
+    Self {
+      mode: String::from("tier-boundary"),
+      host: String::from(DEFAULT_HOST),
+      port: DEFAULT_PORT,
+      region: String::from(DEFAULT_REGION),
+      access_key: String::from(DEFAULT_ACCESS_KEY),
+      secret_key: String::from(DEFAULT_SECRET_KEY),
+      bucket: String::from(DEFAULT_BUCKET),
+      obj_cnt: TIER_BOUNDARY_OBJ_CNT,
+      concurrency_li: TIER_BOUNDARY_CONCURRENCY_LI.to_vec(),
+      size_li: TIER_BOUNDARY_SIZE_LI.to_vec(),
+      dist_li: vec![AccessDist::Uniform],
+      mix_li: vec![WorkloadMix::ReadWrite50, WorkloadMix::WriteOnly],
+      round_cnt: FULL_ROUND_CNT,
+      round_secs: TIER_BOUNDARY_ROUND_SECS,
       stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
       cancel: true,
       cleanup: true,

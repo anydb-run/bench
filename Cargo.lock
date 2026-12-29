@@ -51,7 +51,6 @@ dependencies = [
  "anydb_catalog",
  "anydb_spi_kv",
  "anydb_spi_type",
- "hio",
  "hio_ctrl",
  "hio_exec",
  "hio_trait",
@@ -153,9 +152,9 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_type",
  "anydb_tuple",
- "hio",
  "hio_exec",
  "hio_sync",
+ "hio_trait",
  "hipstr",
  "icode",
  "ihash",
@@ -174,8 +173,8 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_type",
  "byte_ancestor",
- "hio",
  "hio_chan",
+ "hio_exec",
  "hio_mesh",
  "hio_sync",
  "hio_trait",
@@ -200,9 +199,7 @@ dependencies = [
  "anydb_spi_type",
  "anydb_store",
  "anydb_tuple",
- "crc32c_simd",
  "ext_sort",
- "hio",
  "hio_exec",
  "hio_sync",
  "hipstr",
@@ -338,7 +335,8 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_type",
  "anydb_tuple",
- "hio",
+ "hio_exec",
+ "hio_trait",
  "hipstr",
  "hlc_clock",
  "icode",
@@ -735,7 +733,6 @@ dependencies = [
  "anydb_spi_rel",
  "anydb_spi_type",
  "icode",
- "ordkey",
  "rel_derive",
 ]
 
@@ -749,14 +746,24 @@ dependencies = [
  "anydb_cdc",
  "anydb_ddl",
  "anydb_net",
+ "anydb_runtime_meta",
  "anydb_spi_kv",
  "anydb_spi_type",
  "anydb_tenant",
  "anydb_usage",
- "hio_conn",
  "hio_sync",
  "ihash",
  "log",
+ "thiserror",
+]
+
+[[package]]
+name = "anydb_runtime_meta"
+version = "0.1.0"
+dependencies = [
+ "anydb_base",
+ "anydb_spi_type",
+ "hio_conn",
  "thiserror",
 ]
 
@@ -933,9 +940,7 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_rel",
  "anydb_spi_type",
- "anydb_store",
  "flat_ht",
- "heavy_keeper",
  "hio_chan",
  "hio_exec",
  "hio_sync",
@@ -1471,14 +1476,6 @@ dependencies = [
  "flate2",
  "nom",
  "num-traits",
-]
-
-[[package]]
-name = "heavy_keeper"
-version = "0.1.1"
-dependencies = [
- "fearless_simd",
- "ihash",
 ]
 
 [[package]]

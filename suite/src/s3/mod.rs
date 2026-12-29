@@ -8,12 +8,15 @@
 //! describe a real object store without depending on the benchmark harness'
 //! mock cluster.
 
+mod audit;
+mod cleanup;
 pub mod client;
 pub mod config;
 pub mod report;
 pub mod run;
 pub mod sigv4;
 pub mod telemetry;
+pub mod tier_amp;
 
 /// Objects at or below this length stay inline in the object metadata path.
 pub const INLINE_THRESHOLD_BYTE: usize = 16 * 1024;
@@ -27,16 +30,23 @@ pub const DIM: &str = "s3_object";
 pub use client::{
   ByteRange, HeadOutcome, ListOutcome, OpRecord, RangeAbortOutcome, S3Client, is_success,
 };
-pub use config::{AccessDist, RoundPhase, S3BenchConfig, WorkloadMix, key_index, payload_seed};
+pub use config::{
+  AccessDist, PACK_THRESHOLD_BYTE, RoundPhase, S3BenchConfig, WorkloadMix, key_index, payload_seed,
+};
 pub use report::{
   CancelAudit, CleanupInventory, GroupKey, GroupSummary, MemoryModelAblation, RoundSample,
   S3BenchReport,
 };
-pub use run::{run, run_in_runtime};
+pub use run::{run, run_in_runtime, run_in_runtime_with_opt, run_with_opt};
 pub use sigv4::{
-  SignInput, SignedHeaders, StreamDigest, UNSIGNED_PAYLOAD, expected_digest, fill_payload_chunk,
-  format_amz_date, hex_encode, sign_headers, verify_payload_chunk,
+  SignInput, SignedHeaders, StreamDigest, UNSIGNED_PAYLOAD, expected_digest,
+  expected_digest_pattern, fill_payload_chunk, fill_payload_chunk_pattern, format_amz_date,
+  hex_encode, sign_headers, verify_payload_chunk, verify_payload_chunk_pattern,
 };
 pub use telemetry::{
   BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck, snapshot,
+};
+pub use tier_amp::{
+  PayloadPattern, PlacementTier, S3RunOpt, ServerMetricsSnapshot, ServerWriteAmpDelta,
+  TierAmpSample,
 };

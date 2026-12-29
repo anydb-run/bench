@@ -12,7 +12,8 @@ use crate::{
   error::{Error, Result},
   s3::{
     client::OpRecord,
-    sigv4::{StreamDigest, verify_payload_chunk},
+    sigv4::{StreamDigest, verify_payload_chunk_pattern},
+    tier_amp::PayloadPattern,
   },
 };
 
@@ -30,6 +31,8 @@ const HEX_DIGIT: &[u8; 16] = b"0123456789ABCDEF";
 pub(super) struct ReadCfg {
   /// Payload seed to verify every received byte against.
   pub(super) verify_seed: Option<u64>,
+  /// Payload pattern expected when `verify_seed` is set.
+  pub(super) verify_pattern: PayloadPattern,
   /// Object offset of the first received body byte.
   pub(super) base_offset: u64,
   /// Stop reading once this many body bytes arrived.
@@ -78,6 +81,8 @@ enum BodyMode {
 struct BodySink {
   /// Payload seed to verify every received byte against.
   verify_seed: Option<u64>,
+  /// Payload pattern expected when `verify_seed` is set.
+  verify_pattern: PayloadPattern,
   /// Object offset of the first received body byte.
   base_offset: u64,
   /// Whether every byte so far matched the generator.
@@ -105,6 +110,7 @@ impl BodySink {
   fn new(start: Instant, cfg: &ReadCfg) -> Self {
     Self {
       verify_seed: cfg.verify_seed,
+      verify_pattern: cfg.verify_pattern,
       base_offset: cfg.base_offset,
       verify_ok: true,
       digest: StreamDigest::new(),
@@ -128,7 +134,12 @@ impl BodySink {
     }
     if let Some(seed) = self.verify_seed
       && self.verify_ok
-      && !verify_payload_chunk(seed, self.base_offset.saturating_add(self.offset), chunk)
+      && !verify_payload_chunk_pattern(
+        self.verify_pattern,
+        seed,
+        self.base_offset.saturating_add(self.offset),
+        chunk,
+      )
     {
       self.verify_ok = false;
     }
