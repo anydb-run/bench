@@ -68,8 +68,8 @@ dependencies = [
  "anydb_spi_kv",
  "anydb_spi_type",
  "bigdecimal",
+ "crypto_base",
  "getrandom 0.4.4",
- "hashbrown",
  "hio_ctrl",
  "hio_exec",
  "hio_sync",
@@ -85,7 +85,6 @@ dependencies = [
  "pg_bytea",
  "pg_temporal_wire",
  "sha1",
- "sha2 0.11.3",
  "sonic-rs",
  "thiserror",
  "uuid",
@@ -275,7 +274,8 @@ dependencies = [
  "fastrand",
  "fearless_simd",
  "fts_kernel",
- "hio",
+ "hio_exec",
+ "hio_trait",
  "ipnet",
  "itoa",
  "jiff",
@@ -680,8 +680,10 @@ dependencies = [
  "anydb_tuple",
  "equi_depth",
  "freq_sketch",
- "hio",
+ "hio_exec",
+ "hio_trait",
  "hipstr",
+ "icode",
  "ihash",
  "ord_histogram",
  "ordkey",
@@ -888,6 +890,8 @@ dependencies = [
 name = "anydb_tenant"
 version = "0.1.0"
 dependencies = [
+ "anydb_autoid",
+ "anydb_base",
  "anydb_rel_sys",
  "anydb_spi_kv",
  "anydb_spi_proto",
@@ -899,6 +903,7 @@ dependencies = [
  "hio_sync",
  "ihash",
  "ordkey",
+ "wsieve",
 ]
 
 [[package]]
@@ -1074,6 +1079,10 @@ name = "byte_ancestor"
 version = "0.1.1"
 
 [[package]]
+name = "byte_hex"
+version = "0.1.0"
+
+[[package]]
 name = "byte_wild"
 version = "0.2.0"
 
@@ -1208,6 +1217,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto_base"
+version = "0.1.0"
+dependencies = [
+ "hmac 0.13.0",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "ctutils"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1280,8 +1297,6 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "ext_sort"
 version = "0.1.0"
 dependencies = [
- "crc32c_simd",
- "icode",
  "loser_tree",
  "thiserror",
 ]
@@ -1603,6 +1618,7 @@ dependencies = [
  "ihash",
  "log",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -1773,6 +1789,7 @@ name = "hio_mock"
 version = "0.2.2"
 dependencies = [
  "fastrand",
+ "hio_exec",
  "hio_queue",
  "hio_slab",
  "hio_trait",
@@ -1827,6 +1844,7 @@ version = "0.2.3"
 dependencies = [
  "hio_buf",
  "hio_compress",
+ "hio_ctrl",
  "hio_dns",
  "hio_exec",
  "hio_fs",
@@ -2338,6 +2356,7 @@ dependencies = [
 name = "pg_bytea"
 version = "0.1.1"
 dependencies = [
+ "byte_hex",
  "memchr",
 ]
 
@@ -2369,9 +2388,10 @@ dependencies = [
 name = "pg_sql_lex"
 version = "0.1.0"
 dependencies = [
+ "anydb_base",
+ "byte_hex",
  "hipstr",
  "memchr",
- "pg_bytea",
  "phf",
  "strum",
  "thiserror",
@@ -2788,13 +2808,12 @@ name = "scram_sha256"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "crypto_base",
  "getrandom 0.4.4",
- "hmac 0.13.0",
  "itoa",
  "pbkdf2",
  "sha2 0.11.3",
  "stringprep",
- "subtle",
  "thiserror",
 ]
 
