@@ -399,13 +399,6 @@ impl S3BenchConfig {
     self.size_li.iter().position(|size| *size == size_byte)
   }
 
-  /// Key index of the `seq`-th request of a size class.
-  #[must_use]
-  pub fn request_object_index(&self, size_idx: usize, dist: AccessDist, seq: u64) -> u64 {
-    let ordinal = key_index(self.class_cnt(), dist, seq);
-    self.class_object_index(size_idx, ordinal)
-  }
-
   /// Number of `(size, distribution, mix, concurrency)` groups.
   #[must_use]
   pub fn group_cnt(&self) -> usize {

@@ -10,7 +10,7 @@ use std::time::Instant;
 use anydb_base::{DatabaseId, OrgId, RoleId};
 use anydb_pg_sysview::{
   BILLING_CURRENT_OID, BILLING_DATABASE_USAGE_OID, BILLING_ORG_USAGE_OID, BILLING_USAGE_DAILY_OID,
-  BILLING_USAGE_HOURLY_OID, PhysicalClamp, SessionAuth, is_billing_view, virtual_relation,
+  BILLING_USAGE_HOURLY_OID, SessionAuth, is_billing_view, virtual_relation,
 };
 use anydb_spi_tenant::CapMask;
 use anydb_tenant::CAP_TENANT_ADMIN;
@@ -24,9 +24,6 @@ use crate::{
 
 /// Report dimension name.
 pub const DIM: &str = "billing";
-
-/// Physical row clamp imported directly from [`anydb_pg_sysview::PhysicalClamp`].
-pub type RoleClamp = PhysicalClamp;
 
 /// Billing and role results.
 #[derive(Debug, Clone)]

@@ -17,8 +17,6 @@ pub mod telemetry;
 
 /// Objects at or below this length stay inline in the object metadata path.
 pub const INLINE_THRESHOLD_BYTE: usize = 16 * 1024;
-/// Objects above this length are stored across multiple packed stripes.
-pub const PACK_THRESHOLD_BYTE: usize = 1024 * 1024;
 /// Payload length of one streaming write or read window.
 pub const STREAM_CHUNK_BYTE: usize = 4 * 1024 * 1024;
 /// Default streaming window budget of one in-flight request.
