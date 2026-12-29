@@ -55,6 +55,7 @@ pub const REAL_LADDER_STEPS: [usize; 4] = [
 pub const DEFAULT_CONNECT_BATCH: usize = 64;
 const DEFAULT_CONNS_PER_LISTENER: usize = 8_192;
 pub const DEFAULT_EPHEMERAL_PORT_SPAN: usize = 28_232;
+#[cfg(target_os = "linux")]
 const LINUX_LOOPBACK_SPREAD_CNT: usize = 250 * 250;
 #[cfg(target_os = "linux")]
 const RSS_STAT_PATH: &str = "/proc/self/statm";
@@ -392,6 +393,10 @@ fn loopback_bind_ip(idx: usize, conn_cnt: usize) -> IpAddr {
     let fourth = (offset % 250 + 2) as u8;
     return IpAddr::V4(Ipv4Addr::new(127, 0, third, fourth));
   }
+  #[cfg(not(target_os = "linux"))]
+  {
+    let _ = conn_cnt;
+  }
   if idx % 2 == 0 {
     IpAddr::V4(Ipv4Addr::LOCALHOST)
   } else {
@@ -484,7 +489,7 @@ pub async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
     listener_li.push(listener);
     addr_li.push(addr);
   }
-  let mut pool = IdleConnPool::<BenchSession>::new(Duration::from_millis(50), 64)
+  let mut pool = IdleConnPool::<BenchSession>::new(64)
     .map_err(|err| Error::Idle(format!("idle pool: {err:?}")))?;
   let abort = AbortSource::new();
   let mut client_li = Vec::with_capacity(conn_cnt);
