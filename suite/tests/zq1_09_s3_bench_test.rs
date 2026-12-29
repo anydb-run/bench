@@ -12,6 +12,7 @@ mod support;
 use std::{
   hint::black_box,
   net::{Ipv4Addr, TcpListener as StdTcpListener},
+  thread,
 };
 
 use anydb_bench::s3::{
@@ -404,31 +405,42 @@ fn zq1_09_telemetry_snapshot_and_bottleneck_classification() {
 
 #[test]
 fn zq1_09_run_in_runtime_end_to_end() {
-  let rt = RuntimeBuilder::new().build().expect("runtime");
-  let std_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
-  let port = std_listener.local_addr().expect("local_addr").port();
-  let config = test_config(port);
-  let report = rt.block_on(async {
-    // `run_in_runtime` blocks its caller while driving its own runtime, so the
-    // mock server owns a second core on the blocking pool.
-    let server = rt.spawn_blocking(move || {
-      let rt2 = RuntimeBuilder::new()
-        .build()
-        .map_err(|err| err.to_string())?;
-      rt2.block_on(async move {
-        let core = current_net_core();
-        let listener = TcpListener::from_std(core, std_listener).map_err(|err| err.to_string())?;
-        serve(listener).await
-      })
-    });
-    let result = run_in_runtime(&config);
-    send_shutdown(port);
-    let joined = server.await.expect("blocking join");
-    if let Err(err) = joined {
-      panic!("mock server failed: {err}");
-    }
-    result.expect("s3 benchmark run")
-  });
+  let report = thread::Builder::new()
+    .name(String::from("zq1_09_s3_e2e"))
+    .stack_size(8 * 1024 * 1024)
+    .spawn(|| {
+      let rt = RuntimeBuilder::new().build().expect("runtime");
+      let std_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+      let port = std_listener.local_addr().expect("local_addr").port();
+      let config = test_config(port);
+      let report = rt.block_on(Box::pin(async {
+        // `run_in_runtime` blocks its caller while driving its own runtime, so the
+        // mock server owns a second core on the blocking pool.
+        let server = rt.spawn_blocking(move || {
+          let rt2 = RuntimeBuilder::new()
+            .build()
+            .map_err(|err| err.to_string())?;
+          rt2.block_on(Box::pin(async move {
+            let core = current_net_core();
+            let listener =
+              TcpListener::from_std(core, std_listener).map_err(|err| err.to_string())?;
+            serve(listener).await
+          }))
+        });
+        let result = run_in_runtime(&config);
+        send_shutdown(port);
+        let joined = server.await.expect("blocking join");
+        if let Err(err) = joined {
+          panic!("mock server failed: {err}");
+        }
+        result.expect("s3 benchmark run")
+      }));
+      (report, config)
+    })
+    .expect("spawn zq1_09 thread")
+    .join()
+    .expect("join zq1_09 thread");
+  let (report, config) = report;
 
   assert!(report.bucket.starts_with("s3-bench-test-"));
   assert_ne!(report.bucket, config.bucket);

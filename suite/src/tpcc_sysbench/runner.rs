@@ -63,19 +63,19 @@ pub(crate) fn real_main() -> Result<(), String> {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(build_go_tpc(&rt, &src_dir, &out_bin))
+      rt.block_on(Box::pin(build_go_tpc(&rt, &src_dir, &out_bin)))
     }
     CliAction::BuildSysbench { out_bin } => {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(build_sysbench(&rt, &out_bin))
+      rt.block_on(Box::pin(build_sysbench(&rt, &out_bin)))
     }
     CliAction::Run(cli) => {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(run_cli(&rt, *cli))
+      rt.block_on(Box::pin(run_cli(&rt, *cli)))
     }
   }
 }

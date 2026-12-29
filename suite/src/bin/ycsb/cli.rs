@@ -13,7 +13,7 @@ Usage: ycsb [OPTIONS]
 
 Compare live anydbd (PostgreSQL wire, 5432) or anydbd-mariadb (MySQL wire, 3306)
 against tidb-server (MySQL wire, 14000) using identical go-ycsb v1.0.3 workloads
-on a shared TiKV 9 / PD cluster.
+under identical workload settings.
 
 Options:
   -h, --help                 Show this help message and exit

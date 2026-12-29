@@ -59,7 +59,7 @@ pub fn run_in_runtime(config: &S3BenchConfig) -> Result<S3BenchReport> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| Error::Wire(format!("s3 runtime: {err}")))?;
-  rt.block_on(run(config))
+  rt.block_on(Box::pin(run(config)))
 }
 
 /// Runs the benchmark inside the active runtime.

@@ -103,7 +103,7 @@ impl SampleSet {
       text_vec_datum,
       vector,
       tsv_text: String::from(
-        "Distributed PostgreSQL transactional SQL engine with TiKV storage and vectorized execution",
+        "Distributed PostgreSQL transactional SQL engine with shared-nothing storage and vectorized execution",
       ),
     })
   }

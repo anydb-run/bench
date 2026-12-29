@@ -36,6 +36,12 @@ struct Cli {
   smoke: bool,
   /// Run only the one-million-idle-connection dehydration dimension.
   idle_1m: bool,
+  /// Force the real-socket idle benchmark (rejects mock fallback).
+  idle_real: bool,
+  /// Explicitly run the deterministic mock UDS idle dehydration path.
+  idle_mock: bool,
+  /// Optional override for parked idle connection count.
+  idle_conn: Option<usize>,
   /// Use the live endpoint instead of the mock cluster.
   live: bool,
   /// Standard-output format.
@@ -45,21 +51,56 @@ struct Cli {
 }
 
 /// Parses the known flags and ignores cargo's own arguments.
-fn parse_cli() -> Cli {
+fn parse_cli() -> Result<Cli, String> {
+  let idle_conn = match env::var("ANYDB_BENCH_IDLE_CONN") {
+    Ok(raw) if !raw.trim().is_empty() => {
+      let parsed = raw
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("invalid ANYDB_BENCH_IDLE_CONN: {raw}"))?;
+      Some(parsed)
+    }
+    _ => None,
+  };
   let mut cli = Cli {
     smoke: env::var("ANYDB_BENCH_SMOKE").is_ok_and(|value| value == "1"),
     idle_1m: false,
+    idle_real: env::var("ANYDB_BENCH_IDLE_REAL").is_ok_and(|value| value == "1"),
+    idle_mock: false,
+    idle_conn,
     live: env::var("ANYDB_BENCH_LIVE").is_ok_and(|value| value == "1"),
     format: Format::Markdown,
     out: env::var("ANYDB_BENCH_OUT").ok(),
   };
-  for arg in env::args_os().skip(1) {
-    let Some(arg) = arg.to_str() else {
+  let mut args = env::args_os().skip(1);
+  while let Some(arg_os) = args.next() {
+    let Some(arg) = arg_os.to_str() else {
       continue;
     };
+    if let Some(val) = arg.strip_prefix("--idle-conn=") {
+      let parsed = val
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("invalid --idle-conn value: {val}"))?;
+      cli.idle_conn = Some(parsed);
+      continue;
+    }
     match arg {
       "--smoke" => cli.smoke = true,
       "--idle-1m" => cli.idle_1m = true,
+      "--idle-real" => cli.idle_real = true,
+      "--idle-mock" => cli.idle_mock = true,
+      "--idle-conn" => {
+        let Some(next) = args.next() else {
+          return Err(String::from("--idle-conn requires a numeric value"));
+        };
+        let raw = next.to_string_lossy();
+        let parsed = raw
+          .trim()
+          .parse::<usize>()
+          .map_err(|_| format!("invalid --idle-conn value: {raw}"))?;
+        cli.idle_conn = Some(parsed);
+      }
       "--live" => cli.live = true,
       "--json" => cli.format = Format::Json,
       "--md" | "--markdown" => cli.format = Format::Markdown,
@@ -68,7 +109,12 @@ fn parse_cli() -> Cli {
       _ => {}
     }
   }
-  cli
+  if cli.idle_real && cli.idle_mock {
+    return Err(String::from(
+      "--idle-real and --idle-mock are mutually exclusive",
+    ));
+  }
+  Ok(cli)
 }
 
 /// Writes one file and reports the path.
@@ -98,30 +144,53 @@ fn persist(base: &str, report: &BenchReport) -> io::Result<(String, String)> {
 
 /// Runs the harness.
 fn real_main() -> Result<(), String> {
-  let cli = parse_cli();
-  let scale = if cli.idle_1m {
+  let cli = parse_cli()?;
+  let mut scale = if cli.idle_1m {
     Scale::idle_1m()
   } else if cli.smoke {
     Scale::smoke()
   } else {
     Scale::full()
   };
+  if let Some(conn_cnt) = cli.idle_conn {
+    scale = scale.with_idle_conn_cnt(conn_cnt);
+  }
   let report = if cli.live {
     let endpoint = env::var("ANYDB_BENCH_ENDPOINT").unwrap_or_default();
     let rt = RuntimeBuilder::new()
       .build()
       .map_err(|err| format!("runtime: {err}"))?;
     let mut report = BenchReport::new("anydb live benchmark suite", "live", true);
-    rt.block_on(live::run(&mut report, scale, &endpoint))
+    rt.block_on(Box::pin(live::run(&mut report, scale, &endpoint)))
       .map_err(|err| format!("live benchmark: {err}"))?;
     report
+  } else if cli.idle_real {
+    let mut report = BenchReport::new("anydb real idle benchmark", "idle-real", false);
+    let _ = idle::run_real_explicit(&mut report, scale)
+      .map_err(|err| format!("real idle benchmark: {err}"))?;
+    report
+  } else if cli.idle_mock {
+    #[cfg(feature = "idle-mock")]
+    {
+      let mut report =
+        BenchReport::new("anydb mock idle dehydration benchmark", "idle-mock", false);
+      let _ = idle::run_mock_explicit(&mut report, scale)
+        .map_err(|err| format!("mock idle benchmark: {err}"))?;
+      report
+    }
+    #[cfg(not(feature = "idle-mock"))]
+    {
+      return Err(String::from(
+        "--idle-mock requires compiling with `--features idle-mock`",
+      ));
+    }
   } else if cli.idle_1m {
     let mut report = BenchReport::new("anydb 1M idle dehydration benchmark", "idle-1m", false);
     let _ = idle::run(&mut report, scale).map_err(|err| format!("idle benchmark: {err}"))?;
     report
   } else {
     let rt = MockRuntime::new().map_err(|err| format!("mock runtime: {err}"))?;
-    rt.block_on(run_all(scale, cli.smoke))
+    rt.block_on(Box::pin(run_all(scale, cli.smoke)))
       .map_err(|err| format!("benchmark: {err}"))?
   };
   let stdout = io::stdout();

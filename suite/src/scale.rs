@@ -104,6 +104,13 @@ impl Scale {
     scale
   }
 
+  /// Overrides `idle_conn_cnt` for progressive real-socket runs (`1` -> `20_000` -> `20_001+`).
+  #[must_use]
+  pub const fn with_idle_conn_cnt(mut self, conn_cnt: usize) -> Self {
+    self.idle_conn_cnt = conn_cnt;
+    self
+  }
+
   /// Number of dimensions reported by the harness.
   pub const DIM_CNT: usize = 10;
 }

@@ -1,7 +1,7 @@
 //! Head-to-head `go-ycsb` harness for `anydbd` against `tidb-server`.
 //!
-//! The two endpoints share one TiKV 9 / PD cluster, so only the wire driver
-//! differs: `anydbd` speaks PostgreSQL v3 on 5432 and `tidb-server` speaks the
+//! The two targets run identical workloads, swapping only the endpoint and wire
+//! driver: `anydbd` speaks PostgreSQL v3 on 5432 and `tidb-server` speaks the
 //! MySQL protocol on 14000. Every workload parameter, from the record count to
 //! the thread list, comes from one [`YcsbConfig`], and the generated
 //! invocations only swap the connection properties. [`Plan`] therefore proves

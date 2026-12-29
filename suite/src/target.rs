@@ -3,7 +3,7 @@
 //! `anydbd` speaks the PostgreSQL wire protocol on 5432 and `tidb-server`
 //! speaks the MySQL protocol on 14000. The MariaDB endpoint reuses the same
 //! `anydbd` process on 3306 and therefore compares against TiDB over one MySQL
-//! wire protocol. Every endpoint sits on the same TiKV / PD cluster, so a
+//! wire protocol. Every endpoint runs identical workload settings under equal host limits, so a
 //! comparison only swaps the driver and its connection keys while every
 //! workload parameter stays equal.
 

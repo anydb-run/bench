@@ -42,7 +42,7 @@ fn run_build_handles_success_env_exit_and_signal() {
   let sh = Path::new("sh");
 
   let ok_args = [String::from("-c"), String::from("exit 0")];
-  rt.block_on(run_build(&rt, sh, &ok_args, &[]))
+  rt.block_on(Box::pin(run_build(&rt, sh, &ok_args, &[])))
     .expect("zero exit must succeed");
 
   let env_args = [
@@ -50,18 +50,18 @@ fn run_build_handles_success_env_exit_and_signal() {
     String::from("test \"$GO_PROC_TEST_ENV\" = ready"),
   ];
   let env_li = [(String::from("GO_PROC_TEST_ENV"), String::from("ready"))];
-  rt.block_on(run_build(&rt, sh, &env_args, &env_li))
+  rt.block_on(Box::pin(run_build(&rt, sh, &env_args, &env_li)))
     .expect("env var must be forwarded");
 
   let fail_args = [String::from("-c"), String::from("exit 7")];
   let err = rt
-    .block_on(run_build(&rt, sh, &fail_args, &[]))
+    .block_on(Box::pin(run_build(&rt, sh, &fail_args, &[])))
     .expect_err("non-zero exit must fail");
   assert!(err.contains("exited with 7"), "unexpected error: {err}");
 
   let sig_args = [String::from("-c"), String::from("kill -TERM $$")];
   let err = rt
-    .block_on(run_build(&rt, sh, &sig_args, &[]))
+    .block_on(Box::pin(run_build(&rt, sh, &sig_args, &[])))
     .expect_err("signaled child must fail");
   assert!(err.contains("killed by signal"), "unexpected error: {err}");
 }
@@ -78,13 +78,13 @@ fn run_build_with_timeout_kills_and_reaps_timed_out_child() {
   let args = [String::from("-c"), script];
   let started = Instant::now();
   let err = rt
-    .block_on(run_build_with_timeout(
+    .block_on(Box::pin(run_build_with_timeout(
       &rt,
       Path::new("sh"),
       &args,
       &[],
       Duration::from_millis(250),
-    ))
+    )))
     .expect_err("timed out build must fail");
   let elapsed = started.elapsed();
 
@@ -114,13 +114,13 @@ fn build_go_bin_creates_parent_directory_before_running_go() {
   let missing_src = dir.join("nonexistent-src");
 
   let err = rt
-    .block_on(build_go_bin(
+    .block_on(Box::pin(build_go_bin(
       &rt,
       &missing_src,
       &out_bin,
       GO_TPC_PKG,
       Some("test"),
-    ))
+    )))
     .expect_err("missing source dir must fail");
   assert!(!err.is_empty());
   assert!(

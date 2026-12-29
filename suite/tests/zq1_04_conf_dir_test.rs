@@ -1,4 +1,4 @@
-//! Regression tests for ZQ1_04 `--conf-dir` resolution, running container
+//! Regression tests for `--conf-dir` resolution, running container
 //! verification, compose parity, and `docker/lib.sh` conf-dir validation.
 
 use std::{
@@ -480,14 +480,14 @@ impl ShellRunner {
     let arg_li = [String::from("-c"), script];
     let outcome = self
       .rt
-      .block_on(run_capture(
+      .block_on(Box::pin(run_capture(
         &self.rt,
         Path::new("bash"),
         &arg_li,
         &out_path,
         &[],
         true,
-      ))
+      )))
       .expect("run bash validate_pg_conf_dir");
     (outcome.clean(), outcome.text)
   }

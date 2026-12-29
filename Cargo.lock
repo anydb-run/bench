@@ -466,7 +466,6 @@ dependencies = [
  "anydb_sql_ir",
  "anydb_sql_vm",
  "anydb_store",
- "anydb_tenant",
  "anydb_trigger",
  "anydb_tuple",
  "anydb_usage",

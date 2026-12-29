@@ -415,9 +415,9 @@ fn real_main() -> Result<(), String> {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      return rt.block_on(proc_util::build_go_bin(
+      return rt.block_on(Box::pin(proc_util::build_go_bin(
         &rt, &src_dir, &out_bin, GO_TPC_PKG, None,
-      ));
+      )));
     }
     CliAction::Run(cli) => *cli,
   };
@@ -427,11 +427,11 @@ fn real_main() -> Result<(), String> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| format!("runtime: {err}"))?;
-  let env_info = rt.block_on(EnvInfo::run_preflight(
+  let env_info = rt.block_on(Box::pin(EnvInfo::run_preflight(
     &rt,
     cli.build_profile.as_deref(),
     None,
-  ));
+  )));
   progress(&env_info.summary_line());
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));
@@ -451,9 +451,9 @@ fn real_main() -> Result<(), String> {
   let mut report_li = Vec::new();
   if cli.run_tpch {
     let plan = TpchPlan::new(cli.tpch.clone()).map_err(|err| err.to_string())?;
-    let result = rt.block_on(run_tpch(&rt, &plan, &work_dir));
+    let result = rt.block_on(Box::pin(run_tpch(&rt, &plan, &work_dir)));
     if result.is_err() {
-      rt.block_on(cleanup_tpch(&rt, &plan, &work_dir));
+      rt.block_on(Box::pin(cleanup_tpch(&rt, &plan, &work_dir)));
     }
     report_li.push(Report::Tpch(result?.with_env(env_info.clone())));
   }

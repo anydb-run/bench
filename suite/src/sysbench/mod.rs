@@ -1,6 +1,6 @@
 //! Head-to-head `sysbench` harness for `anydbd` against `tidb-server`.
 //!
-//! Both endpoints serve the same TiKV / PD cluster, so only the driver and its
+//! Both targets run identical benchmark phases, so only the endpoint, driver and
 //! connection flags differ. [`SysConfig`] feeds both targets; [`SysPlan`]
 //! emits a clean schema load, then the `oltp_read_write` and
 //! `oltp_point_select` workloads at every thread count as an AnyDB warm-up and

@@ -377,19 +377,19 @@ fn real_main() -> Result<(), String> {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(proc_util::build_go_bin(
+      rt.block_on(Box::pin(proc_util::build_go_bin(
         &rt,
         &src_dir,
         &out_bin,
         GO_YCSB_PKG,
         Some("ycsb"),
-      ))
+      )))
     }
     CliAction::Run(cli) => {
       let rt = RuntimeBuilder::new()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-      rt.block_on(run_cli(&rt, *cli))
+      rt.block_on(Box::pin(run_cli(&rt, *cli)))
     }
   }
 }

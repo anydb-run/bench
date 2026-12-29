@@ -1,7 +1,7 @@
 //! Head-to-head `go-tpc` TPC-C harness for `anydbd` against `tidb-server`.
 //!
-//! The two endpoints share one TiKV / PD cluster, so only the wire driver
-//! differs: `anydbd` speaks PostgreSQL on 5432 and `tidb-server` speaks MySQL
+//! The two targets run identical workloads, swapping only the endpoint and wire
+//! driver: `anydbd` speaks PostgreSQL on 5432 and `tidb-server` speaks MySQL
 //! on 14000. Every warehouse, thread and timing parameter comes from one
 //! [`TpccConfig`], and the generated invocations only swap the connection
 //! flags. [`TpccPlan`] proves both targets run comparable plans before the

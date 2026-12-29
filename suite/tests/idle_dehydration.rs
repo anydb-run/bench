@@ -49,8 +49,19 @@ fn idle_dehydration_sequence() {
   idle_smoke_runs_the_real_pool_inside_a_mock_runtime();
   idle_dehydration_holds_twenty_thousand_connections();
   idle_smoke_without_reclaim_keeps_reclaimed_pages_zero();
+  idle_above_real_limit_does_not_silently_run_mock();
   #[cfg(feature = "idle-mock")]
   idle_1m_scale_runs_dehydration_pipeline();
+}
+
+fn idle_above_real_limit_does_not_silently_run_mock() {
+  let mut report = BenchReport::new("idle limit gate", "idle-1m", false);
+  let err = idle::run(&mut report, Scale::idle_1m())
+    .expect_err("exceeding real_pool_limit without explicit mock must fail");
+  assert!(
+    err.to_string().contains("real_pool_limit"),
+    "unexpected error: {err}"
+  );
 }
 
 fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() {
@@ -58,8 +69,10 @@ fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() {
   let mut report = BenchReport::new("idle smoke no-reclaim control", "smoke", false);
   let scale = Scale::smoke();
   let out = rt
-    .block_on(async { idle::run_no_reclaim(&mut report, scale) })
+    .block_on(Box::pin(async { idle::run_no_reclaim(&mut report, scale) }))
     .expect("idle smoke no-reclaim control");
+  assert!(!out.is_mock);
+  assert_eq!(out.driver_mode, "real_loopback");
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert_eq!(out.reclaimed_page_cnt, 0);
 }
@@ -69,8 +82,10 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
   let mut report = BenchReport::new("idle smoke test", "smoke", false);
   let scale = Scale::smoke();
   let out = rt
-    .block_on(async { idle::run(&mut report, scale) })
+    .block_on(Box::pin(async { idle::run(&mut report, scale) }))
     .expect("idle smoke run");
+  assert!(!out.is_mock);
+  assert_eq!(out.driver_mode, "real_loopback");
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert_eq!(out.wake.count, scale.idle_conn_cnt as u64);
   assert!(out.page_cnt > 0);
@@ -94,6 +109,8 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
   let mut scale = Scale::smoke();
   scale.idle_conn_cnt = 20_000;
   let out = idle::run(&mut report, scale).expect("idle run");
+  assert!(!out.is_mock);
+  assert_eq!(out.driver_mode, "real_loopback");
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert!(out.page_cnt > 0);
   // The slab keeps a watermark of empty pages for the next burst, so one
@@ -128,7 +145,9 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
 fn idle_1m_scale_runs_dehydration_pipeline() {
   let mut report = BenchReport::new("idle one-million dehydration test", "idle-1m", false);
   let scale = Scale::idle_1m();
-  let out = idle::run(&mut report, scale).expect("idle 1m run");
+  let out = idle::run_mock_explicit(&mut report, scale).expect("idle 1m mock run");
+  assert!(out.is_mock);
+  assert_eq!(out.driver_mode, "mock_uds");
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert!(out.page_cnt > 0);
   // The slab keeps a watermark of empty pages for the next burst, so one

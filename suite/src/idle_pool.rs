@@ -20,6 +20,7 @@ use std::fs;
 #[cfg(target_os = "macos")]
 use std::process;
 use std::{
+  env,
   net::{IpAddr, Ipv4Addr, Ipv6Addr},
   time::{Duration, Instant},
 };
@@ -77,11 +78,23 @@ const OVERLAY_SCRATCH_BYTE: usize = 4_096;
 /// enough pages to stay above process RSS noise.
 pub(crate) const DEEP_SAMPLE_CNT: usize = 4_096;
 
-/// Real-size connection count above which the deterministic driver is used.
-pub(crate) const REAL_POOL_LIMIT: usize = 20_000;
+/// Default real-size connection count above which explicit override or mock opt-in is required.
+pub(crate) const DEFAULT_REAL_POOL_LIMIT: usize = 20_000;
 /// Kernel resident-set accounting file.
 #[cfg(target_os = "linux")]
 const RSS_STAT_PATH: &str = "/proc/self/statm";
+/// Kernel per-process resource limits file.
+#[cfg(target_os = "linux")]
+const PROC_LIMITS_PATH: &str = "/proc/self/limits";
+
+/// Configured real-socket limit from `ANYDB_BENCH_REAL_POOL_LIMIT`, defaulting to `20_000`.
+pub(crate) fn real_pool_limit() -> usize {
+  env::var("ANYDB_BENCH_REAL_POOL_LIMIT")
+    .ok()
+    .and_then(|raw| raw.trim().parse::<usize>().ok())
+    .filter(|&limit| limit > 0)
+    .unwrap_or(DEFAULT_REAL_POOL_LIMIT)
+}
 /// macOS `proc_pid_rusage` flavor returning `RusageInfoV4`.
 #[cfg(target_os = "macos")]
 const RUSAGE_INFO_V4: i32 = 4;
@@ -353,32 +366,100 @@ pub(crate) fn run_real_no_reclaim(conn_cnt: usize) -> Result<PoolOut> {
   run_real_mode(conn_cnt, false)
 }
 
+/// Verifies per-process file-descriptor capacity before allocating real socket pairs.
+fn preflight_real_sockets(conn_cnt: usize, listener_cnt: usize) -> Result<()> {
+  #[cfg(target_os = "linux")]
+  {
+    let needed = conn_cnt
+      .saturating_mul(2)
+      .saturating_add(listener_cnt)
+      .saturating_add(64);
+    let Ok(raw) = fs::read_to_string(PROC_LIMITS_PATH) else {
+      return Ok(());
+    };
+    for line in raw.lines() {
+      let Some(rest) = line.strip_prefix("Max open files") else {
+        continue;
+      };
+      let Some(soft_str) = rest.split_whitespace().next() else {
+        break;
+      };
+      if soft_str == "unlimited" {
+        return Ok(());
+      }
+      if let Ok(soft) = soft_str.parse::<usize>()
+        && soft < needed
+      {
+        return Err(Error::Idle(format!(
+          "real socket capacity blocked: RLIMIT_NOFILE soft limit {soft} < required {needed} FDs for {conn_cnt} connections"
+        )));
+      }
+      break;
+    }
+    Ok(())
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    let _ = (conn_cnt, listener_cnt);
+    Ok(())
+  }
+}
+
+/// Selects a loopback listener IP, spreading `> 20_000` Linux runs across `127.0.x.y`.
+fn loopback_bind_ip(idx: usize, conn_cnt: usize) -> IpAddr {
+  if idx < 2 || conn_cnt <= DEFAULT_REAL_POOL_LIMIT {
+    return if idx % 2 == 0 {
+      IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+      IpAddr::V6(Ipv6Addr::LOCALHOST)
+    };
+  }
+  #[cfg(target_os = "linux")]
+  {
+    let offset = idx - 2;
+    let third = ((offset / 250) % 250) as u8;
+    let fourth = (offset % 250 + 2) as u8;
+    IpAddr::V4(Ipv4Addr::new(127, 0, third, fourth))
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    if idx % 2 == 0 {
+      IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+      IpAddr::V6(Ipv6Addr::LOCALHOST)
+    }
+  }
+}
+
 /// Runs `conn_cnt` parked connections with optional reclamation.
 fn run_real_mode(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| Error::Idle(format!("idle runtime: {err}")))?;
-  rt.block_on(real_body(conn_cnt, with_reclaim))
+  rt.block_on(Box::pin(real_body(conn_cnt, with_reclaim)))
 }
 
 /// Real-pool body running on one operating-system core.
 async fn real_body(conn_cnt: usize, with_reclaim: bool) -> Result<PoolOut> {
+  let listener_cnt = if conn_cnt > DEFAULT_REAL_POOL_LIMIT {
+    conn_cnt.div_ceil(8_192).max(4)
+  } else {
+    conn_cnt.div_ceil(8_192).max(2)
+  };
+  preflight_real_sockets(conn_cnt, listener_cnt)?;
   let core = current_net_core();
-  // Alternate IPv4 (`127.0.0.1`) and IPv6 (`::1`) loopback listeners so macOS's
-  // 16,384-port per-IP ephemeral pool does not exhaust at 20,000 connections.
-  let listener_cnt = conn_cnt.div_ceil(8_192).max(2);
+  // Spread across IPv4/IPv6 loopback (and `127.0.x.y` on Linux above 20k) so
+  // per-IP ephemeral ports do not exhaust before reaching `conn_cnt`.
   let mut listener_li = Vec::with_capacity(listener_cnt);
   let mut addr_li = Vec::with_capacity(listener_cnt);
   for idx in 0..listener_cnt {
-    let bind_ip = if idx % 2 == 0 {
-      IpAddr::V4(Ipv4Addr::LOCALHOST)
-    } else {
-      IpAddr::V6(Ipv6Addr::LOCALHOST)
-    };
+    let bind_ip = loopback_bind_ip(idx, conn_cnt);
     let listener = match TcpListener::bind(core.clone(), (bind_ip, 0)) {
       Ok(listener) => listener,
-      Err(_) if bind_ip.is_ipv6() => TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
-        .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?,
+      Err(_) if bind_ip != IpAddr::V4(Ipv4Addr::LOCALHOST) => {
+        TcpListener::bind(core.clone(), (Ipv4Addr::LOCALHOST, 0))
+          .map_err(|err| Error::Idle(format!("idle listener: {err:?}")))?
+      }
       Err(err) => return Err(Error::Idle(format!("idle listener: {err:?}"))),
     };
     let addr = listener

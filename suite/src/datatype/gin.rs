@@ -139,7 +139,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
       TimeoutBudget::empty(),
     );
     let (mut store, gin, query, cand_li, text_li, stored_li) = rt
-      .block_on(async {
+      .block_on(Box::pin(async {
         let mut store = BenchGinStore::default();
         let gin = ShardedGin::new(
           GinConfig::new(anydb_catalog::FIRST_USER_PHYS_TABLE_ID, IndexId::new(3))
@@ -180,7 +180,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
           })
           .collect();
         Ok::<_, FtsError>((store, gin, query, cand_li, text_li, stored_li))
-      })
+      }))
       .map_err(input_err)?;
 
     let cand_cnt = cand_li.len().max(1);
@@ -189,7 +189,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
       _ => None,
     };
     let (elided_ns, expr_path_ns, stored_path_ns) = rt
-      .block_on(async {
+      .block_on(Box::pin(async {
         let mut elided_best = f64::INFINITY;
         let mut expr_best = f64::INFINITY;
         let mut stored_best = f64::INFINITY;
@@ -241,7 +241,7 @@ pub(super) fn bench_gin_residual_elision(report: &mut BenchReport, iter_cnt: usi
             stored_best.min(start.elapsed().as_nanos() as f64 / (rep * cand_cnt) as f64);
         }
         Ok::<_, FtsError>((elided_best, expr_best, stored_best))
-      })
+      }))
       .map_err(input_err)?;
 
     let exact = stored_li.iter().enumerate().all(|(idx, vector)| {

@@ -1,6 +1,6 @@
 # anydb 基准套件
 
-`anydb_bench` 在同进程内驱动真实的 `hio` 运行时、SQL 会话、TiKV 9 客户端与确定性模拟集群，覆盖 OLTP、批量写入、HTAP 下推、超大规模多组织、CDC、超时与双 Keyspace、空闲连接、SaaS 计费与 gRPC 压缩九个维度。
+`anydb_bench` 在同进程内驱动真实的 `hio` 运行时、SQL 会话、KV 存储客户端与确定性模拟集群（以及可选的真实 PostgreSQL 线协议端点），覆盖 OLTP、批量写入、HTAP 下推、超大规模多组织、CDC、超时与双 Keyspace、空闲连接、SaaS 计费与压缩九个维度。
 
 所有延迟使用 HDR Histogram 以纳秒记录，输出 Markdown 与 JSON；每个维度同时给出基线与消融对照，断言失败时进程以非零状态退出。
 
@@ -38,9 +38,9 @@ cargo bench -p anydb_bench -- --idle-1m --json
 
 以下示例从基准仓根目录执行。请先为测试实例准备独立的配置目录，在其中放置 `node.nt` 和所需角色配置。示例用 `--conf-dir ./docker/conf/pg` 指定 PostgreSQL 实例的配置目录。
 
-`cargo run -p anydb_bench --bin ycsb` 在同一个 TiKV 9 / PD 集群上，用同一套负载参数分别驱动已启动的 `anydbd`（PostgreSQL 线协议，5432）与 `tidb-server`（MySQL 线协议，14000）。每个负载先 `load` 建表灌数，再按 8、16、32 线程逐档执行 A/B/C/F，最后输出吞吐、p50/p95/p99 与配对比值的 JSON 和 Markdown。
+`cargo run -p anydb_bench --bin ycsb` 在同一台基准宿主机上，用同一套负载参数分别驱动已启动的 `anydbd`（PostgreSQL 线协议，5432）与 `tidb-server`（MySQL 线协议，14000）。每个负载先 `load` 建表灌数，再按 8、16、32 线程逐档执行 A/B/C/F，最后输出吞吐、p50/p95/p99 与配对比值的 JSON 和 Markdown。
 
-运行前需在两端创建同名数据库并授予登录用户建表与读写权限；两端必须连接同一个 TiKV 9 / PD 集群，否则比值没有意义。
+运行前需在两端创建同名数据库并授予登录用户建表与读写权限；两端应保持相同的宿主资源与并发配置，否则比值没有意义。
 
 ```bash
 # 两端已启动，快速验证
@@ -87,7 +87,7 @@ cargo run -p anydb_bench --bin ycsb -- \
 
 ## 对标 tidb-server 的 TPC-C 与 sysbench 运行器
 
-`cargo run -p anydb_bench --bin tpcc_sysbench` 在同一套 TiKV 9 / PD 集群上，用相同参数分别驱动 `anydbd`（5432）与 `tidb-server`（14000）。默认执行 `go-tpc` TPC-C 的 1 仓与 10 仓两档，再执行 `sysbench` 的 `oltp_read_write` 与 `oltp_point_select`。
+`cargo run -p anydb_bench --bin tpcc_sysbench` 在同一台基准宿主机上，用相同参数分别驱动 `anydbd`（5432）与 `tidb-server`（14000）。默认执行 `go-tpc` TPC-C 的 1 仓与 10 仓两档，再执行 `sysbench` 的 `oltp_read_write` 与 `oltp_point_select`。
 
 与 go-ycsb 运行器相同，运行前需在两端创建数据库并授予登录用户建表与读写权限。`sysbench` 构建需要 `libpq` 与 MySQL 客户端开发库；只比较其中一端时可调整 `SYSBENCH_CONFIGURE_ARGS`。
 
@@ -135,7 +135,7 @@ cargo run -p anydb_bench --bin tpcc_sysbench -- \
 
 ## 对标 tidb-server 的 TPC-H 与 ClickBench 分析型运行器
 
-`cargo run -p anydb_bench --bin analytic` 在同一套 TiKV 9 / PD 集群上，对 `anydbd`（5432）与 `tidb-server`（14000）执行相同的 22 条 TPC-H 查询与全部 43 条 ClickBench 查询。
+`cargo run -p anydb_bench --bin analytic` 在同一台基准宿主机上，对 `anydbd`（5432）与 `tidb-server`（14000）执行相同的 22 条 TPC-H 查询与全部 43 条 ClickBench 查询。
 
 TPC-H 由 `go-tpc tpch` 负责建表、灌数与答案校验。计划先清表并 `prepare --analyze`，再用 `--count 22` 让每条查询恰好执行一次形成冷启动样本，随后按 `--count 22 × 重复次数` 采集热样本，最后清表。规模因子为 1 时每次测量都带 `--check=true`，答案不一致会使报告失败。查询名、多路连接标记与 SQL 方言都由 `go-tpc` 维护。
 
@@ -168,7 +168,7 @@ cargo run -p anydb_bench --bin analytic -- --out target/analytic
 
 - `--smoke`：快速规模，用于回归与 CI。
 - `--json`：标准输出改为 JSON；`--md` 为默认的 Markdown。
-- `--live` / `ANYDB_BENCH_LIVE=1`：改用真实 TiKV/PD 端点，需同时设置 `ANYDB_BENCH_PD`。
+- `--live` / `ANYDB_BENCH_LIVE=1`：改用真实 `anydbd` PostgreSQL 线协议端点（通过 `ANYDB_BENCH_ENDPOINT` 指定，默认 `127.0.0.1:5432`，可用 `ANYDB_BENCH_DB`、`ANYDB_BENCH_USER`、`ANYDB_BENCH_PASSWORD` 覆盖连接参数）。
 - `ANYDB_BENCH_TRACE=1`：向标准错误打印维度进度。
 - `ANYDB_BENCH_SMOKE=1`：等价于 `--smoke`。
 
@@ -219,13 +219,13 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 - 槽位元数据取自真实的 `anydb_net::IDLE_SLOT_META_BYTE` 与 `size_of::<anydb_net::IdleSlot<会话类型>>()`，每连接字节数按真实分页槽表的 64 槽页向上取整；进程常驻内存增量在 Linux 上读取 `/proc/self/statm` 采样，不使用合成结构体估算。内核 socket 与页表地板不混入槽位元数据。
 - 计量开销与真实的 Row V2 tuple 编码热路径对比（每个计量请求编码一个 4096 行的批量投影，每次事务提交一次 usage 桶），而不是 LCG 空转；release 全量运行目标低于 1%。
 - gzip 使用 RFC 1952 封装与固定 Huffman DEFLATE，编码结果由测试中的解码器逐字节回读校验。
-- 模拟路径是默认值；`--live` 才会连接真实 PD，并只运行 SQL 热路径，避免把存储噪声混入客户端基准。
+- 模拟路径是默认值；`--live` 才会连接真实 PostgreSQL 线协议端点，并只运行 SQL 热路径，避免把存储噪声混入客户端基准。
 - `BatchCommands` 合流消融在 mock 客户端上比较「一次多键 `GetReq`」与「逐键 `GetReq`」的 key/s，衡量的是客户端请求合流单元；真实 gRPC `BatchCmdMux` 与按 Region 拆分的 `BatchGet` 只在 `--live` 端点路径运行，mock 不模拟线缆复用。
 
 ## 范围与限制
 
 - 默认后端是确定性模拟集群：`*_peak_heap` 含 mock 存储本身，`*_buffer_byte` 才是客户端事务缓冲；全量批量导入上限 20 万行，未达到 issue 的千万行规模。
-- 模拟 CopCache 在开启时直接标记命中；报告同时给出 warm 调用是否为单 Region unary，命中率不能等同于真实 TiKV 缓存效果。
+- 模拟 HTAP 的缓存命中率统计的是确定性模拟存储上的本地执行计划缓存复用情况，不等同于真实分布式存储或跨节点缓存效果。
 - 模拟后端不分页，`paging_size` 只反映请求值与自适应窗口 clamp；`RegionBuckets` 只覆盖 Region 计数与 `StoreBatchTask` 合流，不含 IME、`IndexLookUp` 与 `BatchCmdMux` 的独立消融。
 - gzip 是 RFC 1952 代理实现（固定 Huffman），只保证阈值、封装开销与 CPU 量级可信；压缩比不能与生产 zlib 直接比较。
 - CDC 是逐次写入后轮询的串行管线，不是 10k TPS 持续写入，也没有 PG 19 从库 Apply 时延。
@@ -250,7 +250,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/idle_pool.rs` | 真实空闲池、模拟百万槽表、深睡/唤醒/回收管线 |
 | `src/billing.rs` | 虚拟视图投影与角色钳制 |
 | `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
-| `src/live.rs` | 真实 PD 端点的 SQL 路径 |
+| `src/live.rs` | 真实 PostgreSQL 线协议端点的 SQL 路径 |
 | `src/target.rs` | 对标端点：名称、端口与线协议 |
 | `src/work_dir.rs` | 每次运行的临时目录生命周期 |
 | `src/ycsb/` | go-ycsb 对标计划、HDR 结果解析与配对报告 |

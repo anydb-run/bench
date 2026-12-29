@@ -53,11 +53,11 @@ fn real_main() -> Result<(), String> {
   let rt = RuntimeBuilder::new()
     .build()
     .map_err(|err| format!("runtime: {err}"))?;
-  let env_info = rt.block_on(EnvInfo::run_preflight(
+  let env_info = rt.block_on(Box::pin(EnvInfo::run_preflight(
     &rt,
     cli.build_profile.as_deref(),
     None,
-  ));
+  )));
   progress(&env_info.summary_line());
   for warn in &env_info.warning_li {
     progress(&format!("WARN {warn}"));
@@ -73,7 +73,7 @@ fn real_main() -> Result<(), String> {
     cli.config.stream_window_bytes
   ));
   let report = rt
-    .block_on(s3::run(&cli.config))
+    .block_on(Box::pin(s3::run(&cli.config)))
     .map_err(|err| err.to_string())?;
   progress(&format!(
     "s3 bucket={} seeded={} groups={} valid={} ryow={} cancel={} cleanup={}",

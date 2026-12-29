@@ -39,10 +39,8 @@ use hio::{buf::page_byte, conn::IDLE_SLOT_META_BYTE};
 use hio_slab::PAGE_SLOT_CNT;
 use hipstr::LocalHipStr;
 
-#[cfg(not(feature = "idle-mock"))]
-use crate::error::Error;
 use crate::{
-  error::Result,
+  error::{Error, Result},
   hist::LatSummary,
   idle_pool::{self, PoolOut},
   report::{AblationSpec, BenchReport},
@@ -87,6 +85,10 @@ pub struct MeterStat {
 /// Idle and metering results.
 #[derive(Debug, Clone)]
 pub struct IdleOut {
+  /// Whether deterministic mock UDS transport ran instead of real sockets.
+  pub is_mock: bool,
+  /// Transport provenance (`"real_loopback"` or `"mock_uds"`).
+  pub driver_mode: &'static str,
   /// Park latency.
   pub park: LatSummary,
   /// Cold-to-hot wake-up latency.
@@ -358,56 +360,113 @@ pub fn rss_reclaim_byte(peak_byte: usize, after_byte: usize) -> usize {
   peak_byte.saturating_sub(after_byte)
 }
 
-/// Runs the idle-memory and metering dimension.
+#[derive(Clone, Copy)]
+enum IdleDriver {
+  Real {
+    with_reclaim: bool,
+    enforce_limit: bool,
+  },
+  #[cfg(feature = "idle-mock")]
+  Mock,
+}
+
+/// Runs the real-socket idle-memory and metering dimension under `real_pool_limit()`.
 ///
 /// # Errors
 ///
-/// Returns an idle driver or histogram failure.
+/// Returns an idle driver, capacity-limit, or histogram failure.
 pub fn run(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
-  run_with_mode(report, scale, true)
+  run_with_driver(
+    report,
+    scale,
+    IdleDriver::Real {
+      with_reclaim: true,
+      enforce_limit: true,
+    },
+  )
 }
 
-/// Runs the idle-memory dimension without invoking `reclaim_idle` (control baseline).
+/// Runs the real-socket idle-memory dimension without `reclaim_idle` (control baseline).
 ///
 /// # Errors
 ///
-/// Returns an idle driver or histogram failure.
+/// Returns an idle driver, capacity-limit, or histogram failure.
 pub fn run_no_reclaim(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
-  run_with_mode(report, scale, false)
+  run_with_driver(
+    report,
+    scale,
+    IdleDriver::Real {
+      with_reclaim: false,
+      enforce_limit: true,
+    },
+  )
 }
 
-fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> Result<IdleOut> {
-  let PoolOut {
-    parked_cnt,
-    page_cnt,
-    park,
-    wake,
-    reclaimed_page_cnt,
-    reclaim,
-    empty,
-    rss_base_byte,
-    rss_hot_byte,
-    rss_deep_byte,
-    rss_wake_byte,
-    rss_after_byte,
-  } = if scale.idle_conn_cnt <= idle_pool::REAL_POOL_LIMIT {
-    if with_reclaim {
-      idle_pool::run_real(scale.idle_conn_cnt)?
-    } else {
-      idle_pool::run_real_no_reclaim(scale.idle_conn_cnt)?
+/// Runs real `IdleConnPool` sockets at `scale.idle_conn_cnt`, bypassing the soft 20k limit.
+///
+/// # Errors
+///
+/// Returns an idle driver, FD preflight, or histogram failure.
+pub fn run_real_explicit(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
+  run_with_driver(
+    report,
+    scale,
+    IdleDriver::Real {
+      with_reclaim: true,
+      enforce_limit: false,
+    },
+  )
+}
+
+/// Runs the deterministic mock UDS dehydration path explicitly (`mock_uds`).
+///
+/// # Errors
+///
+/// Returns a mock driver or histogram failure.
+#[cfg(feature = "idle-mock")]
+pub fn run_mock_explicit(report: &mut BenchReport, scale: Scale) -> Result<IdleOut> {
+  run_with_driver(report, scale, IdleDriver::Mock)
+}
+
+fn run_with_driver(report: &mut BenchReport, scale: Scale, driver: IdleDriver) -> Result<IdleOut> {
+  let (
+    PoolOut {
+      parked_cnt,
+      page_cnt,
+      park,
+      wake,
+      reclaimed_page_cnt,
+      reclaim,
+      empty,
+      rss_base_byte,
+      rss_hot_byte,
+      rss_deep_byte,
+      rss_wake_byte,
+      rss_after_byte,
+    },
+    is_mock,
+    driver_mode,
+  ) = match driver {
+    IdleDriver::Real {
+      with_reclaim,
+      enforce_limit,
+    } => {
+      let limit = idle_pool::real_pool_limit();
+      if enforce_limit && scale.idle_conn_cnt > limit {
+        return Err(Error::Idle(format!(
+          "idle_conn_cnt {} exceeds real_pool_limit ({limit}); set ANYDB_BENCH_REAL_POOL_LIMIT or pass --idle-real / run_mock_explicit",
+          scale.idle_conn_cnt
+        )));
+      }
+      let out = if with_reclaim {
+        idle_pool::run_real(scale.idle_conn_cnt)?
+      } else {
+        idle_pool::run_real_no_reclaim(scale.idle_conn_cnt)?
+      };
+      (out, false, "real_loopback")
     }
-  } else {
     #[cfg(feature = "idle-mock")]
-    {
-      let _ = with_reclaim;
-      idle_pool::run_mock(scale.idle_conn_cnt)?
-    }
-    #[cfg(not(feature = "idle-mock"))]
-    {
-      return Err(Error::Idle(String::from(
-        "million-connection idle bench requires the idle-mock feature",
-      )));
-    }
+    IdleDriver::Mock => (idle_pool::run_mock(scale.idle_conn_cnt)?, true, "mock_uds"),
   };
 
   let slot_meta_byte = IDLE_SLOT_META_BYTE;
@@ -440,6 +499,13 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
     reclaimed_page_cnt as f64 * 1_000_000_000.0 / reclaim.as_nanos() as f64
   };
   report.push(DIM, "parked_cnt", parked_cnt as f64, "conn", String::new());
+  report.push(
+    DIM,
+    "idle_is_mock",
+    if is_mock { 1.0 } else { 0.0 },
+    "bool",
+    driver_mode,
+  );
   report.push(
     DIM,
     "slab_page_cnt",
@@ -704,6 +770,8 @@ fn run_with_mode(report: &mut BenchReport, scale: Scale, with_reclaim: bool) -> 
   );
 
   Ok(IdleOut {
+    is_mock,
+    driver_mode,
     park,
     wake,
     parked_cnt,
