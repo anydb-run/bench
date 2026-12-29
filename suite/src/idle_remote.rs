@@ -345,7 +345,7 @@ async fn connect_and_auth(addr: SocketAddr, cfg: &RemoteIdleCfg) -> Result<TcpSt
         .await?;
       }
       BeMessage::AuthenticationSasl { method_li } => {
-        if !method_li.iter().any(|method| *method == SCRAM_SHA_256) {
+        if !method_li.contains(&SCRAM_SHA_256) {
           return Err(Error::Wire(String::from(
             "server offered no SCRAM-SHA-256 mechanism",
           )));

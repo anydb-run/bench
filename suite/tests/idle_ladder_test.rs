@@ -3,6 +3,7 @@
 //! These tests live in their own integration binary so process-wide RSS tests
 //! in sibling targets never share a process with a real loopback connection.
 
+use core::result::Result as CoreResult;
 use std::{
   net::{IpAddr, Ipv4Addr, TcpListener as StdTcpListener},
   time::Duration,
@@ -224,11 +225,13 @@ fn remote_idle_loopback_pg_v3_wake_and_terminate() -> Result<()> {
   let rt = RuntimeBuilder::new().build()?;
   let (report, out) = rt.block_on(Box::pin(async move {
     let listener = TcpListener::from_std(current_net_core(), std_listener)?;
-    let client = spawn_blocking(move || -> Result<(BenchReport, RemoteIdleOut)> {
-      let mut report = BenchReport::new("remote idle loopback", "idle-remote", false);
-      let out = idle::run_remote_explicit(&mut report, &cfg)?;
-      Ok((report, out))
-    });
+    let client = spawn_blocking(
+      move || -> CoreResult<(BenchReport, RemoteIdleOut), String> {
+        let mut report = BenchReport::new("remote idle loopback", "idle-remote", false);
+        let out = idle::run_remote_explicit(&mut report, &cfg).map_err(|err| err.to_string())?;
+        Ok((report, out))
+      },
+    );
     let mut handle_li = Vec::with_capacity(2);
     for _ in 0..2 {
       let (stream, _peer) = listener.accept().await?;
@@ -240,6 +243,7 @@ fn remote_idle_loopback_pg_v3_wake_and_terminate() -> Result<()> {
     client
       .await
       .map_err(|err| Error::Idle(format!("client blocking join: {err}")))?
+      .map_err(Error::Idle)
   }))?;
 
   assert_eq!(out.round_li.len(), 1);

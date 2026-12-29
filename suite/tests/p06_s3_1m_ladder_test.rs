@@ -16,19 +16,24 @@ use anydb_bench::s3::{
 };
 use hio::RuntimeBuilder;
 
+const _: () = {
+  assert!(FULL_OBJ_CNT == 10_000);
+  assert!(SMALL_1M_OBJ_CNT == 1_000_000);
+  assert!(S3_LADDER_STEPS.len() == 3);
+  assert!(S3_LADDER_STEPS[0] == 1);
+  assert!(S3_LADDER_STEPS[1] == FULL_OBJ_CNT);
+  assert!(S3_LADDER_STEPS[2] == SMALL_1M_OBJ_CNT);
+  assert!(SMALL_1M_SIZE_LI.len() == 2);
+  assert!(SMALL_1M_SIZE_LI[0] == 64 && SMALL_1M_SIZE_LI[1] == 4_096);
+};
+
 /// Ladder constants and the `small-1m` preset stay consistent.
 #[test]
 fn p06_s3_ladder_constants_and_small_1m_preset() {
-  assert_eq!(S3_LADDER_STEPS, [1, 10_000, 1_000_000]);
-  assert_eq!(S3_LADDER_STEPS, [1, FULL_OBJ_CNT, SMALL_1M_OBJ_CNT]);
-  assert_eq!(FULL_OBJ_CNT, 10_000);
-  assert_eq!(SMALL_1M_OBJ_CNT, 1_000_000);
-  assert_eq!(SMALL_1M_SIZE_LI, [64, 4_096]);
-
   let small = S3BenchConfig::small_1m();
   assert_eq!(small.mode, "small-1m");
-  assert_eq!(small.obj_cnt, 1_000_000);
-  assert_eq!(small.size_li, vec![64, 4_096]);
+  assert_eq!(small.obj_cnt, SMALL_1M_OBJ_CNT);
+  assert_eq!(small.size_li, SMALL_1M_SIZE_LI);
   assert_eq!(small.concurrency_li, vec![1, 8, 32]);
   assert_eq!(
     small.dist_li,

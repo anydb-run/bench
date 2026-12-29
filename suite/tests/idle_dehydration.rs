@@ -6,7 +6,10 @@
 
 use std::time::Duration;
 
-use anydb_bench::{BenchReport, Scale, idle};
+use anydb_bench::{
+  BenchReport, Scale,
+  idle::{self, IdleOut},
+};
 use hio::MockRuntime;
 
 /// Deep RSS sample from the reviewed reclaim run, in bytes.
@@ -46,25 +49,33 @@ fn rss_reclaim_metric_reports_shrink() {
 #[test]
 fn idle_dehydration_sequence() {
   // Sequential by design: every scenario samples process-wide RSS.
-  idle_smoke_runs_the_real_pool_inside_a_mock_runtime();
-  idle_dehydration_holds_twenty_thousand_connections();
-  idle_smoke_without_reclaim_keeps_reclaimed_pages_zero();
-  idle_above_real_limit_does_not_silently_run_mock();
+  let smoke = idle_smoke_runs_the_real_pool_inside_a_mock_runtime();
+  let scale_20k = idle_dehydration_holds_twenty_thousand_connections();
+  let no_reclaim = idle_smoke_without_reclaim_keeps_reclaimed_pages_zero();
+  let gate_err = idle_above_real_limit_does_not_silently_run_mock();
+  assert_eq!(smoke.parked_cnt, Scale::smoke().idle_conn_cnt);
+  assert_eq!(scale_20k.parked_cnt, 20_000);
+  assert!(scale_20k.reclaimed_page_cnt > 0);
+  assert_eq!(no_reclaim.reclaimed_page_cnt, 0);
+  assert!(gate_err.contains("real_pool_limit"));
   #[cfg(feature = "idle-mock")]
-  idle_1m_scale_runs_dehydration_pipeline();
+  {
+    let scale_1m = idle_1m_scale_runs_dehydration_pipeline();
+    assert_eq!(scale_1m.parked_cnt, Scale::idle_1m().idle_conn_cnt);
+    assert!(scale_1m.reclaimed_page_cnt > 0);
+  }
 }
 
-fn idle_above_real_limit_does_not_silently_run_mock() {
+fn idle_above_real_limit_does_not_silently_run_mock() -> String {
   let mut report = BenchReport::new("idle limit gate", "idle-1m", false);
   let err = idle::run(&mut report, Scale::idle_1m())
     .expect_err("exceeding real_pool_limit without explicit mock must fail");
-  assert!(
-    err.to_string().contains("real_pool_limit"),
-    "unexpected error: {err}"
-  );
+  let msg = err.to_string();
+  assert!(msg.contains("real_pool_limit"), "unexpected error: {msg}");
+  msg
 }
 
-fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() {
+fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() -> IdleOut {
   let rt = MockRuntime::new().expect("mock runtime");
   let mut report = BenchReport::new("idle smoke no-reclaim control", "smoke", false);
   let scale = Scale::smoke();
@@ -75,9 +86,10 @@ fn idle_smoke_without_reclaim_keeps_reclaimed_pages_zero() {
   assert_eq!(out.driver_mode, "real_loopback");
   assert_eq!(out.parked_cnt, scale.idle_conn_cnt);
   assert_eq!(out.reclaimed_page_cnt, 0);
+  out
 }
 
-fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
+fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() -> IdleOut {
   let rt = MockRuntime::new().expect("mock runtime");
   let mut report = BenchReport::new("idle smoke test", "smoke", false);
   let scale = Scale::smoke();
@@ -102,9 +114,10 @@ fn idle_smoke_runs_the_real_pool_inside_a_mock_runtime() {
     out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
+  out
 }
 
-fn idle_dehydration_holds_twenty_thousand_connections() {
+fn idle_dehydration_holds_twenty_thousand_connections() -> IdleOut {
   let mut report = BenchReport::new("idle dehydration test", "idle-scale", false);
   let mut scale = Scale::smoke();
   scale.idle_conn_cnt = 20_000;
@@ -139,10 +152,11 @@ fn idle_dehydration_holds_twenty_thousand_connections() {
     out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
+  out
 }
 
 #[cfg(feature = "idle-mock")]
-fn idle_1m_scale_runs_dehydration_pipeline() {
+fn idle_1m_scale_runs_dehydration_pipeline() -> IdleOut {
   let mut report = BenchReport::new("idle one-million dehydration test", "idle-1m", false);
   let scale = Scale::idle_1m();
   let out = idle::run_mock_explicit(&mut report, scale).expect("idle 1m mock run");
@@ -181,4 +195,5 @@ fn idle_1m_scale_runs_dehydration_pipeline() {
     out.reclaimed_page_cnt
   );
   assert!(report.passed(), "{:?}", report.check_li);
+  out
 }
