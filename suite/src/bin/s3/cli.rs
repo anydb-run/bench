@@ -17,6 +17,7 @@ and the O(C*N) versus O(C*W) memory model on one isolated bucket.
 Options:
   -h, --help                 Show this help message and exit
       --smoke                Use fast smoke sizing
+      --small-1m             Use the one-million small-object ladder sizing
       --json                 Print JSON instead of Markdown
       --out <base>           Output path base for <base>-s3.json and <base>-s3.md
       --host <host>          S3 endpoint host (default 127.0.0.1)
@@ -63,11 +64,19 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     return Ok(CliAction::Help);
   }
   let smoke = raw_li.iter().any(|arg| arg == "--smoke");
+  let small_1m = raw_li.iter().any(|arg| arg == "--small-1m");
+  if smoke && small_1m {
+    return Err(String::from(
+      "--smoke and --small-1m are mutually exclusive",
+    ));
+  }
   let mut cli = Cli {
     json: raw_li.iter().any(|arg| arg == "--json"),
     out: String::from(DEFAULT_OUT),
     build_profile: None,
-    config: if smoke {
+    config: if small_1m {
+      S3BenchConfig::small_1m()
+    } else if smoke {
       S3BenchConfig::smoke()
     } else {
       S3BenchConfig::full()
@@ -83,7 +92,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
   while idx < raw_li.len() {
     let arg = raw_li[idx].as_str();
     match arg {
-      "--smoke" | "--json" | "--no-cancel" | "--no-cleanup" => {}
+      "--smoke" | "--small-1m" | "--json" | "--no-cancel" | "--no-cleanup" => {}
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--host" => cli.config.host = take_value(&raw_li, &mut idx, arg)?,
       "--port" => cli.config.port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?,

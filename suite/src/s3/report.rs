@@ -25,6 +25,23 @@ use crate::{
   },
 };
 
+/// Inserts `key => value` pairs into one JSON object.
+macro_rules! insert_fields {
+  ($obj:expr, $($key:literal => $value:expr),+ $(,)?) => {
+    $( $obj.insert($key, $value); )+
+  };
+}
+
+/// Writes one formatted line into the Markdown buffer.
+macro_rules! write_line {
+  ($out:expr; $fmt:literal; $($arg:expr),+ $(,)?) => {
+    let _ = writeln!($out, $fmt, $($arg),+);
+  };
+  ($out:expr; $fmt:literal) => {
+    let _ = writeln!($out, $fmt);
+  };
+}
+
 /// Bytes of one mebibyte.
 pub const MIB: f64 = 1_048_576.0;
 
@@ -116,7 +133,7 @@ pub struct GroupSummary {
 }
 
 /// Peak-heap comparison of the two object memory models.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct MemoryModelAblation {
   /// Concurrent client count of the model.
   pub client_cnt: usize,
@@ -215,7 +232,7 @@ impl CancelAudit {
 }
 
 /// Resource inventory checked before and after cleanup.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CleanupInventory {
   /// Isolated bucket of this run.
   pub bucket: String,
@@ -260,6 +277,10 @@ pub struct S3BenchReport {
   pub ryow_checked_cnt: usize,
   /// Evidence of the read-your-own-write check.
   pub ryow_detail: String,
+  /// RSS change across seeding in bytes.
+  pub seed_rss_delta_byte: Option<i64>,
+  /// Seeding RSS change per seeded object in bytes.
+  pub rss_byte_per_obj: Option<f64>,
   /// Measured matrix.
   pub group_li: Vec<GroupSummary>,
   /// Memory model ablation.
@@ -293,27 +314,15 @@ impl S3BenchReport {
       ryow_passed: false,
       ryow_checked_cnt: 0,
       ryow_detail: String::new(),
+      seed_rss_delta_byte: None,
+      rss_byte_per_obj: None,
       group_li: Vec::new(),
-      ablation: MemoryModelAblation {
-        client_cnt: 0,
-        obj_byte: 0,
-        window_byte: 0,
-        buffered_peak_byte: 0,
-        streamed_peak_byte: 0,
-        buffered_time_ns: 0,
-        streamed_time_ns: 0,
-        buffered_status: 0,
-        streamed_status: 0,
-      },
+      ablation: MemoryModelAblation::default(),
       cancel: CancelAudit::skipped(),
       cleanup: CleanupInventory {
         bucket: bucket.to_owned(),
         seeded_obj_cnt,
-        listed_obj_cnt: 0,
-        deleted_obj_cnt: 0,
-        remaining_obj_cnt: 0,
-        bucket_deleted: false,
-        clean: false,
+        ..CleanupInventory::default()
       },
       generated_unix_s,
     }
@@ -362,6 +371,23 @@ impl S3BenchReport {
       format!(
         "isolated bucket {} of {} configured objects",
         self.bucket, self.obj_cnt
+      ),
+    );
+    report.push(
+      DIM,
+      "seed_rss_delta_byte",
+      self.seed_rss_delta_byte.map_or(0.0, |delta| delta as f64),
+      "byte",
+      format!("rss change across seeding {} objects", self.seeded_obj_cnt),
+    );
+    report.push(
+      DIM,
+      "rss_byte_per_obj",
+      self.rss_byte_per_obj.unwrap_or(0.0),
+      "byte/obj",
+      format!(
+        "seeding rss change per object over {} objects",
+        self.seeded_obj_cnt
       ),
     );
     for group in &self.group_li {
@@ -501,20 +527,19 @@ impl S3BenchReport {
   /// Builds the JSON value of this report.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("title", "anydb s3 mixed-object benchmark");
-    obj.insert("mode", self.mode.as_str());
-    obj.insert("live", self.live);
-    obj.insert("generated_unix_s", self.generated_unix_s);
-    obj.insert("bucket", self.bucket.as_str());
-    obj.insert("obj_cnt", self.obj_cnt as u64);
-    obj.insert("seeded_obj_cnt", self.seeded_obj_cnt as u64);
-    obj.insert("round_cnt", self.round_cnt as u64);
-    obj.insert("round_secs", self.round_secs);
-    obj.insert("stream_window_bytes", self.stream_window_bytes as u64);
-    obj.insert("expected_group_cnt", self.expected_group_cnt as u64);
-    obj.insert("ryow_passed", self.ryow_passed);
-    obj.insert("ryow_checked_cnt", self.ryow_checked_cnt as u64);
-    obj.insert("ryow_detail", self.ryow_detail.as_str());
+    insert_fields!(
+      obj,
+      "title" => "anydb s3 mixed-object benchmark", "mode" => self.mode.as_str(),
+      "live" => self.live, "generated_unix_s" => self.generated_unix_s,
+      "bucket" => self.bucket.as_str(), "obj_cnt" => self.obj_cnt as u64,
+      "seeded_obj_cnt" => self.seeded_obj_cnt as u64, "round_cnt" => self.round_cnt as u64,
+      "round_secs" => self.round_secs, "stream_window_bytes" => self.stream_window_bytes as u64,
+      "expected_group_cnt" => self.expected_group_cnt as u64,
+      "ryow_passed" => self.ryow_passed, "ryow_checked_cnt" => self.ryow_checked_cnt as u64,
+      "ryow_detail" => self.ryow_detail.as_str(),
+      "seed_rss_delta_byte" => self.seed_rss_delta_byte.map_or_else(Value::new_null, Value::new_i64),
+      "rss_byte_per_obj" => opt_float_value(self.rss_byte_per_obj),
+    );
     let mut group_li = Array::new();
     for group in &self.group_li {
       group_li.push(group.to_value());
@@ -534,18 +559,14 @@ impl S3BenchReport {
     let mut out = String::new();
     let _ = writeln!(out, "# anydb s3 mixed-object benchmark");
     let _ = writeln!(out);
-    let _ = writeln!(
-      out,
-      "- mode: `{}`\n- live: `{}`\n- generated_unix_s: `{}`\n- bucket: `{}`\n- seeded_obj_cnt: `{}`/`{}`\n- round_cnt: `{}`\n- round_secs: `{}`\n- stream_window_bytes: `{}`",
-      self.mode,
-      self.live,
-      self.generated_unix_s,
-      self.bucket,
-      self.seeded_obj_cnt,
-      self.obj_cnt,
-      self.round_cnt,
-      self.round_secs,
-      self.stream_window_bytes
+    write_line!(
+      out;
+      "- mode: `{}`\n- live: `{}`\n- generated_unix_s: `{}`\n- bucket: `{}`\n- seeded_obj_cnt: `{}`/`{}`\n- round_cnt: `{}`\n- round_secs: `{}`\n- stream_window_bytes: `{}`\n- seed_rss_delta_byte: `{}`\n- rss_byte_per_obj: `{}`";
+      self.mode, self.live, self.generated_unix_s, self.bucket,
+      self.seeded_obj_cnt, self.obj_cnt, self.round_cnt, self.round_secs,
+      self.stream_window_bytes,
+      self.seed_rss_delta_byte.map_or_else(|| String::from("n/a"), |delta| delta.to_string()),
+      self.rss_byte_per_obj.map_or_else(|| String::from("n/a"), fmt_f64)
     );
     let _ = writeln!(out);
     let _ = writeln!(out, "## Groups");
@@ -554,10 +575,7 @@ impl S3BenchReport {
       out,
       "| size | dist | mix | conc | phase | MiB/s | p50 us | p99 us | first byte p99 us | fluctuation % | bottleneck | valid |"
     );
-    let _ = writeln!(
-      out,
-      "|---|---|---|---:|---|---:|---:|---:|---:|---:|---|---|"
-    );
+    write_line!(out; "|---|---|---|---:|---|---:|---:|---:|---:|---:|---|---|");
     for group in &self.group_li {
       for (phase, sample, tput, bottleneck) in [
         (
@@ -573,20 +591,13 @@ impl S3BenchReport {
           group.bottleneck,
         ),
       ] {
-        let _ = writeln!(
-          out,
-          "| {} | {} | {} | {} | {phase} | {} | {} | {} | {} | {} | {} | {} |",
-          group.key.size_byte,
-          group.key.dist.name(),
-          group.key.mix.name(),
-          group.key.concurrency,
-          fmt_f64(tput / MIB),
-          fmt_f64(sample.p50_us),
-          fmt_f64(sample.p99_us),
-          fmt_f64(sample.first_byte_p99_us),
-          fmt_f64(group.fluctuation_pct),
-          bottleneck.name(),
-          sample.saturation.valid && sample.err_cnt == 0
+        write_line!(
+          out;
+          "| {} | {} | {} | {} | {phase} | {} | {} | {} | {} | {} | {} | {} |";
+          group.key.size_byte, group.key.dist.name(), group.key.mix.name(), group.key.concurrency,
+          fmt_f64(tput / MIB), fmt_f64(sample.p50_us), fmt_f64(sample.p99_us),
+          fmt_f64(sample.first_byte_p99_us), fmt_f64(group.fluctuation_pct),
+          bottleneck.name(), sample.saturation.valid && sample.err_cnt == 0
         );
       }
     }
@@ -598,25 +609,17 @@ impl S3BenchReport {
       "| variant | clients | object byte | window byte | peak heap byte | put ns | status |"
     );
     let _ = writeln!(out, "|---|---:|---:|---:|---:|---:|---:|");
-    let _ = writeln!(
-      out,
-      "| o_client_times_object | {} | {} | {} | {} | {} | {} |",
-      self.ablation.client_cnt,
-      self.ablation.obj_byte,
-      self.ablation.window_byte,
-      self.ablation.buffered_peak_byte,
-      self.ablation.buffered_time_ns,
-      self.ablation.buffered_status
+    write_line!(
+      out;
+      "| o_client_times_object | {} | {} | {} | {} | {} | {} |";
+      self.ablation.client_cnt, self.ablation.obj_byte, self.ablation.window_byte,
+      self.ablation.buffered_peak_byte, self.ablation.buffered_time_ns, self.ablation.buffered_status
     );
-    let _ = writeln!(
-      out,
-      "| o_client_times_window | {} | {} | {} | {} | {} | {} |",
-      self.ablation.client_cnt,
-      self.ablation.obj_byte,
-      self.ablation.window_byte,
-      self.ablation.streamed_peak_byte,
-      self.ablation.streamed_time_ns,
-      self.ablation.streamed_status
+    write_line!(
+      out;
+      "| o_client_times_window | {} | {} | {} | {} | {} | {} |";
+      self.ablation.client_cnt, self.ablation.obj_byte, self.ablation.window_byte,
+      self.ablation.streamed_peak_byte, self.ablation.streamed_time_ns, self.ablation.streamed_status
     );
     let _ = writeln!(out);
     let _ = writeln!(out, "## Cancel audit");
@@ -627,16 +630,12 @@ impl S3BenchReport {
     let _ = writeln!(out);
     let _ = writeln!(out, "## Cleanup inventory");
     let _ = writeln!(out);
-    let _ = writeln!(
-      out,
-      "- bucket: `{}`\n- seeded_obj_cnt: `{}`\n- listed_obj_cnt: `{}`\n- deleted_obj_cnt: `{}`\n- remaining_obj_cnt: `{}`\n- bucket_deleted: `{}`\n- clean: `{}`",
-      self.cleanup.bucket,
-      self.cleanup.seeded_obj_cnt,
-      self.cleanup.listed_obj_cnt,
-      self.cleanup.deleted_obj_cnt,
-      self.cleanup.remaining_obj_cnt,
-      self.cleanup.bucket_deleted,
-      self.cleanup.clean
+    write_line!(
+      out;
+      "- bucket: `{}`\n- seeded_obj_cnt: `{}`\n- listed_obj_cnt: `{}`\n- deleted_obj_cnt: `{}`\n- remaining_obj_cnt: `{}`\n- bucket_deleted: `{}`\n- clean: `{}`";
+      self.cleanup.bucket, self.cleanup.seeded_obj_cnt, self.cleanup.listed_obj_cnt,
+      self.cleanup.deleted_obj_cnt, self.cleanup.remaining_obj_cnt,
+      self.cleanup.bucket_deleted, self.cleanup.clean
     );
     let _ = writeln!(out);
     let bench = self.to_bench_report();
@@ -649,20 +648,16 @@ impl GroupSummary {
   /// Builds the JSON object of one group.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("size_byte", self.key.size_byte as u64);
-    obj.insert("dist", self.key.dist.name());
-    obj.insert("mix", self.key.mix.name());
-    obj.insert("concurrency", self.key.concurrency as u64);
-    obj.insert("phase_cold", self.cold.to_value());
-    obj.insert("phase_warm", self.warm.to_value());
-    obj.insert(
-      "median_throughput_byte_s",
-      float_value(self.median_throughput_byte_s),
+    insert_fields!(
+      obj,
+      "size_byte" => self.key.size_byte as u64, "dist" => self.key.dist.name(),
+      "mix" => self.key.mix.name(), "concurrency" => self.key.concurrency as u64,
+      "phase_cold" => self.cold.to_value(), "phase_warm" => self.warm.to_value(),
+      "median_throughput_byte_s" => float_value(self.median_throughput_byte_s),
+      "fluctuation_pct" => float_value(self.fluctuation_pct),
+      "cold_vs_warm_ratio" => float_value(self.cold_vs_warm_ratio),
+      "bottleneck" => self.bottleneck.name(), "warm_round_cnt" => self.warm_round_cnt as u64,
     );
-    obj.insert("fluctuation_pct", float_value(self.fluctuation_pct));
-    obj.insert("cold_vs_warm_ratio", float_value(self.cold_vs_warm_ratio));
-    obj.insert("bottleneck", self.bottleneck.name());
-    obj.insert("warm_round_cnt", self.warm_round_cnt as u64);
     let mut throughput_li = Array::new();
     for value in &self.warm_throughput_li {
       throughput_li.push(float_value(*value));
@@ -676,30 +671,24 @@ impl RoundSample {
   /// Builds the JSON object of one round.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("phase", self.phase.name());
-    obj.insert("round_idx", self.round_idx as u64);
-    obj.insert("op_cnt", self.op_cnt);
-    obj.insert("err_cnt", self.err_cnt);
-    obj.insert("socket_error_cnt", self.socket_error_cnt);
-    obj.insert("byte_cnt", self.byte_cnt);
-    obj.insert("elapsed_s", float_value(self.elapsed_s));
-    obj.insert(
-      "throughput_byte_s",
-      opt_float_value((self.op_cnt > 0).then_some(self.throughput_byte_s)),
+    insert_fields!(
+      obj,
+      "phase" => self.phase.name(), "round_idx" => self.round_idx as u64,
+      "op_cnt" => self.op_cnt, "err_cnt" => self.err_cnt,
+      "socket_error_cnt" => self.socket_error_cnt, "byte_cnt" => self.byte_cnt,
+      "elapsed_s" => float_value(self.elapsed_s),
+      "throughput_byte_s" => opt_float_value((self.op_cnt > 0).then_some(self.throughput_byte_s)),
+      "p50_us" => float_value(self.p50_us), "p95_us" => float_value(self.p95_us),
+      "p99_us" => float_value(self.p99_us),
+      "first_byte_p50_us" => float_value(self.first_byte_p50_us),
+      "first_byte_p99_us" => float_value(self.first_byte_p99_us),
+      "cpu_util" => float_value(self.saturation.cpu_util),
+      "saturation_error_cnt" => self.saturation.socket_error_cnt,
+      "valid" => self.saturation.valid, "bottleneck" => self.bottleneck.name(),
+      "net_byte" => self.resource.net_byte(), "disk_byte" => self.resource.disk_byte(),
+      "rss_byte" => float_value(self.resource.rss_byte as f64),
+      "heap_peak_byte" => self.resource.heap_peak_byte as u64,
     );
-    obj.insert("p50_us", float_value(self.p50_us));
-    obj.insert("p95_us", float_value(self.p95_us));
-    obj.insert("p99_us", float_value(self.p99_us));
-    obj.insert("first_byte_p50_us", float_value(self.first_byte_p50_us));
-    obj.insert("first_byte_p99_us", float_value(self.first_byte_p99_us));
-    obj.insert("cpu_util", float_value(self.saturation.cpu_util));
-    obj.insert("saturation_error_cnt", self.saturation.socket_error_cnt);
-    obj.insert("valid", self.saturation.valid);
-    obj.insert("bottleneck", self.bottleneck.name());
-    obj.insert("net_byte", self.resource.net_byte());
-    obj.insert("disk_byte", self.resource.disk_byte());
-    obj.insert("rss_byte", float_value(self.resource.rss_byte as f64));
-    obj.insert("heap_peak_byte", self.resource.heap_peak_byte as u64);
     obj.into_value()
   }
 }
@@ -708,18 +697,16 @@ impl MemoryModelAblation {
   /// Builds the JSON object of the ablation.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("client_cnt", self.client_cnt as u64);
-    obj.insert("obj_byte", self.obj_byte as u64);
-    obj.insert("window_byte", self.window_byte as u64);
-    obj.insert("buffered_peak_byte", self.buffered_peak_byte as u64);
-    obj.insert("streamed_peak_byte", self.streamed_peak_byte as u64);
-    obj.insert("buffered_time_ns", self.buffered_time_ns);
-    obj.insert("streamed_time_ns", self.streamed_time_ns);
-    obj.insert("buffered_status", u64::from(self.buffered_status));
-    obj.insert("streamed_status", u64::from(self.streamed_status));
-    obj.insert(
-      "peak_ratio",
-      float_value(safe_ratio(
+    insert_fields!(
+      obj,
+      "client_cnt" => self.client_cnt as u64, "obj_byte" => self.obj_byte as u64,
+      "window_byte" => self.window_byte as u64,
+      "buffered_peak_byte" => self.buffered_peak_byte as u64,
+      "streamed_peak_byte" => self.streamed_peak_byte as u64,
+      "buffered_time_ns" => self.buffered_time_ns, "streamed_time_ns" => self.streamed_time_ns,
+      "buffered_status" => u64::from(self.buffered_status),
+      "streamed_status" => u64::from(self.streamed_status),
+      "peak_ratio" => float_value(safe_ratio(
         self.streamed_peak_byte as f64,
         self.buffered_peak_byte as f64,
       )),
@@ -732,15 +719,14 @@ impl CancelAudit {
   /// Builds the JSON object of the audit.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("executed", self.executed);
-    obj.insert("key", self.key.as_str());
-    obj.insert("range_status", u64::from(self.range_status));
-    obj.insert("range_prefix_ok", self.range_prefix_ok);
-    obj.insert(
-      "range_terminal_chunk_absent",
-      self.range_terminal_chunk_absent,
+    insert_fields!(
+      obj,
+      "executed" => self.executed, "key" => self.key.as_str(),
+      "range_status" => u64::from(self.range_status),
+      "range_prefix_ok" => self.range_prefix_ok,
+      "range_terminal_chunk_absent" => self.range_terminal_chunk_absent,
+      "range_decoded_byte" => self.range_decoded_byte,
     );
-    obj.insert("range_decoded_byte", self.range_decoded_byte);
     match &self.range_content_range {
       Some(range) => {
         obj.insert("range_content_range", range.as_str());
@@ -749,11 +735,12 @@ impl CancelAudit {
         obj.insert("range_content_range", Value::new_null());
       }
     }
-    obj.insert("put_status", u64::from(self.put_status));
-    obj.insert("put_absent_ok", self.put_absent_ok);
-    obj.insert("reread_status", u64::from(self.reread_status));
-    obj.insert("reread_ok", self.reread_ok);
-    obj.insert("passed", self.passed);
+    insert_fields!(
+      obj,
+      "put_status" => u64::from(self.put_status), "put_absent_ok" => self.put_absent_ok,
+      "reread_status" => u64::from(self.reread_status), "reread_ok" => self.reread_ok,
+      "passed" => self.passed,
+    );
     obj.into_value()
   }
 }
@@ -762,13 +749,15 @@ impl CleanupInventory {
   /// Builds the JSON object of the inventory.
   fn to_value(&self) -> Value {
     let mut obj = Object::new();
-    obj.insert("bucket", self.bucket.as_str());
-    obj.insert("seeded_obj_cnt", self.seeded_obj_cnt as u64);
-    obj.insert("listed_obj_cnt", self.listed_obj_cnt as u64);
-    obj.insert("deleted_obj_cnt", self.deleted_obj_cnt as u64);
-    obj.insert("remaining_obj_cnt", self.remaining_obj_cnt as u64);
-    obj.insert("bucket_deleted", self.bucket_deleted);
-    obj.insert("clean", self.clean);
+    insert_fields!(
+      obj,
+      "bucket" => self.bucket.as_str(),
+      "seeded_obj_cnt" => self.seeded_obj_cnt as u64,
+      "listed_obj_cnt" => self.listed_obj_cnt as u64,
+      "deleted_obj_cnt" => self.deleted_obj_cnt as u64,
+      "remaining_obj_cnt" => self.remaining_obj_cnt as u64,
+      "bucket_deleted" => self.bucket_deleted, "clean" => self.clean,
+    );
     obj.into_value()
   }
 }

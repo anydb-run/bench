@@ -21,7 +21,7 @@ use anydb_bench::{
   target::Target,
   tpch::{
     self, Phase, QUERY_CNT as TPCH_QUERY_CNT, QUERY_LI, TpchConfig, TpchMeasurement, TpchOp,
-    TpchParam, TpchPlan, TpchReport, TpchRun, measured_query_csv, query_csv,
+    TpchParam, TpchPlan, TpchReport, TpchRun, measured_query_csv, q1, query_csv,
   },
 };
 
@@ -573,7 +573,7 @@ fn tpch_q1_official_answer_check() -> TestResult {
   assert!(!measured_query_csv().split(',').any(|name| name == "q1"));
   assert!(tpch::q1_query(Target::AnyDb).contains("108"));
   assert!(tpch::q1_query(Target::TiDb).contains("108"));
-  let row_li = tpch::q1::Q1_ANSWER_LI
+  let row_li = q1::Q1_ANSWER_LI
     .iter()
     .map(|row| {
       row

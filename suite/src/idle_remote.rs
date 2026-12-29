@@ -1,0 +1,555 @@
+//! Multi-host remote PG v3 idle-connection benchmark driver for P06.
+
+use core::str::from_utf8;
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::{
+  env,
+  io::ErrorKind,
+  net::{SocketAddr, ToSocketAddrs},
+  time::{Duration, Instant},
+};
+
+use anydb_pg_proto::{
+  BeMessage, ClientExchange, FeMessage, MAX_FRAME_LEN, PROTOCOL_VERSION_3, PasswordMessage,
+  SCRAM_SHA_256, SaslInitialResponse, SaslResponse, md5_password,
+};
+use hio::{
+  ErrorKind as HioErrorKind, RuntimeBuilder,
+  buf::{ReadRentExt, WriteRentExt},
+  current_net_core,
+  tcp::TcpStream,
+  time::sleep,
+  yield_now,
+};
+
+use crate::{
+  error::{Error, Result},
+  hist::{Hist, LatSummary},
+  idle_pool::{DEFAULT_CONNECT_BATCH, DEFAULT_EPHEMERAL_PORT_SPAN, rss_byte},
+  tpcc::config::{DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER},
+};
+
+#[cfg(target_os = "linux")]
+const PROC_LIMITS_PATH: &str = "/proc/self/limits";
+#[cfg(target_os = "linux")]
+const EPHEMERAL_PORT_PATH: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+const SUSTAIN_POLL_STEP: Duration = Duration::from_secs(5);
+
+/// Configuration for remote multi-host PG v3 idle benchmarks.
+#[derive(Debug, Clone)]
+pub struct RemoteIdleCfg {
+  /// Target parked connection count for this generator host.
+  pub conn_cnt: usize,
+  /// Remote PG listener endpoints (`host:port`).
+  pub target_li: Vec<SocketAddr>,
+  /// Batch size between async yields.
+  pub batch_size: usize,
+  /// Ephemeral port span per target 4-tuple.
+  pub ephemeral_port_span: usize,
+  /// Duration to hold all established connections idle.
+  pub sustain: Duration,
+  /// Number of connect -> sustain -> wake -> close rounds.
+  pub rounds: u32,
+  /// PG login user.
+  pub user: String,
+  /// PG login password.
+  pub password: String,
+  /// PG database name.
+  pub db: String,
+}
+
+impl RemoteIdleCfg {
+  /// Builds a remote idle configuration from CLI overrides and `ANYDB_BENCH_*` environment.
+  pub fn from_env(
+    conn_cnt: usize,
+    raw_target_li: &[String],
+    sustain_secs: u64,
+    rounds: u32,
+  ) -> Result<Self> {
+    if conn_cnt == 0 {
+      return Err(Error::Idle(String::from(
+        "remote idle pool needs >= 1 conn",
+      )));
+    }
+    if rounds == 0 {
+      return Err(Error::Idle(String::from("remote idle rounds must be >= 1")));
+    }
+    let target_li = parse_target_li(raw_target_li)?;
+    let batch_size = parse_positive_env("ANYDB_BENCH_IDLE_BATCH", DEFAULT_CONNECT_BATCH)?;
+    let user = env::var("ANYDB_BENCH_USER").unwrap_or_else(|_| String::from(DEFAULT_ANYDB_USER));
+    let password = env::var("ANYDB_BENCH_PASSWORD")
+      .or_else(|_| env::var("ANYDB_PASSWORD"))
+      .unwrap_or_else(|_| String::from(DEFAULT_ANYDB_PASSWORD));
+    let db = env::var("ANYDB_BENCH_DB").unwrap_or_else(|_| String::from(DEFAULT_ANYDB_DB));
+    Ok(Self {
+      conn_cnt,
+      target_li,
+      batch_size,
+      ephemeral_port_span: ephemeral_port_span(),
+      sustain: Duration::from_secs(sustain_secs),
+      rounds,
+      user,
+      password,
+      db,
+    })
+  }
+}
+
+/// Metrics collected for one remote idle round.
+#[derive(Debug, Clone)]
+pub struct RemoteRoundOut {
+  /// One-based round index.
+  pub round: u32,
+  /// Connections that completed PG startup and authentication.
+  pub established_cnt: usize,
+  /// Connections lost before or during wake verification.
+  pub dropped_cnt: usize,
+  /// Connections that answered `SELECT 1` with `ReadyForQuery`.
+  pub wake_ok_cnt: usize,
+  /// Connections that returned a protocol/SQL error on wake.
+  pub wake_err_cnt: usize,
+  /// Connection + startup handshake latency summary.
+  pub connect: LatSummary,
+  /// Wake `SELECT 1` round-trip latency summary.
+  pub wake: LatSummary,
+  /// Peak client RSS sampled during hold/wake.
+  pub rss_peak_byte: Option<usize>,
+  /// Client RSS after closing all connections.
+  pub rss_after_byte: Option<usize>,
+  /// Total round wall duration.
+  pub elapsed: Duration,
+}
+
+/// Aggregated output across all remote idle rounds.
+#[derive(Debug, Clone)]
+pub struct RemoteIdleOut {
+  /// Per-round results.
+  pub round_li: Vec<RemoteRoundOut>,
+  /// Configured sustain hold duration.
+  pub sustain: Duration,
+}
+
+fn parse_positive_env(name: &str, default: usize) -> Result<usize> {
+  let Ok(raw) = env::var(name) else {
+    return Ok(default);
+  };
+  let text = raw.trim();
+  if text.is_empty() {
+    return Ok(default);
+  }
+  text
+    .parse::<usize>()
+    .ok()
+    .filter(|&value| value > 0)
+    .ok_or_else(|| Error::Idle(format!("invalid {name}={text:?}")))
+}
+
+fn ephemeral_port_span() -> usize {
+  #[cfg(target_os = "linux")]
+  if let Ok(raw) = fs::read_to_string(EPHEMERAL_PORT_PATH) {
+    let lo = raw
+      .split_whitespace()
+      .next()
+      .and_then(|v| v.parse::<u32>().ok());
+    let hi = raw
+      .split_whitespace()
+      .nth(1)
+      .and_then(|v| v.parse::<u32>().ok());
+    if let (Some(lo), Some(hi)) = (lo, hi)
+      && hi >= lo
+    {
+      return (hi - lo + 1) as usize;
+    }
+  }
+  DEFAULT_EPHEMERAL_PORT_SPAN
+}
+
+/// Parses comma-separated `host:port` endpoints into deduplicated socket addresses.
+pub fn parse_target_li(raw_li: &[String]) -> Result<Vec<SocketAddr>> {
+  let mut out = Vec::new();
+  for entry in raw_li {
+    for part in entry.split(',') {
+      let text = part.trim();
+      if text.is_empty() {
+        continue;
+      }
+      let resolved = text
+        .to_socket_addrs()
+        .map_err(|err| Error::Idle(format!("bad idle target {text:?}: {err}")))?;
+      let mut any = false;
+      for addr in resolved {
+        any = true;
+        if !out.contains(&addr) {
+          out.push(addr);
+        }
+      }
+      if !any {
+        return Err(Error::Idle(format!("idle target {text:?} resolved empty")));
+      }
+    }
+  }
+  if out.is_empty() {
+    return Err(Error::Idle(String::from(
+      "remote idle pool requires at least one --idle-target host:port",
+    )));
+  }
+  Ok(out)
+}
+
+fn preflight_remote_sockets(conn_cnt: usize) -> Result<()> {
+  #[cfg(target_os = "linux")]
+  {
+    let needed = conn_cnt.saturating_add(64);
+    let Ok(raw) = fs::read_to_string(PROC_LIMITS_PATH) else {
+      return Ok(());
+    };
+    let soft_str = raw.lines().find_map(|line| {
+      let rest = line.strip_prefix("Max open files")?;
+      rest.split_whitespace().next()
+    });
+    let Some(soft_str) = soft_str else {
+      return Ok(());
+    };
+    if soft_str == "unlimited" {
+      return Ok(());
+    }
+    if let Ok(soft) = soft_str.parse::<usize>()
+      && soft < needed
+    {
+      return Err(Error::Idle(format!(
+        "RLIMIT_NOFILE {soft} < {needed} FDs for {conn_cnt} remote conns"
+      )));
+    }
+    Ok(())
+  }
+  #[cfg(not(target_os = "linux"))]
+  {
+    let _ = conn_cnt;
+    Ok(())
+  }
+}
+
+/// Validates FD limits and 4-tuple ephemeral port capacity before opening remote sockets.
+pub fn preflight_remote_pool(cfg: &RemoteIdleCfg) -> Result<()> {
+  if cfg.conn_cnt == 0
+    || cfg.target_li.is_empty()
+    || cfg.batch_size == 0
+    || cfg.rounds == 0
+    || cfg.ephemeral_port_span == 0
+  {
+    return Err(Error::Idle(String::from("invalid remote idle pool config")));
+  }
+  preflight_remote_sockets(cfg.conn_cnt)?;
+  let mut unique_targets = cfg.target_li.clone();
+  unique_targets.sort_unstable();
+  unique_targets.dedup();
+  let capacity = unique_targets.len().saturating_mul(cfg.ephemeral_port_span);
+  if capacity < cfg.conn_cnt {
+    return Err(Error::Idle(format!(
+      "insufficient remote 4-tuple capacity: {} targets * {} ephemeral ports < {} conns; pass more --idle-target endpoints",
+      unique_targets.len(),
+      cfg.ephemeral_port_span,
+      cfg.conn_cnt
+    )));
+  }
+  Ok(())
+}
+
+async fn send_raw(stream: &mut TcpStream, raw: Vec<u8>) -> Result<()> {
+  let (res, _buf) = stream.write_all(raw).await;
+  res.map_err(Error::Io)
+}
+
+async fn send_fe(stream: &mut TcpStream, msg: &FeMessage<'_>) -> Result<()> {
+  let mut raw = Vec::new();
+  msg
+    .encode(&mut raw)
+    .map_err(|err| Error::Wire(err.to_string()))?;
+  send_raw(stream, raw).await
+}
+
+async fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
+  let (res, head) = stream.read_exact(vec![0_u8; 5]).await;
+  res?;
+  let len = i32::from_be_bytes([head[1], head[2], head[3], head[4]]);
+  if len < 4 {
+    return Err(Error::Wire(format!("invalid PG frame length {len}")));
+  }
+  let body_len = usize::try_from(len - 4).map_err(|err| Error::Wire(err.to_string()))?;
+  if body_len > MAX_FRAME_LEN {
+    return Err(Error::Wire(format!(
+      "PG frame of {body_len} bytes exceeds limit"
+    )));
+  }
+  let (res, body) = stream.read_exact(vec![0_u8; body_len]).await;
+  res?;
+  let mut raw = Vec::with_capacity(5 + body_len);
+  raw.extend_from_slice(&head);
+  raw.extend_from_slice(&body);
+  Ok(raw)
+}
+
+fn encode_startup(user: &str, db: &str) -> Result<Vec<u8>> {
+  let mut body = Vec::with_capacity(96);
+  body.extend_from_slice(&PROTOCOL_VERSION_3.to_be_bytes());
+  for (key, value) in [
+    ("user", user),
+    ("database", db),
+    ("application_name", "anydb_bench_idle"),
+    ("client_encoding", "UTF8"),
+  ] {
+    body.extend_from_slice(key.as_bytes());
+    body.push(0);
+    body.extend_from_slice(value.as_bytes());
+    body.push(0);
+  }
+  body.push(0);
+  let len = i32::try_from(body.len() + 4)
+    .map_err(|err| Error::Wire(format!("startup packet too large: {err}")))?;
+  let mut raw = Vec::with_capacity(body.len() + 4);
+  raw.extend_from_slice(&len.to_be_bytes());
+  raw.extend_from_slice(&body);
+  Ok(raw)
+}
+
+async fn connect_and_auth(addr: SocketAddr, cfg: &RemoteIdleCfg) -> Result<TcpStream> {
+  let core = current_net_core();
+  let mut stream = TcpStream::connect(core, addr).await?;
+  stream.set_nodelay(true)?;
+  send_raw(&mut stream, encode_startup(&cfg.user, &cfg.db)?).await?;
+
+  let mut exchange: Option<ClientExchange> = None;
+  let mut authenticated = false;
+  loop {
+    let raw = read_frame(&mut stream).await?;
+    match BeMessage::parse_frame(&raw).map_err(|err| Error::Wire(err.to_string()))? {
+      BeMessage::AuthenticationOk => authenticated = true,
+      BeMessage::AuthenticationCleartextPassword => {
+        send_fe(
+          &mut stream,
+          &FeMessage::PasswordMessage(PasswordMessage {
+            password: cfg.password.as_bytes(),
+          }),
+        )
+        .await?;
+      }
+      BeMessage::AuthenticationMd5Password { salt } => {
+        let hashed = md5_password(cfg.password.as_bytes(), &cfg.user, salt);
+        send_fe(
+          &mut stream,
+          &FeMessage::PasswordMessage(PasswordMessage {
+            password: hashed.as_bytes(),
+          }),
+        )
+        .await?;
+      }
+      BeMessage::AuthenticationSasl { method_li } => {
+        if !method_li.iter().any(|method| *method == SCRAM_SHA_256) {
+          return Err(Error::Wire(String::from(
+            "server offered no SCRAM-SHA-256 mechanism",
+          )));
+        }
+        let client = ClientExchange::new(&cfg.user, &cfg.password)
+          .map_err(|err| Error::Wire(format!("SCRAM: {err}")))?;
+        let first = client.first();
+        send_fe(
+          &mut stream,
+          &FeMessage::SaslInitialResponse(SaslInitialResponse {
+            mechanism: SCRAM_SHA_256,
+            data: Some(first.as_bytes()),
+          }),
+        )
+        .await?;
+        exchange = Some(client);
+      }
+      BeMessage::AuthenticationSaslContinue { data } => {
+        let server_first = from_utf8(data).map_err(|err| Error::Wire(err.to_string()))?;
+        let client = exchange
+          .as_mut()
+          .ok_or_else(|| Error::Wire(String::from("unexpected SASL continuation")))?;
+        let final_msg = client
+          .final_message(server_first)
+          .map_err(|err| Error::Wire(format!("SCRAM: {err}")))?;
+        send_fe(
+          &mut stream,
+          &FeMessage::SaslResponse(SaslResponse {
+            data: final_msg.as_bytes(),
+          }),
+        )
+        .await?;
+      }
+      BeMessage::AuthenticationSaslFinal { data } => {
+        let server_final = from_utf8(data).map_err(|err| Error::Wire(err.to_string()))?;
+        let client = exchange
+          .as_mut()
+          .ok_or_else(|| Error::Wire(String::from("unexpected SASL completion")))?;
+        client
+          .verify_server_final(server_final)
+          .map_err(|err| Error::Wire(format!("SCRAM: {err}")))?;
+      }
+      BeMessage::ErrorResponse(err) => {
+        return Err(Error::Wire(format!(
+          "{}: {}",
+          err.sqlstate.as_str(),
+          err.message
+        )));
+      }
+      BeMessage::ReadyForQuery { .. } => break,
+      _ => {}
+    }
+  }
+  if !authenticated {
+    return Err(Error::Wire(String::from(
+      "PG server finished startup without AuthenticationOk",
+    )));
+  }
+  Ok(stream)
+}
+
+fn is_drop_error(err: &Error) -> bool {
+  match err {
+    Error::Io(io_err) => matches!(
+      io_err.kind(),
+      HioErrorKind::UnexpectedEof
+        | HioErrorKind::BrokenPipe
+        | HioErrorKind::ConnectionReset
+        | HioErrorKind::ConnectionAborted
+        | HioErrorKind::NotConnected
+    ),
+    Error::Net(net_err) => matches!(
+      net_err.kind(),
+      ErrorKind::UnexpectedEof
+        | ErrorKind::BrokenPipe
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::NotConnected
+    ),
+    _ => false,
+  }
+}
+
+async fn wake_query(stream: &mut TcpStream) -> Result<()> {
+  send_fe(stream, &FeMessage::Query { query: "SELECT 1" }).await?;
+  let mut server_err = None;
+  loop {
+    let raw = read_frame(stream).await?;
+    match BeMessage::parse_frame(&raw).map_err(|err| Error::Wire(err.to_string()))? {
+      BeMessage::ErrorResponse(err) => {
+        if server_err.is_none() {
+          server_err = Some(format!("{}: {}", err.sqlstate.as_str(), err.message));
+        }
+      }
+      BeMessage::ReadyForQuery { .. } => break,
+      _ => {}
+    }
+  }
+  if let Some(msg) = server_err {
+    return Err(Error::Wire(msg));
+  }
+  Ok(())
+}
+
+fn update_peak(peak: &mut Option<usize>, sample: Option<usize>) {
+  if let Some(val) = sample {
+    *peak = Some(peak.map_or(val, |prev| prev.max(val)));
+  }
+}
+
+async fn hold_sustain(sustain: Duration, rss_peak: &mut Option<usize>) {
+  if sustain.is_zero() {
+    return;
+  }
+  let deadline = Instant::now() + sustain;
+  loop {
+    let now = Instant::now();
+    if now >= deadline {
+      break;
+    }
+    let step = deadline
+      .saturating_duration_since(now)
+      .min(SUSTAIN_POLL_STEP);
+    sleep(step).await;
+    update_peak(rss_peak, rss_byte());
+  }
+}
+
+async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRoundOut> {
+  let round_start = Instant::now();
+  let mut connect_h = Hist::new()?;
+  let mut wake_h = Hist::new()?;
+  let mut stream_li = Vec::with_capacity(cfg.conn_cnt);
+  let mut rss_peak_byte = rss_byte();
+
+  for index in 0..cfg.conn_cnt {
+    let addr = cfg.target_li[index % cfg.target_li.len()];
+    let begin = Instant::now();
+    let stream = connect_and_auth(addr, cfg).await?;
+    connect_h.record_duration(begin.elapsed())?;
+    stream_li.push(stream);
+    if (index + 1).is_multiple_of(cfg.batch_size) {
+      yield_now().await;
+    }
+  }
+  let established_cnt = stream_li.len();
+  update_peak(&mut rss_peak_byte, rss_byte());
+
+  hold_sustain(cfg.sustain, &mut rss_peak_byte).await;
+
+  let mut dropped_cnt = 0_usize;
+  let mut wake_ok_cnt = 0_usize;
+  let mut wake_err_cnt = 0_usize;
+  for (index, mut stream) in stream_li.into_iter().enumerate() {
+    let begin = Instant::now();
+    match wake_query(&mut stream).await {
+      Ok(()) => {
+        wake_h.record_duration(begin.elapsed())?;
+        wake_ok_cnt += 1;
+        let _ = send_fe(&mut stream, &FeMessage::Terminate).await;
+        let _ = stream.close().await;
+      }
+      Err(err) => {
+        if is_drop_error(&err) {
+          dropped_cnt += 1;
+        } else {
+          wake_err_cnt += 1;
+        }
+        let _ = stream.close().await;
+      }
+    }
+    if (index + 1).is_multiple_of(cfg.batch_size) {
+      yield_now().await;
+    }
+  }
+  update_peak(&mut rss_peak_byte, rss_byte());
+  yield_now().await;
+  let rss_after_byte = rss_byte();
+
+  Ok(RemoteRoundOut {
+    round,
+    established_cnt,
+    dropped_cnt,
+    wake_ok_cnt,
+    wake_err_cnt,
+    connect: connect_h.summary(),
+    wake: wake_h.summary(),
+    rss_peak_byte,
+    rss_after_byte,
+    elapsed: round_start.elapsed(),
+  })
+}
+
+/// Runs all configured remote idle rounds against `cfg.target_li`.
+pub fn run_remote(cfg: &RemoteIdleCfg) -> Result<RemoteIdleOut> {
+  preflight_remote_pool(cfg)?;
+  let rt = RuntimeBuilder::new().build()?;
+  let mut round_li = Vec::with_capacity(cfg.rounds as usize);
+  for round in 1..=cfg.rounds {
+    let out = rt.block_on(Box::pin(run_remote_round(cfg, round)))?;
+    round_li.push(out);
+  }
+  Ok(RemoteIdleOut {
+    round_li,
+    sustain: cfg.sustain,
+  })
+}

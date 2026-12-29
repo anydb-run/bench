@@ -1,7 +1,10 @@
 //! Open-loop OLTP: point get, single-key/multi-key commit and pessimistic force lock.
 
 use core::{future::Future, hint::spin_loop};
-use std::time::{Duration, Instant};
+use std::{
+  rc::Rc,
+  time::{Duration, Instant},
+};
 
 use anydb_base::{SqlDiag, Tso};
 use anydb_mock_kv::spi::{MemKvStore, MockKvCluster, ScopedMemKvStore, ScopedMemKvTxn};
@@ -11,6 +14,7 @@ use anydb_spi_kv::{
   CommitRes, KvResult, KvStore, KvTxn, LockMode, LockWaitPolicy, ShardFence, WriteCond, WriteItem,
   WriteOp,
 };
+use anydb_tenant::TenantPlane;
 use hlc_clock::HlcTs;
 use itoa::Buffer as IntBuffer;
 
@@ -249,10 +253,11 @@ async fn sql_point_get(scale: Scale) -> Result<(LatSummary, f64, usize)> {
   let cluster = MockKvCluster::new();
   let codec = cluster.register_keyspace("anydb")?;
   let client = cluster.scoped(codec.clone());
-  let engine = EngineCtx::from_backend_with_keyspace(client, codec, &AnyDbConfig::default())?;
-  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> =
-    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO)
-      .await?;
+  let plane = Rc::new(TenantPlane::new(client.clone())?);
+  let engine =
+    EngineCtx::from_backend_with_keyspace_and_plane(client, codec, plane, &AnyDbConfig::default())?;
+  let instance: AnyDbInstance<ScopedMemKvStore, TenantPlane<ScopedMemKvStore>, BackgroundCdcFeed> =
+    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO).await?;
   let mut session = instance.session()?;
   session
     .execute("CREATE TABLE bench_oltp (id int8 PRIMARY KEY, v text)")

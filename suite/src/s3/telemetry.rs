@@ -240,6 +240,17 @@ pub fn snapshot() -> ResourceSnapshot {
   }
 }
 
+/// Seeding RSS change per seeded object in bytes.
+///
+/// Returns `None` when the RSS samples were unavailable or `obj_cnt` is zero.
+#[must_use]
+pub fn rss_byte_per_obj(rss_delta_byte: Option<i64>, obj_cnt: usize) -> Option<f64> {
+  if obj_cnt == 0 {
+    return None;
+  }
+  rss_delta_byte.map(|delta| delta as f64 / obj_cnt as f64)
+}
+
 /// Saturating difference of two optional counters.
 fn delta_u64(before: Option<u64>, after: Option<u64>) -> u64 {
   match (before, after) {

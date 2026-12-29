@@ -22,6 +22,7 @@ use anydb_pg_proto::SqlSessionSpi;
 use anydb_spi_kv::{KeyRange, KvStore, KvTxn};
 use anydb_spi_tenant::CapMask;
 use anydb_spi_type::{EngineId, KeyspaceCodec, KeyspaceSlot};
+use anydb_tenant::{Error as TenantError, TenantPlane};
 use anydb_tuple::{ID_LEN, TABLE_PREFIX, record_prefix_arr, sql_range_end};
 use hio::sync::AbortSource;
 
@@ -427,9 +428,12 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
   let role_cluster = MockKvCluster::new();
   let role_cfg = AnyDbConfig::default();
   let role_ks = role_cluster.register_keyspace(&role_cfg.keyspace)?;
-  let role_engine = Rc::new(EngineCtx::from_backend_with_keyspace(
-    role_cluster.scoped(role_ks.clone()),
+  let role_client = role_cluster.scoped(role_ks.clone());
+  let role_plane = Rc::new(TenantPlane::new(role_client.clone())?);
+  let role_engine = Rc::new(EngineCtx::from_backend_with_keyspace_and_plane(
+    role_client,
     role_ks,
+    role_plane,
     &role_cfg,
   )?);
   let (tenant, tenant_db, alice) = role_engine
@@ -446,7 +450,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     ))
     .await?;
   let bob_auth = try_auth_lookup(tenant.clone(), tenant_db.clone(), bob)
-    .map_err(anydb_tenant::Error::from)?
+    .map_err(TenantError::from)?
     .identity
     .clone();
   let mut bob_sess = EmbedSqlSession::new(Rc::clone(&role_engine), bob_auth);
@@ -459,7 +463,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
     .await
     .is_err_and(|err| err.sqlstate == SQLSTATE_INSUFFICIENT_PRIVILEGE);
   let alice_auth = try_auth_lookup(tenant, tenant_db, alice)
-    .map_err(anydb_tenant::Error::from)?
+    .map_err(TenantError::from)?
     .identity
     .clone();
   let mut alice_sess = EmbedSqlSession::new(Rc::clone(&role_engine), alice_auth);

@@ -4,6 +4,8 @@
 //! matrix and cleanup. Object keys, sizes and payload seeds are pure functions
 //! of the object index, so any run is rebuildable from the same configuration.
 
+use std::env;
+
 use crate::{
   error::{Error, Result},
   s3::DEFAULT_STREAM_WINDOW_BYTE,
@@ -11,6 +13,14 @@ use crate::{
 
 /// Full-run seeded object count.
 pub const FULL_OBJ_CNT: u64 = 10_000;
+/// One-million-object ladder rung.
+pub const SMALL_1M_OBJ_CNT: u64 = 1_000_000;
+/// Ladder object sizes in bytes, small enough to fit one million objects.
+pub const SMALL_1M_SIZE_LI: [usize; 2] = [64, 4_096];
+/// Object-count ladder rungs of the scaling report.
+pub const S3_LADDER_STEPS: [u64; 3] = [1, FULL_OBJ_CNT, SMALL_1M_OBJ_CNT];
+/// Default upper bound of total seeded payload bytes (64 GiB).
+pub const DEFAULT_S3_MAX_BYTE: u64 = 64 * 1024 * 1024 * 1024;
 /// Smoke seeded object count, small enough for a fast loopback pass.
 pub const SMOKE_OBJ_CNT: u64 = 16;
 /// Full-run object sizes in bytes.
@@ -215,6 +225,34 @@ impl S3BenchConfig {
     }
   }
 
+  /// One-million-object preset with small objects for ladder scaling.
+  #[must_use]
+  pub fn small_1m() -> Self {
+    Self {
+      mode: String::from("small-1m"),
+      host: String::from(DEFAULT_HOST),
+      port: DEFAULT_PORT,
+      region: String::from(DEFAULT_REGION),
+      access_key: String::from(DEFAULT_ACCESS_KEY),
+      secret_key: String::from(DEFAULT_SECRET_KEY),
+      bucket: String::from(DEFAULT_BUCKET),
+      obj_cnt: SMALL_1M_OBJ_CNT,
+      concurrency_li: FULL_CONCURRENCY_LI.to_vec(),
+      size_li: SMALL_1M_SIZE_LI.to_vec(),
+      dist_li: vec![AccessDist::Uniform, AccessDist::Hotspot90],
+      mix_li: vec![
+        WorkloadMix::ReadOnly,
+        WorkloadMix::ReadWrite50,
+        WorkloadMix::WriteOnly,
+      ],
+      round_cnt: FULL_ROUND_CNT,
+      round_secs: FULL_ROUND_SECS,
+      stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
+      cancel: true,
+      cleanup: true,
+    }
+  }
+
   /// Smoke defaults for a fast loopback verification pass.
   #[must_use]
   pub fn smoke() -> Self {
@@ -373,6 +411,27 @@ impl S3BenchConfig {
   pub fn group_cnt(&self) -> usize {
     self.size_li.len() * self.dist_li.len() * self.mix_li.len() * self.concurrency_li.len()
   }
+
+  /// Total payload bytes of every seeded object, saturated at `u128::MAX`.
+  #[must_use]
+  pub fn estimated_total_bytes(&self) -> u128 {
+    if self.size_li.is_empty() {
+      return 0;
+    }
+    let class_cnt = self.size_li.len() as u128;
+    let obj_cnt = u128::from(self.obj_cnt);
+    let full_cycle = obj_cnt / class_cnt;
+    let rem = (obj_cnt % class_cnt) as usize;
+    let mut class_total = 0_u128;
+    for &size in &self.size_li {
+      class_total = class_total.saturating_add(size as u128);
+    }
+    let mut total = full_cycle.saturating_mul(class_total);
+    for &size in self.size_li.iter().take(rem) {
+      total = total.saturating_add(size as u128);
+    }
+    total
+  }
 }
 
 /// Deterministic key index draw of one request sequence number.
@@ -411,6 +470,58 @@ fn mix64(seq: u64) -> u64 {
   z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
   z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
   z ^ (z >> 31)
+}
+
+/// Parses the raw object-payload budget, failing closed on invalid values.
+///
+/// # Errors
+///
+/// Returns an input error when the value is non-numeric or zero.
+pub fn parse_s3_max_bytes_raw(raw: Option<&str>) -> Result<u64> {
+  let Some(raw) = raw else {
+    return Ok(DEFAULT_S3_MAX_BYTE);
+  };
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return Ok(DEFAULT_S3_MAX_BYTE);
+  }
+  let Ok(parsed) = trimmed.parse::<u64>() else {
+    return Err(input_err(format!(
+      "ANYDB_BENCH_S3_MAX_BYTES must be a positive integer, got {trimmed}"
+    )));
+  };
+  if parsed == 0 {
+    return Err(input_err("ANYDB_BENCH_S3_MAX_BYTES must be positive"));
+  }
+  Ok(parsed)
+}
+
+/// Rejects a configuration whose seeded payload exceeds `max_bytes`.
+///
+/// # Errors
+///
+/// Returns an input error when the estimated payload exceeds the budget.
+pub fn preflight_object_budget_with_max(config: &S3BenchConfig, max_bytes: u64) -> Result<u64> {
+  let total = config.estimated_total_bytes();
+  if total > u128::from(max_bytes) {
+    return Err(input_err(format!(
+      "estimated object payload {total} bytes exceeds S3 budget {max_bytes} bytes; lower --objects or raise ANYDB_BENCH_S3_MAX_BYTES"
+    )));
+  }
+  let budget = u64::try_from(total).map_err(|_| input_err("object payload budget overflow"))?;
+  Ok(budget)
+}
+
+/// Rejects a configuration whose seeded payload exceeds the environment budget.
+///
+/// # Errors
+///
+/// Returns an input error when the environment value is invalid or the
+/// estimated payload exceeds it.
+pub fn preflight_object_budget(config: &S3BenchConfig) -> Result<u64> {
+  let raw = env::var("ANYDB_BENCH_S3_MAX_BYTES").ok();
+  let max_bytes = parse_s3_max_bytes_raw(raw.as_deref())?;
+  preflight_object_budget_with_max(config, max_bytes)
 }
 
 /// Builds one configuration input error.

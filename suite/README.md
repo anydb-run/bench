@@ -28,11 +28,30 @@ ANYDB_BENCH_OUT=target/bench/baseline cargo bench -p anydb_bench
 ```bash
 cargo bench -p anydb_bench -- --idle-1m
 cargo bench -p anydb_bench -- --idle-1m --json
+
+# 单机显式真实套接字压测（支持多本地 IP 扩展四元组）
+ANYDB_BENCH_IDLE_IPS=127.0.0.2,127.0.0.3 \
+  cargo bench -p anydb_bench -- --idle-real --idle-conn 25000 --json
+
+# 多机远端 PG v3 建连、长稳保持与多轮唤醒压测
+cargo bench -p anydb_bench -- \
+  --idle-conn 500000 \
+  --idle-target 10.0.0.10:5432,10.0.0.10:5433 \
+  --idle-sustain-secs 1800 \
+  --idle-rounds 3 \
+  --json
 ```
 
-两万连接以内走真实的 `anydb_net::IdleConnPool` 与操作系统 `hio` 运行时，百万连接走同一 `hio_idle::IdleTcpSet` 分页槽表与确定性模拟驱动，因为百万真实套接字超出描述符与内存预算。
+两万连接以内走真实的 `anydb_net::IdleConnPool` 与操作系统 `hio` 运行时，百万连接走同一 `hio_idle::IdleTcpSet` 分页槽表与确定性模拟驱动，因为百万真实套接字超出描述符与内存预算；多机实测时可通过 `--idle-target` 向多端口或 VIP 发起真实 PG v3 长稳连接。
 
-报告给出 Tier 0/1/2A 固定槽位元数据、每连接页均摊字节、1 Hz 回收耗时与每秒释放页数、冷到热唤醒 p50/p99，并在停放、深睡、唤醒与回收前后采样进程常驻内存增量。断言固定槽位不超过 112 字节、唤醒 p99 不超过 1 毫秒、回收在单个 1 Hz 周期内完成。
+- `--idle-real` / `ANYDB_BENCH_IDLE_REAL=1`：强制运行本地真实套接字空闲连接压测，拒绝回退模拟驱动。
+- `--idle-conn <n>` / `ANYDB_BENCH_IDLE_CONN`：覆盖默认空闲连接数。
+- `--idle-target <host:port,...>` / `ANYDB_BENCH_IDLE_TARGET`：指定远端 PG 监听端点列表（逗号分隔或重复传参），与 `--idle-mock` 互斥；可通过 `ANYDB_BENCH_USER`、`ANYDB_BENCH_PASSWORD`、`ANYDB_BENCH_DB` 覆盖登录凭据。
+- `--idle-sustain-secs <u64>` / `ANYDB_BENCH_IDLE_SUSTAIN_SECS`：远端建连后保持空闲的秒数（默认 `0`）。
+- `--idle-rounds <u32>` / `ANYDB_BENCH_IDLE_ROUNDS`：远端「建连—保持—`SELECT 1` 唤醒—断开」循环轮次（默认 `1`）。
+- `ANYDB_BENCH_IDLE_IPS`：本地真实空闲池（`--idle-real`）绑定的多源 IP 列表（逗号分隔），用于突破单回环地址端口上限。
+
+报告给出 Tier 0/1/2A 固定槽位元数据、每连接页均摊字节、1 Hz 回收耗时与每秒释放页数、冷到热唤醒 p50/p99，并在停放、深睡、唤醒与回收前后采样进程常驻内存增量。断言固定槽位不超过 112 字节、唤醒 p99 不超过 1 毫秒、回收在单个 1 Hz 周期内完成；远端模式额外输出 `remote_*` 建连/唤醒延迟、保持秒数与零断连/零错断言。
 
 ## 对标 tidb-server 的 go-ycsb 运行器
 
@@ -248,6 +267,7 @@ Linux x86_64、release LTO、模拟后端的一次全量运行：
 | `src/isolation.rs` | 四级超时与双 Keyspace |
 | `src/idle.rs` | 空闲维度报告、RSS 采样投影与计量开销 |
 | `src/idle_pool.rs` | 真实空闲池、模拟百万槽表、深睡/唤醒/回收管线 |
+| `src/idle_remote.rs` | 多机远端 PG v3 空闲连接建连、长稳保持与唤醒压测 |
 | `src/billing.rs` | 虚拟视图投影与角色钳制 |
 | `src/gzip.rs` | gRPC 压缩策略与 gzip 编码 |
 | `src/live.rs` | 真实 PostgreSQL 线协议端点的 SQL 路径 |

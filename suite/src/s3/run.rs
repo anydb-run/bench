@@ -8,13 +8,17 @@
 //! resources it created.
 
 use std::{
+  cell::RefCell,
+  future::Future,
   hint::black_box,
   io, process,
+  rc::Rc,
   result::Result as CoreResult,
   time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use hio::{RuntimeBuilder, spawn_local, time::sleep};
+use ihash::{HashSet, HashSetExt};
 
 use crate::{
   alloc::{begin_peak, measure_peak, peak_since},
@@ -22,27 +26,28 @@ use crate::{
   hist::Hist,
   report::safe_ratio,
   s3::{
-    client::{ByteRange, OpRecord, S3Client, is_success},
-    config::{RoundPhase, S3BenchConfig, key_index, payload_seed},
+    client::{ByteRange, ListOutcome, OpRecord, S3Client, is_success},
+    config::{RoundPhase, S3BenchConfig, key_index, payload_seed, preflight_object_budget},
     report::{
       CancelAudit, CleanupInventory, GroupKey, GroupSummary, MemoryModelAblation, RoundSample,
       S3BenchReport,
     },
     sigv4::fill_payload_chunk,
-    telemetry::{BottleneckKind, ResourceDelta, SaturationCheck, classify_bottleneck, snapshot},
+    telemetry::{
+      BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck,
+      rss_byte_per_obj, snapshot,
+    },
   },
 };
 
-/// Seed workers per run.
-const SEED_CONCURRENCY: usize = 4;
+/// Seed and cleanup workers per run.
+const SEED_CONCURRENCY: usize = 32;
 /// Warm pre-read workers per group.
 const PRE_READ_CONCURRENCY: usize = 4;
 /// Smallest operation count of one round before its deadline ends it.
 const MIN_OP_PER_WORKER: usize = 1;
 /// Sequence stride separating the draws of two workers.
 const WORKER_SEQ_STRIDE: u64 = 1_000_003;
-/// Largest number of list pages followed before the listing is abandoned.
-const MAX_LIST_PAGE_CNT: usize = 4_096;
 /// Settle time after an aborted upload before probing the key.
 const SETTLE_MS: u64 = 20;
 /// Payload seed of both ablation uploads.
@@ -69,6 +74,7 @@ pub fn run_in_runtime(config: &S3BenchConfig) -> Result<S3BenchReport> {
 /// Returns a configuration, transport or protocol failure.
 pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
   config.validate()?;
+  preflight_object_budget(config)?;
   let bucket = isolated_bucket(&config.bucket);
   let mut admin = client_of(config, &bucket)?;
   let created = admin.create_bucket().await?;
@@ -78,7 +84,11 @@ pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
       created.status
     )));
   }
+  let before_seed = snapshot();
   let seeded_obj_cnt = seed_objects(config, &bucket).await?;
+  let after_seed = snapshot();
+  let seed_rss_delta_byte = checked_rss_delta(&before_seed, &after_seed);
+  let rss_byte_per_obj = rss_byte_per_obj(seed_rss_delta_byte, seeded_obj_cnt);
   let (ryow_passed, ryow_checked_cnt, ryow_detail) = ryow_check(config, &bucket).await?;
   let group_li = measure_matrix(config, &bucket).await?;
   let cancel = if config.cancel {
@@ -96,6 +106,8 @@ pub async fn run(config: &S3BenchConfig) -> Result<S3BenchReport> {
   report.ryow_passed = ryow_passed;
   report.ryow_checked_cnt = ryow_checked_cnt;
   report.ryow_detail = ryow_detail;
+  report.seed_rss_delta_byte = seed_rss_delta_byte;
+  report.rss_byte_per_obj = rss_byte_per_obj;
   report.group_li = group_li;
   report.ablation = ablation;
   report.cancel = cancel;
@@ -131,26 +143,19 @@ fn isolated_bucket(prefix: &str) -> String {
   format!("{trimmed}{suffix}")
 }
 
+/// Largest configured client concurrency.
+fn max_concurrency(config: &S3BenchConfig) -> usize {
+  config.concurrency_li.iter().copied().max().unwrap_or(1)
+}
+
 /// Number of concurrent seeding workers.
 fn seed_worker_cnt(config: &S3BenchConfig) -> usize {
-  config
-    .concurrency_li
-    .iter()
-    .copied()
-    .max()
-    .unwrap_or(1)
-    .clamp(1, SEED_CONCURRENCY)
+  max_concurrency(config).clamp(1, SEED_CONCURRENCY)
 }
 
 /// Number of concurrent warm pre-read workers.
 fn pre_read_worker_cnt(config: &S3BenchConfig) -> usize {
-  config
-    .concurrency_li
-    .iter()
-    .copied()
-    .max()
-    .unwrap_or(1)
-    .clamp(1, PRE_READ_CONCURRENCY)
+  max_concurrency(config).clamp(1, PRE_READ_CONCURRENCY)
 }
 
 /// Seeds every deterministic object of the configuration.
@@ -501,34 +506,82 @@ async fn run_worker(
 }
 
 /// One page listing result.
-struct KeyList {
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyList {
   /// Listed keys.
-  key_li: Vec<String>,
+  pub key_li: Vec<String>,
   /// Status of the final page request.
-  status: u16,
+  pub status: u16,
 }
 
 /// Follows `ListObjectsV2` continuation tokens until the listing ends.
-async fn list_all_keys(client: &mut S3Client) -> Result<KeyList> {
+///
+/// The page budget scales with `expected_obj_cnt` instead of silently truncating
+/// large listings. A missing or repeated continuation token fails closed, as
+/// does exceeding the page budget while the server still reports more pages.
+///
+/// # Errors
+///
+/// Returns a protocol failure when a page request fails or the continuation
+/// chain is inconsistent.
+pub async fn collect_listed_pages<F, Fut>(
+  expected_obj_cnt: usize,
+  mut fetch_page: F,
+) -> Result<KeyList>
+where
+  F: FnMut(Option<String>) -> Fut,
+  Fut: Future<Output = Result<ListOutcome>>,
+{
+  let max_pages = expected_obj_cnt.saturating_mul(2).max(4_096);
   let mut key_li = Vec::new();
+  let mut seen_tokens: HashSet<String> = HashSet::new();
   let mut token: Option<String> = None;
-  let mut status = 200_u16;
-  for _ in 0..MAX_LIST_PAGE_CNT {
-    let page = client.list_objects_v2(token.as_deref()).await?;
-    status = page.record.status;
+  let mut page_cnt = 0_usize;
+  loop {
+    if page_cnt >= max_pages {
+      return Err(Error::Wire(format!(
+        "s3 list exceeded {max_pages} pages for {expected_obj_cnt} expected objects"
+      )));
+    }
+    let page = fetch_page(token.take()).await?;
+    page_cnt += 1;
+    let status = page.record.status;
     if !is_success(status) {
-      break;
+      return Ok(KeyList { key_li, status });
     }
     key_li.extend(page.key_li);
     if !page.truncated {
-      break;
+      return Ok(KeyList { key_li, status });
     }
-    token = page.next_token;
-    if token.is_none() {
-      break;
+    let Some(next_token) = page.next_token else {
+      return Err(Error::Wire(format!(
+        "s3 list marked truncated at page {page_cnt} without continuation token"
+      )));
+    };
+    if !seen_tokens.insert(next_token.clone()) {
+      return Err(Error::Wire(format!(
+        "s3 list repeated continuation token at page {page_cnt}"
+      )));
     }
+    token = Some(next_token);
   }
-  Ok(KeyList { key_li, status })
+}
+
+/// Follows `ListObjectsV2` continuation tokens for one client bucket.
+async fn list_all_keys(client: &mut S3Client, expected_obj_cnt: usize) -> Result<KeyList> {
+  let shared = Rc::new(RefCell::new(Some(client)));
+  collect_listed_pages(expected_obj_cnt, move |token| {
+    let shared = Rc::clone(&shared);
+    async move {
+      let Some(client) = shared.borrow_mut().take() else {
+        return Err(Error::Wire(String::from("s3 list client unavailable")));
+      };
+      let result = client.list_objects_v2(token.as_deref()).await;
+      let _ = shared.borrow_mut().replace(client);
+      result
+    }
+  })
+  .await
 }
 
 /// Audits both cancel-after-first-chunk paths and the consistency re-read.
@@ -559,7 +612,7 @@ async fn cancel_audit(config: &S3BenchConfig, bucket: &str) -> Result<CancelAudi
   let get = client
     .get_object_streamed(&abort_key, abort_size, seed)
     .await?;
-  let listed = list_all_keys(&mut client).await?;
+  let listed = list_all_keys(&mut client, config.obj_cnt as usize).await?;
   let listed_absent =
     is_success(listed.status) && !listed.key_li.iter().any(|key| key == &abort_key);
   let put_absent_ok = head.record.status == 404 && get.status == 404 && listed_absent;
@@ -650,28 +703,20 @@ async fn cleanup_bucket(
   seeded_obj_cnt: usize,
 ) -> Result<CleanupInventory> {
   let mut client = client_of(config, bucket)?;
-  let listed = list_all_keys(&mut client).await?;
+  let listed = list_all_keys(&mut client, seeded_obj_cnt).await?;
   let listed_obj_cnt = listed.key_li.len();
-  let mut deleted_obj_cnt = 0_usize;
-  for key in &listed.key_li {
-    let record = client.delete_object(key).await?;
-    if is_success(record.status) || record.status == 404 {
-      deleted_obj_cnt += 1;
-    }
+  let deleted_obj_cnt = delete_keys(config, bucket, &listed.key_li).await?;
+  let remaining = list_all_keys(&mut client, seeded_obj_cnt).await?;
+  let remaining_obj_cnt = remaining.key_li.len() * usize::from(is_success(remaining.status));
+  if deleted_obj_cnt != listed_obj_cnt || remaining_obj_cnt != 0 {
+    return Err(Error::Wire(format!(
+      "cleanup incomplete: listed {listed_obj_cnt} deleted {deleted_obj_cnt} remaining {remaining_obj_cnt}"
+    )));
   }
-  let remaining = list_all_keys(&mut client).await?;
-  let remaining_obj_cnt = if is_success(remaining.status) {
-    remaining.key_li.len()
-  } else {
-    0
-  };
   let deleted = client.delete_bucket().await?;
-  let after_delete = list_all_keys(&mut client).await?;
+  let after_delete = list_all_keys(&mut client, 0).await?;
   let bucket_deleted = is_success(deleted.status) && after_delete.status == 404;
-  let clean = remaining_obj_cnt == 0
-    && bucket_deleted
-    && deleted_obj_cnt == listed_obj_cnt
-    && listed_obj_cnt == seeded_obj_cnt;
+  let clean = bucket_deleted && listed_obj_cnt == seeded_obj_cnt;
   Ok(CleanupInventory {
     bucket: bucket.to_owned(),
     seeded_obj_cnt,
@@ -683,16 +728,53 @@ async fn cleanup_bucket(
   })
 }
 
+/// Deletes every listed key across worker shards of one client bucket.
+async fn delete_keys(config: &S3BenchConfig, bucket: &str, key_li: &[String]) -> Result<usize> {
+  if key_li.is_empty() {
+    return Ok(0);
+  }
+  let workers = seed_worker_cnt(config).min(key_li.len());
+  let shared_key_li = Rc::new(key_li.to_vec());
+  let mut handle_li = Vec::with_capacity(workers);
+  for worker_idx in 0..workers {
+    let cfg = config.clone();
+    let bucket = bucket.to_owned();
+    let shared = Rc::clone(&shared_key_li);
+    handle_li.push(spawn_local(async move {
+      let mut client = client_of(&cfg, &bucket)?;
+      let mut deleted = 0_usize;
+      let mut idx = worker_idx;
+      while idx < shared.len() {
+        let record = client.delete_object(&shared[idx]).await?;
+        if is_success(record.status) || record.status == 404 {
+          deleted += 1;
+        }
+        idx += workers;
+      }
+      Ok::<usize, Error>(deleted)
+    }));
+  }
+  let mut deleted = 0_usize;
+  for handle in handle_li {
+    deleted += handle.await.map_err(join_err)??;
+  }
+  Ok(deleted)
+}
+
+/// Checked RSS difference of two snapshots, absent when either sample is missing.
+fn checked_rss_delta(before: &ResourceSnapshot, after: &ResourceSnapshot) -> Option<i64> {
+  let before = i64::try_from(before.rss_byte?).ok()?;
+  let after = i64::try_from(after.rss_byte?).ok()?;
+  after.checked_sub(before)
+}
+
 /// Inventory of a run that keeps its isolated bucket.
 fn retained_inventory(bucket: &str, seeded_obj_cnt: usize) -> CleanupInventory {
   CleanupInventory {
     bucket: bucket.to_owned(),
     seeded_obj_cnt,
-    listed_obj_cnt: 0,
-    deleted_obj_cnt: 0,
     remaining_obj_cnt: seeded_obj_cnt,
-    bucket_deleted: false,
-    clean: false,
+    ..CleanupInventory::default()
   }
 }
 

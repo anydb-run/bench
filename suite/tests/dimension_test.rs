@@ -23,7 +23,7 @@ where
     .stack_size(8 * 1024 * 1024)
     .spawn(f)?;
   match handle.join() {
-    Ok(res) => Ok(res.map_err(Into::into)?),
+    Ok(res) => res.map_err(Into::into),
     Err(payload) => panic::resume_unwind(payload),
   }
 }

@@ -6,7 +6,7 @@
 
 mod fixture;
 
-use std::time::Instant;
+use std::{rc::Rc, time::Instant};
 
 use anydb_base::{ColId, Tso};
 use anydb_mock_kv::spi::{MockKvCluster, ScopedMemKvStore};
@@ -15,6 +15,7 @@ use anydb_plugin_core::PluginSet;
 use anydb_spi_kv::{KeyRange, KvStore, WriteCond, WriteItem, WriteOp};
 use anydb_spi_type::SqlType;
 use anydb_store::TableStore;
+use anydb_tenant::TenantPlane;
 use fixture::{
   aggregate_matches, analytic_meta, diag, embedding, local_aggregate, local_topn,
   nearest_vector_handles, pull_analytic, pull_vector, run_agg_on, run_topn_on, sample_cnt,
@@ -328,14 +329,16 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<HtapOut> {
   // Plan cache warmup vs repeated hit latency over the embedded engine.
   let cache_cluster = MockKvCluster::new();
   let cache_codec = cache_cluster.register_keyspace("anydb")?;
-  let engine = EngineCtx::from_backend_with_keyspace(
-    cache_cluster.scoped(cache_codec.clone()),
+  let cache_client = cache_cluster.scoped(cache_codec.clone());
+  let plane = Rc::new(TenantPlane::new(cache_client.clone())?);
+  let engine = EngineCtx::from_backend_with_keyspace_and_plane(
+    cache_client,
     cache_codec,
+    plane,
     &AnyDbConfig::default(),
   )?;
-  let instance: AnyDbInstance<ScopedMemKvStore, BackgroundCdcFeed> =
-    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO)
-      .await?;
+  let instance: AnyDbInstance<ScopedMemKvStore, TenantPlane<ScopedMemKvStore>, BackgroundCdcFeed> =
+    AnyDbInstance::from_engine(AnyDbConfig::default(), engine, &PluginSet::new(), Tso::ZERO).await?;
   let engine_handle = instance.engine_handle();
   let mut session = instance.session()?;
   session

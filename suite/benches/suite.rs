@@ -18,7 +18,7 @@ use std::{
   process::ExitCode,
 };
 
-use anydb_bench::{BenchReport, Scale, idle, live, run_all};
+use anydb_bench::{BenchReport, Scale, idle, idle_remote::RemoteIdleCfg, live, run_all};
 use hio::{MockRuntime, RuntimeBuilder};
 
 /// Output selection for standard output.
@@ -42,6 +42,12 @@ struct Cli {
   idle_mock: bool,
   /// Optional override for parked idle connection count.
   idle_conn: Option<usize>,
+  /// Remote PG endpoints (`host:port,...`) for multi-host idle benchmarks.
+  idle_target: Vec<String>,
+  /// Hold duration in seconds before waking remote idle connections.
+  idle_sustain_secs: u64,
+  /// Number of remote idle benchmark rounds.
+  idle_rounds: u32,
   /// Use the live endpoint instead of the mock cluster.
   live: bool,
   /// Standard-output format.
@@ -62,12 +68,33 @@ fn parse_cli() -> Result<Cli, String> {
     }
     _ => None,
   };
+  let idle_target = match env::var("ANYDB_BENCH_IDLE_TARGET") {
+    Ok(raw) if !raw.trim().is_empty() => vec![raw],
+    _ => Vec::new(),
+  };
+  let idle_sustain_secs = match env::var("ANYDB_BENCH_IDLE_SUSTAIN_SECS") {
+    Ok(raw) if !raw.trim().is_empty() => raw
+      .trim()
+      .parse::<u64>()
+      .map_err(|_| format!("invalid ANYDB_BENCH_IDLE_SUSTAIN_SECS: {raw}"))?,
+    _ => 0,
+  };
+  let idle_rounds = match env::var("ANYDB_BENCH_IDLE_ROUNDS") {
+    Ok(raw) if !raw.trim().is_empty() => raw
+      .trim()
+      .parse::<u32>()
+      .map_err(|_| format!("invalid ANYDB_BENCH_IDLE_ROUNDS: {raw}"))?,
+    _ => 1,
+  };
   let mut cli = Cli {
     smoke: env::var("ANYDB_BENCH_SMOKE").is_ok_and(|value| value == "1"),
     idle_1m: false,
     idle_real: env::var("ANYDB_BENCH_IDLE_REAL").is_ok_and(|value| value == "1"),
     idle_mock: false,
     idle_conn,
+    idle_target,
+    idle_sustain_secs,
+    idle_rounds,
     live: env::var("ANYDB_BENCH_LIVE").is_ok_and(|value| value == "1"),
     format: Format::Markdown,
     out: env::var("ANYDB_BENCH_OUT").ok(),
@@ -83,6 +110,26 @@ fn parse_cli() -> Result<Cli, String> {
         .parse::<usize>()
         .map_err(|_| format!("invalid --idle-conn value: {val}"))?;
       cli.idle_conn = Some(parsed);
+      continue;
+    }
+    if let Some(val) = arg.strip_prefix("--idle-target=") {
+      if !val.trim().is_empty() {
+        cli.idle_target.push(val.to_owned());
+      }
+      continue;
+    }
+    if let Some(val) = arg.strip_prefix("--idle-sustain-secs=") {
+      cli.idle_sustain_secs = val
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("invalid --idle-sustain-secs value: {val}"))?;
+      continue;
+    }
+    if let Some(val) = arg.strip_prefix("--idle-rounds=") {
+      cli.idle_rounds = val
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("invalid --idle-rounds value: {val}"))?;
       continue;
     }
     match arg {
@@ -101,6 +148,35 @@ fn parse_cli() -> Result<Cli, String> {
           .map_err(|_| format!("invalid --idle-conn value: {raw}"))?;
         cli.idle_conn = Some(parsed);
       }
+      "--idle-target" => {
+        let Some(next) = args.next() else {
+          return Err(String::from("--idle-target requires host:port[,...]"));
+        };
+        let raw = next.to_string_lossy();
+        if !raw.trim().is_empty() {
+          cli.idle_target.push(raw.into_owned());
+        }
+      }
+      "--idle-sustain-secs" => {
+        let Some(next) = args.next() else {
+          return Err(String::from("--idle-sustain-secs requires a numeric value"));
+        };
+        let raw = next.to_string_lossy();
+        cli.idle_sustain_secs = raw
+          .trim()
+          .parse::<u64>()
+          .map_err(|_| format!("invalid --idle-sustain-secs value: {raw}"))?;
+      }
+      "--idle-rounds" => {
+        let Some(next) = args.next() else {
+          return Err(String::from("--idle-rounds requires a numeric value"));
+        };
+        let raw = next.to_string_lossy();
+        cli.idle_rounds = raw
+          .trim()
+          .parse::<u32>()
+          .map_err(|_| format!("invalid --idle-rounds value: {raw}"))?;
+      }
       "--live" => cli.live = true,
       "--json" => cli.format = Format::Json,
       "--md" | "--markdown" => cli.format = Format::Markdown,
@@ -113,6 +189,14 @@ fn parse_cli() -> Result<Cli, String> {
     return Err(String::from(
       "--idle-real and --idle-mock are mutually exclusive",
     ));
+  }
+  if !cli.idle_target.is_empty() && cli.idle_mock {
+    return Err(String::from(
+      "--idle-target and --idle-mock are mutually exclusive",
+    ));
+  }
+  if cli.idle_rounds == 0 {
+    return Err(String::from("--idle-rounds must be >= 1"));
   }
   Ok(cli)
 }
@@ -163,6 +247,18 @@ fn real_main() -> Result<(), String> {
     let mut report = BenchReport::new("anydb live benchmark suite", "live", true);
     rt.block_on(Box::pin(live::run(&mut report, scale, &endpoint)))
       .map_err(|err| format!("live benchmark: {err}"))?;
+    report
+  } else if !cli.idle_target.is_empty() {
+    let remote_cfg = RemoteIdleCfg::from_env(
+      scale.idle_conn_cnt,
+      &cli.idle_target,
+      cli.idle_sustain_secs,
+      cli.idle_rounds,
+    )
+    .map_err(|err| format!("remote idle config: {err}"))?;
+    let mut report = BenchReport::new("anydb remote idle benchmark", "idle-remote", false);
+    let _ = idle::run_remote_explicit(&mut report, &remote_cfg)
+      .map_err(|err| format!("remote idle benchmark: {err}"))?;
     report
   } else if cli.idle_real {
     let mut report = BenchReport::new("anydb real idle benchmark", "idle-real", false);
