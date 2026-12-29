@@ -710,9 +710,11 @@ dependencies = [
  "pbkdf2",
  "phonetic_code",
  "pwhash",
+ "rand_chacha",
  "sha2 0.11.3",
  "unaccent_rule",
  "uuid",
+ "wsieve",
  "zmij",
 ]
 
