@@ -12,10 +12,10 @@ use crate::{
   alloc::measure_peak,
   error::{Error, Result},
   s3::{
-    client::ByteRange,
+    client::{ByteRange, is_success},
     config::{S3BenchConfig, payload_seed},
     report::{CancelAudit, MemoryModelAblation},
-    run::{client_of, is_success, list_all_keys},
+    run::{client_of, list_all_keys},
     sigv4::fill_payload_chunk,
   },
 };

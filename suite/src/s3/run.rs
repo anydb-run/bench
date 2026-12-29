@@ -8,6 +8,7 @@
 //! resources it created.
 
 use std::{
+  cell::RefCell,
   future::Future,
   io, process,
   rc::Rc,
@@ -30,7 +31,7 @@ use crate::{
       PATTERN_CONTRAST_BYTE, RoundPhase, S3BenchConfig, key_index, payload_seed,
       preflight_object_budget,
     },
-    report::{GroupKey, GroupSummary, RoundSample, S3BenchReport},
+    report::{CancelAudit, GroupKey, GroupSummary, RoundSample, S3BenchReport},
     telemetry::{
       BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck,
       rss_byte_per_obj, snapshot,
