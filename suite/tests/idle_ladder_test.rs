@@ -251,6 +251,41 @@ fn remote_idle_loopback_pg_v3_wake_and_terminate() -> Result<()> {
   assert_eq!(out.round_li[0].dropped_cnt, 0);
   assert_eq!(out.round_li[0].wake_ok_cnt, 2);
   assert_eq!(out.round_li[0].wake_err_cnt, 0);
+  assert_eq!(out.round_li[0].timeout_cnt, 0);
+  assert!(!out.round_li[0].generator_saturated);
+  assert_eq!(
+    out.round_li[0].rss_peak_byte_per_conn.is_some(),
+    out.round_li[0].rss_peak_byte.is_some()
+  );
+  assert_eq!(
+    out.round_li[0].rss_after_byte_per_conn.is_some(),
+    out.round_li[0].rss_after_byte.is_some()
+  );
+  for metric in [
+    "remote_timeout_cnt",
+    "remote_cpu_util",
+    "remote_generator_saturated",
+    "remote_rss_peak_byte_per_conn",
+    "remote_rss_after_byte_per_conn",
+  ] {
+    assert!(
+      report.row_li.iter().any(|row| row.metric == metric),
+      "missing metric {metric}"
+    );
+  }
+  for check in [
+    "remote_zero_timeout",
+    "remote_generator_not_saturated",
+    "remote_established_all",
+  ] {
+    assert!(
+      report
+        .check_li
+        .iter()
+        .any(|row| row.name == check && row.passed),
+      "missing passing check {check}"
+    );
+  }
   assert!(report.passed());
   Ok(())
 }

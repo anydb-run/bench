@@ -7,12 +7,14 @@
 use std::cell::Cell;
 
 use anydb_bench::s3::{
-  AccessDist, DEFAULT_STREAM_WINDOW_BYTE, ListOutcome, OpRecord, S3BenchConfig, WorkloadMix,
+  AccessDist, DEFAULT_STREAM_WINDOW_BYTE, ListOutcome, OpRecord, S3BenchConfig, S3BenchReport,
+  WorkloadMix,
   config::{
     DEFAULT_S3_MAX_BYTE, FULL_OBJ_CNT, FULL_SIZE_LI, S3_LADDER_STEPS, SMALL_1M_OBJ_CNT,
     SMALL_1M_SIZE_LI, parse_s3_max_bytes_raw, preflight_object_budget_with_max,
   },
   run::collect_listed_pages,
+  telemetry::rss_byte_per_obj,
 };
 use hio::RuntimeBuilder;
 
@@ -109,6 +111,33 @@ fn p06_s3_budget_preflight_is_fail_closed() {
       .expect("full budget"),
     S3BenchConfig::full().estimated_total_bytes() as u64
   );
+}
+
+/// Seeding RSS deltas convert to bytes per object and reach the report.
+#[test]
+fn p06_s3_seed_rss_metrics_reach_report() {
+  assert_eq!(rss_byte_per_obj(None, 10), None);
+  assert_eq!(rss_byte_per_obj(Some(4_096), 0), None);
+  assert_eq!(rss_byte_per_obj(Some(4_096), 4), Some(1_024.0));
+  assert_eq!(rss_byte_per_obj(Some(-64), 8), Some(-8.0));
+
+  let config = S3BenchConfig::small_1m();
+  let mut report = S3BenchReport::new(&config, "p06-rss-bucket", 2);
+  report.seed_rss_delta_byte = Some(4_096);
+  report.rss_byte_per_obj = Some(2_048.0);
+  let bench = report.to_bench_report();
+  assert!(bench.row_li.iter().any(|row| {
+    row.metric == "seed_rss_delta_byte" && row.value == 4_096.0 && row.unit == "byte"
+  }));
+  assert!(bench.row_li.iter().any(|row| {
+    row.metric == "rss_byte_per_obj" && row.value == 2_048.0 && row.unit == "byte/obj"
+  }));
+  let json = report.to_json().expect("json");
+  assert!(json.contains("\"seed_rss_delta_byte\": 4096"));
+  assert!(json.contains("\"rss_byte_per_obj\": 2048"));
+  let markdown = report.to_markdown();
+  assert!(markdown.contains("seed_rss_delta_byte: `4096`"));
+  assert!(markdown.contains("rss_byte_per_obj: `2048.000`"));
 }
 
 /// Builds one listing page outcome.

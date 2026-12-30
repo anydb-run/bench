@@ -19,7 +19,7 @@ use hio::{
   buf::{ReadRentExt, WriteRentExt},
   current_net_core,
   tcp::TcpStream,
-  time::sleep,
+  time::{sleep, timeout},
   yield_now,
 };
 
@@ -34,7 +34,19 @@ use crate::{
 const PROC_LIMITS_PATH: &str = "/proc/self/limits";
 #[cfg(target_os = "linux")]
 const EPHEMERAL_PORT_PATH: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+#[cfg(target_os = "linux")]
+const SELF_STAT_PATH: &str = "/proc/self/stat";
+#[cfg(target_os = "linux")]
+const STAT_UTIME_IDX: usize = 11;
+#[cfg(target_os = "linux")]
+const STAT_STIME_IDX: usize = 12;
 const SUSTAIN_POLL_STEP: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const WAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const CPU_TICKS_PER_SEC: f64 = 100.0;
+const MIN_CPU_WINDOW_S: f64 = 0.05;
+/// Client CPU utilisation at which the generating side is saturated.
+pub const SATURATION_CPU_UTIL: f64 = 0.90;
 
 /// Configuration for remote multi-host PG v3 idle benchmarks.
 #[derive(Debug, Clone)]
@@ -117,6 +129,16 @@ pub struct RemoteRoundOut {
   pub rss_peak_byte: Option<usize>,
   /// Client RSS after closing all connections.
   pub rss_after_byte: Option<usize>,
+  /// Peak client RSS per established connection in bytes.
+  pub rss_peak_byte_per_conn: Option<f64>,
+  /// Client RSS after closing per established connection in bytes.
+  pub rss_after_byte_per_conn: Option<f64>,
+  /// Connections whose connect or wake exceeded its timeout.
+  pub timeout_cnt: usize,
+  /// Generating-side CPU utilisation over the round.
+  pub cpu_util: f64,
+  /// Whether the generating side saturated before the peer did.
+  pub generator_saturated: bool,
   /// Total round wall duration.
   pub elapsed: Duration,
 }
@@ -163,6 +185,40 @@ fn ephemeral_port_span() -> usize {
     }
   }
   DEFAULT_EPHEMERAL_PORT_SPAN
+}
+
+#[cfg(target_os = "linux")]
+fn cpu_tick() -> Option<u64> {
+  let raw = fs::read_to_string(SELF_STAT_PATH).ok()?;
+  let (_, tail) = raw.rsplit_once(')')?;
+  let field_li: Vec<&str> = tail.split_whitespace().collect();
+  let utime = field_li.get(STAT_UTIME_IDX)?.parse::<u64>().ok()?;
+  let stime = field_li.get(STAT_STIME_IDX)?.parse::<u64>().ok()?;
+  Some(utime.saturating_add(stime))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cpu_tick() -> Option<u64> {
+  None
+}
+
+fn cpu_util_from_tick(begin: Option<u64>, end: Option<u64>, elapsed: Duration) -> f64 {
+  let elapsed_s = elapsed.as_secs_f64();
+  if elapsed_s < MIN_CPU_WINDOW_S {
+    return 0.0;
+  }
+  let Some((begin, end)) = begin.zip(end) else {
+    return 0.0;
+  };
+  let delta = end.saturating_sub(begin);
+  (delta as f64 / CPU_TICKS_PER_SEC) / elapsed_s
+}
+
+fn rss_per_conn(sample: Option<usize>, established_cnt: usize) -> Option<f64> {
+  if established_cnt == 0 {
+    return None;
+  }
+  sample.map(|byte| byte as f64 / established_cnt as f64)
 }
 
 /// Parses comma-separated `host:port` endpoints into deduplicated socket addresses.
@@ -476,17 +532,24 @@ async fn hold_sustain(sustain: Duration, rss_peak: &mut Option<usize>) {
 
 async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRoundOut> {
   let round_start = Instant::now();
+  let cpu_begin = cpu_tick();
   let mut connect_h = Hist::new()?;
   let mut wake_h = Hist::new()?;
   let mut stream_li = Vec::with_capacity(cfg.conn_cnt);
   let mut rss_peak_byte = rss_byte();
+  let mut timeout_cnt = 0_usize;
 
   for index in 0..cfg.conn_cnt {
     let addr = cfg.target_li[index % cfg.target_li.len()];
     let begin = Instant::now();
-    let stream = connect_and_auth(addr, cfg).await?;
-    connect_h.record_duration(begin.elapsed())?;
-    stream_li.push(stream);
+    match timeout(CONNECT_TIMEOUT, connect_and_auth(addr, cfg)).await {
+      Ok(Ok(stream)) => {
+        connect_h.record_duration(begin.elapsed())?;
+        stream_li.push(stream);
+      }
+      Ok(Err(err)) => return Err(err),
+      Err(_) => timeout_cnt += 1,
+    }
     if (index + 1).is_multiple_of(cfg.batch_size) {
       yield_now().await;
     }
@@ -501,19 +564,23 @@ async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRound
   let mut wake_err_cnt = 0_usize;
   for (index, mut stream) in stream_li.into_iter().enumerate() {
     let begin = Instant::now();
-    match wake_query(&mut stream).await {
-      Ok(()) => {
+    match timeout(WAKE_TIMEOUT, wake_query(&mut stream)).await {
+      Ok(Ok(())) => {
         wake_h.record_duration(begin.elapsed())?;
         wake_ok_cnt += 1;
         let _ = send_fe(&mut stream, &FeMessage::Terminate).await;
         let _ = stream.close().await;
       }
-      Err(err) => {
+      Ok(Err(err)) => {
         if is_drop_error(&err) {
           dropped_cnt += 1;
         } else {
           wake_err_cnt += 1;
         }
+        let _ = stream.close().await;
+      }
+      Err(_) => {
+        timeout_cnt += 1;
         let _ = stream.close().await;
       }
     }
@@ -524,6 +591,10 @@ async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRound
   update_peak(&mut rss_peak_byte, rss_byte());
   yield_now().await;
   let rss_after_byte = rss_byte();
+  let elapsed = round_start.elapsed();
+  let cpu_util = cpu_util_from_tick(cpu_begin, cpu_tick(), elapsed);
+  let rss_peak_byte_per_conn = rss_per_conn(rss_peak_byte, established_cnt);
+  let rss_after_byte_per_conn = rss_per_conn(rss_after_byte, established_cnt);
 
   Ok(RemoteRoundOut {
     round,
@@ -535,7 +606,12 @@ async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRound
     wake: wake_h.summary(),
     rss_peak_byte,
     rss_after_byte,
-    elapsed: round_start.elapsed(),
+    rss_peak_byte_per_conn,
+    rss_after_byte_per_conn,
+    timeout_cnt,
+    cpu_util,
+    generator_saturated: cpu_util >= SATURATION_CPU_UTIL,
+    elapsed,
   })
 }
 

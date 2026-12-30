@@ -676,11 +676,15 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
   let mut total_dropped = 0_usize;
   let mut total_wake_ok = 0_usize;
   let mut total_wake_err = 0_usize;
+  let mut total_timeout = 0_usize;
+  let mut saturated = false;
   for round in &out.round_li {
     min_established = min_established.min(round.established_cnt);
     total_dropped = total_dropped.saturating_add(round.dropped_cnt);
     total_wake_ok = total_wake_ok.saturating_add(round.wake_ok_cnt);
     total_wake_err = total_wake_err.saturating_add(round.wake_err_cnt);
+    total_timeout = total_timeout.saturating_add(round.timeout_cnt);
+    saturated |= round.generator_saturated;
   }
   if round_cnt == 0 {
     min_established = 0;
@@ -721,6 +725,20 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
     "conn",
     "wake err",
   );
+  push_metric(
+    report,
+    "remote_timeout_cnt",
+    total_timeout as f64,
+    "conn",
+    "timeout",
+  );
+  push_metric(
+    report,
+    "remote_generator_saturated",
+    f64::from(saturated),
+    "bool",
+    "cpu saturation",
+  );
   if let Some(last) = out.round_li.last() {
     push_lat_pair(
       report,
@@ -750,6 +768,27 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
       "B",
       "after",
     );
+    push_rss_metric(
+      report,
+      "remote_rss_peak_byte_per_conn",
+      last.rss_peak_byte_per_conn,
+      "B/conn",
+      "peak",
+    );
+    push_rss_metric(
+      report,
+      "remote_rss_after_byte_per_conn",
+      last.rss_after_byte_per_conn,
+      "B/conn",
+      "after",
+    );
+    push_metric(
+      report,
+      "remote_cpu_util",
+      last.cpu_util,
+      "core",
+      "generator CPU",
+    );
   }
   let expected_total_wake = cfg.conn_cnt.saturating_mul(round_cnt);
   report.check(
@@ -769,6 +808,19 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
     "remote_wake_all_ok",
     total_wake_err == 0 && total_wake_ok == expected_total_wake,
     format!("{total_wake_ok}/{expected_total_wake} ok, {total_wake_err} err"),
+  );
+  report.check(
+    "remote_zero_timeout",
+    total_timeout == 0,
+    format!("{total_timeout} timed out"),
+  );
+  report.check(
+    "remote_generator_not_saturated",
+    !saturated,
+    format!(
+      "saturated={saturated}, last cpu {:.4} core",
+      out.round_li.last().map_or(0.0, |round| round.cpu_util)
+    ),
   );
   Ok(out)
 }
