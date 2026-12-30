@@ -434,7 +434,7 @@ fn compose_files_share_conf_dir_contract_and_drop_legacy_template() {
   let valkey_proto = conf_body(&valkey_files, "valkey.nt");
   assert!(valkey_proto.contains("enabled: true"));
   assert!(valkey_proto.contains("plain_listen: 127.0.0.1:6379"));
-  assert!(valkey_proto.contains("inline_value_max_byte: 1024"));
+  assert!(!valkey_proto.contains("inline_value_max_byte"));
 
   let wait_ready = read_to_string(dir.join("wait_ready.sh")).expect("read wait_ready.sh");
   assert!(
