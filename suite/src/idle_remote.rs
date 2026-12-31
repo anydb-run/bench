@@ -7,6 +7,7 @@ use std::{
   env,
   io::ErrorKind,
   net::{SocketAddr, ToSocketAddrs},
+  rc::Rc,
   time::{Duration, Instant},
 };
 
@@ -17,7 +18,7 @@ use anydb_pg_proto::{
 use hio::{
   ErrorKind as HioErrorKind, RuntimeBuilder,
   buf::{ReadRentExt, WriteRentExt},
-  current_net_core,
+  current_net_core, spawn_local,
   tcp::TcpStream,
   time::{sleep, timeout},
   yield_now,
@@ -27,6 +28,7 @@ use crate::{
   error::{Error, Result},
   hist::{Hist, LatSummary},
   idle_pool::{DEFAULT_CONNECT_BATCH, DEFAULT_EPHEMERAL_PORT_SPAN, rss_byte},
+  proc_util::progress,
   tpcc::config::{DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER},
 };
 
@@ -115,6 +117,8 @@ pub struct RemoteRoundOut {
   pub round: u32,
   /// Connections that completed PG startup and authentication.
   pub established_cnt: usize,
+  /// Connections that failed to connect or authenticate before timeout.
+  pub connect_err_cnt: usize,
   /// Connections lost before or during wake verification.
   pub dropped_cnt: usize,
   /// Connections that answered `SELECT 1` with `ReadyForQuery`.
@@ -530,31 +534,140 @@ async fn hold_sustain(sustain: Duration, rss_peak: &mut Option<usize>) {
   }
 }
 
+enum ConnectOutcome {
+  Connected(TcpStream, Duration),
+  Err(String),
+  Timeout,
+}
+
+enum WakeOutcome {
+  Ok(Duration),
+  Dropped,
+  Err,
+  Timeout,
+}
+
+async fn connect_batch(
+  shared_cfg: &Rc<RemoteIdleCfg>,
+  start: usize,
+  end: usize,
+) -> Result<Vec<ConnectOutcome>> {
+  let target_cnt = shared_cfg.target_li.len();
+  let mut handle_li = Vec::with_capacity(end.saturating_sub(start));
+  for index in start..end {
+    let addr = shared_cfg.target_li[index % target_cnt];
+    let cfg = Rc::clone(shared_cfg);
+    handle_li.push(spawn_local(async move {
+      let begin = Instant::now();
+      match timeout(CONNECT_TIMEOUT, connect_and_auth(addr, &cfg)).await {
+        Ok(Ok(stream)) => ConnectOutcome::Connected(stream, begin.elapsed()),
+        Ok(Err(err)) => ConnectOutcome::Err(err.to_string()),
+        Err(_) => ConnectOutcome::Timeout,
+      }
+    }));
+  }
+  let mut out = Vec::with_capacity(handle_li.len());
+  for handle in handle_li {
+    out.push(
+      handle
+        .await
+        .map_err(|err| Error::Idle(format!("connect task join: {err}")))?,
+    );
+  }
+  Ok(out)
+}
+
+async fn wake_and_close(mut stream: TcpStream) -> WakeOutcome {
+  let begin = Instant::now();
+  let outcome = match timeout(WAKE_TIMEOUT, wake_query(&mut stream)).await {
+    Ok(Ok(())) => {
+      let elapsed = begin.elapsed();
+      let _ = send_fe(&mut stream, &FeMessage::Terminate).await;
+      WakeOutcome::Ok(elapsed)
+    }
+    Ok(Err(err)) => {
+      if is_drop_error(&err) {
+        WakeOutcome::Dropped
+      } else {
+        WakeOutcome::Err
+      }
+    }
+    Err(_) => WakeOutcome::Timeout,
+  };
+  let _ = stream.close().await;
+  outcome
+}
+
+async fn wake_batch(batch: Vec<TcpStream>) -> Result<Vec<WakeOutcome>> {
+  let mut handle_li = Vec::with_capacity(batch.len());
+  for stream in batch {
+    handle_li.push(spawn_local(wake_and_close(stream)));
+  }
+  let mut out = Vec::with_capacity(handle_li.len());
+  for handle in handle_li {
+    out.push(
+      handle
+        .await
+        .map_err(|err| Error::Idle(format!("wake task join: {err}")))?,
+    );
+  }
+  Ok(out)
+}
+
 async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRoundOut> {
   let round_start = Instant::now();
   let cpu_begin = cpu_tick();
+  let batch_size = cfg.batch_size;
+  let shared_cfg = Rc::new(cfg.clone());
   let mut connect_h = Hist::new()?;
   let mut wake_h = Hist::new()?;
   let mut stream_li = Vec::with_capacity(cfg.conn_cnt);
   let mut rss_peak_byte = rss_byte();
+  let mut connect_err_cnt = 0_usize;
+  let mut first_connect_err: Option<String> = None;
   let mut timeout_cnt = 0_usize;
 
-  for index in 0..cfg.conn_cnt {
-    let addr = cfg.target_li[index % cfg.target_li.len()];
-    let begin = Instant::now();
-    match timeout(CONNECT_TIMEOUT, connect_and_auth(addr, cfg)).await {
-      Ok(Ok(stream)) => {
-        connect_h.record_duration(begin.elapsed())?;
-        stream_li.push(stream);
+  let mut start = 0_usize;
+  while start < cfg.conn_cnt {
+    let end = start.saturating_add(batch_size).min(cfg.conn_cnt);
+    for outcome in connect_batch(&shared_cfg, start, end).await? {
+      match outcome {
+        ConnectOutcome::Connected(stream, elapsed) => {
+          connect_h.record_duration(elapsed)?;
+          stream_li.push(stream);
+        }
+        ConnectOutcome::Err(msg) => {
+          connect_err_cnt += 1;
+          if first_connect_err.is_none() {
+            first_connect_err = Some(msg);
+          }
+        }
+        ConnectOutcome::Timeout => timeout_cnt += 1,
       }
-      Ok(Err(err)) => return Err(err),
-      Err(_) => timeout_cnt += 1,
     }
-    if (index + 1).is_multiple_of(cfg.batch_size) {
-      yield_now().await;
-    }
+    start = end;
+    yield_now().await;
   }
   let established_cnt = stream_li.len();
+  if established_cnt == 0 {
+    let detail = first_connect_err.unwrap_or_else(|| String::from("all connects timed out"));
+    return Err(Error::Idle(format!(
+      "all {} remote connects failed (connect_err={connect_err_cnt}, timeout={timeout_cnt}): {detail}",
+      cfg.conn_cnt
+    )));
+  }
+  if connect_err_cnt > 0
+    && established_cnt > 0
+    && let Some(detail) = first_connect_err.as_deref()
+  {
+    progress(
+      Some("idle-remote"),
+      &format!(
+        "WARN round {round}: partial connect failure ({established_cnt}/{} established, connect_err={connect_err_cnt}, timeout={timeout_cnt}): {detail}",
+        cfg.conn_cnt
+      ),
+    );
+  }
   update_peak(&mut rss_peak_byte, rss_byte());
 
   hold_sustain(cfg.sustain, &mut rss_peak_byte).await;
@@ -562,31 +675,21 @@ async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRound
   let mut dropped_cnt = 0_usize;
   let mut wake_ok_cnt = 0_usize;
   let mut wake_err_cnt = 0_usize;
-  for (index, mut stream) in stream_li.into_iter().enumerate() {
-    let begin = Instant::now();
-    match timeout(WAKE_TIMEOUT, wake_query(&mut stream)).await {
-      Ok(Ok(())) => {
-        wake_h.record_duration(begin.elapsed())?;
-        wake_ok_cnt += 1;
-        let _ = send_fe(&mut stream, &FeMessage::Terminate).await;
-        let _ = stream.close().await;
-      }
-      Ok(Err(err)) => {
-        if is_drop_error(&err) {
-          dropped_cnt += 1;
-        } else {
-          wake_err_cnt += 1;
+  while !stream_li.is_empty() {
+    let take_cnt = stream_li.len().min(batch_size);
+    let batch = stream_li.split_off(stream_li.len() - take_cnt);
+    for outcome in wake_batch(batch).await? {
+      match outcome {
+        WakeOutcome::Ok(elapsed) => {
+          wake_h.record_duration(elapsed)?;
+          wake_ok_cnt += 1;
         }
-        let _ = stream.close().await;
-      }
-      Err(_) => {
-        timeout_cnt += 1;
-        let _ = stream.close().await;
+        WakeOutcome::Dropped => dropped_cnt += 1,
+        WakeOutcome::Err => wake_err_cnt += 1,
+        WakeOutcome::Timeout => timeout_cnt += 1,
       }
     }
-    if (index + 1).is_multiple_of(cfg.batch_size) {
-      yield_now().await;
-    }
+    yield_now().await;
   }
   update_peak(&mut rss_peak_byte, rss_byte());
   yield_now().await;
@@ -599,6 +702,7 @@ async fn run_remote_round(cfg: &RemoteIdleCfg, round: u32) -> Result<RemoteRound
   Ok(RemoteRoundOut {
     round,
     established_cnt,
+    connect_err_cnt,
     dropped_cnt,
     wake_ok_cnt,
     wake_err_cnt,

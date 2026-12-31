@@ -38,7 +38,7 @@ use crate::{
     },
     tier_amp::{
       PayloadPattern, PlacementTier, S3RunOpt, ServerWriteAmpDelta, TierAmpSample,
-      estimate_group_write_bytes, fetch_server_metrics, run_pattern_contrast,
+      fetch_server_metrics, run_pattern_contrast,
     },
   },
 };
@@ -61,6 +61,23 @@ pub(super) struct RoundTarget {
   pub(super) pattern: PayloadPattern,
   /// Key prefix separating standard (`obj`) and pattern-contrast (`rep`) keys.
   pub(super) prefix: &'static str,
+}
+
+/// Exact client logical write totals emitted during a seeding or measurement span.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct WriteTotals {
+  /// Successful uploaded payload bytes.
+  pub(super) bytes: u64,
+  /// Successful uploaded object operations.
+  pub(super) ops: u64,
+}
+
+impl WriteTotals {
+  /// Accumulates `other` into `self`.
+  pub(super) fn add(&mut self, other: Self) {
+    self.bytes = self.bytes.saturating_add(other.bytes);
+    self.ops = self.ops.saturating_add(other.ops);
+  }
 }
 
 /// Runs the benchmark on a fresh single-core runtime.
@@ -115,41 +132,31 @@ pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3Be
     )));
   }
   let before_seed = snapshot();
-  let mut seeded_obj_cnt = seed_objects(config, &bucket).await?;
+  let (mut seeded_obj_cnt, mut total_writes) = seed_objects(config, &bucket).await?;
   let after_seed = snapshot();
   let seed_rss_delta_byte = checked_rss_delta(&before_seed, &after_seed);
   let rss_byte_per_obj = rss_byte_per_obj(seed_rss_delta_byte, seeded_obj_cnt);
   let (ryow_passed, ryow_checked_cnt, ryow_detail) = ryow_check(config, &bucket).await?;
-  let (group_li, mut tier_amp_li) = measure_matrix_with_opt(config, &bucket, opt).await?;
+  let (group_li, mut tier_amp_li, matrix_writes) =
+    measure_matrix_with_opt(config, &bucket, opt).await?;
+  total_writes.add(matrix_writes);
   if opt.compare_64k_patterns
     && let Some(idx) = config.size_pos(PATTERN_CONTRAST_BYTE)
   {
-    let (extra_seeded, extra_tier_li) = run_pattern_contrast(config, &bucket, opt, idx).await?;
+    let (extra_seeded, extra_tier_li, contrast_writes) =
+      run_pattern_contrast(config, &bucket, opt, idx).await?;
     seeded_obj_cnt += extra_seeded;
+    total_writes.add(contrast_writes);
     tier_amp_li.extend(extra_tier_li);
   }
   let server_write_amp = match (opt.admin_port, run_before) {
     (Some(port), Some(ref pre)) => {
       let post = fetch_server_metrics(&config.host, port).await?;
-      let mut write_bytes = config.estimated_total_bytes().min(u128::from(u64::MAX)) as u64;
-      let mut write_ops = seeded_obj_cnt as u64;
-      for entry in &tier_amp_li {
-        let (gb, gops) = estimate_group_write_bytes(&entry.summary);
-        write_bytes = write_bytes.saturating_add(gb);
-        write_ops = write_ops.saturating_add(gops);
-      }
-      if tier_amp_li.is_empty() {
-        for g in &group_li {
-          let (gb, gops) = estimate_group_write_bytes(g);
-          write_bytes = write_bytes.saturating_add(gb);
-          write_ops = write_ops.saturating_add(gops);
-        }
-      }
       Some(ServerWriteAmpDelta::from_samples(
         pre,
         &post,
-        write_bytes,
-        write_ops,
+        total_writes.bytes,
+        total_writes.ops,
       ))
     }
     _ => None,
@@ -224,7 +231,7 @@ fn pre_read_worker_cnt(config: &S3BenchConfig) -> usize {
 }
 
 /// Seeds every deterministic object of the configuration.
-async fn seed_objects(config: &S3BenchConfig, bucket: &str) -> Result<usize> {
+async fn seed_objects(config: &S3BenchConfig, bucket: &str) -> Result<(usize, WriteTotals)> {
   let workers = seed_worker_cnt(config);
   let mut handle_li = Vec::with_capacity(workers);
   for worker_idx in 0..workers {
@@ -235,9 +242,11 @@ async fn seed_objects(config: &S3BenchConfig, bucket: &str) -> Result<usize> {
     }));
   }
   let mut seeded = 0_usize;
+  let mut writes = WriteTotals::default();
   for handle in handle_li {
-    let count = handle.await.map_err(join_err)??;
+    let (count, worker_writes) = handle.await.map_err(join_err)??;
     seeded += count;
+    writes.add(worker_writes);
   }
   if seeded != config.obj_cnt as usize {
     return Err(Error::Wire(format!(
@@ -245,7 +254,7 @@ async fn seed_objects(config: &S3BenchConfig, bucket: &str) -> Result<usize> {
       config.obj_cnt
     )));
   }
-  Ok(seeded)
+  Ok((seeded, writes))
 }
 
 /// Seeds the objects assigned to one worker.
@@ -254,9 +263,10 @@ async fn seed_worker(
   bucket: &str,
   worker_idx: usize,
   workers: usize,
-) -> Result<usize> {
+) -> Result<(usize, WriteTotals)> {
   let mut client = client_of(config, bucket)?;
   let mut seeded = 0_usize;
+  let mut writes = WriteTotals::default();
   let mut index = worker_idx as u64;
   while index < config.obj_cnt {
     let key = config.key_of(index);
@@ -272,9 +282,11 @@ async fn seed_worker(
       )));
     }
     seeded += 1;
+    writes.bytes = writes.bytes.saturating_add(record.bytes);
+    writes.ops = writes.ops.saturating_add(1);
     index += workers as u64;
   }
-  Ok(seeded)
+  Ok((seeded, writes))
 }
 
 /// Re-reads one object of every size class after seeding.
@@ -313,10 +325,11 @@ async fn measure_matrix_with_opt(
   config: &S3BenchConfig,
   bucket: &str,
   opt: &S3RunOpt,
-) -> Result<(Vec<GroupSummary>, Vec<TierAmpSample>)> {
+) -> Result<(Vec<GroupSummary>, Vec<TierAmpSample>, WriteTotals)> {
   let collect_tier = opt.admin_port.is_some() || opt.compare_64k_patterns;
   let mut out = Vec::with_capacity(config.group_cnt());
   let mut tier_li = Vec::new();
+  let mut matrix_writes = WriteTotals::default();
   for (size_idx, &size_byte) in config.size_li.iter().enumerate() {
     for &dist in &config.dist_li {
       for &mix in &config.mix_li {
@@ -331,14 +344,17 @@ async fn measure_matrix_with_opt(
             mix,
             concurrency,
           };
-          let summary = measure_group(config, bucket, &key, size_idx).await?;
+          let (summary, group_writes) = measure_group(config, bucket, &key, size_idx).await?;
+          matrix_writes.add(group_writes);
           if collect_tier {
             let server_amp = match (opt.admin_port, before) {
               (Some(port), Some(ref pre)) => {
                 let post = fetch_server_metrics(&config.host, port).await?;
-                let (write_b, write_ops) = estimate_group_write_bytes(&summary);
                 Some(ServerWriteAmpDelta::from_samples(
-                  pre, &post, write_b, write_ops,
+                  pre,
+                  &post,
+                  group_writes.bytes,
+                  group_writes.ops,
                 ))
               }
               _ => None,
@@ -355,7 +371,7 @@ async fn measure_matrix_with_opt(
       }
     }
   }
-  Ok((out, tier_li))
+  Ok((out, tier_li, matrix_writes))
 }
 
 /// Measures one group: cold round, warm pre-read, then the warm rounds.
@@ -364,23 +380,25 @@ async fn measure_group(
   bucket: &str,
   key: &GroupKey,
   size_idx: usize,
-) -> Result<GroupSummary> {
+) -> Result<(GroupSummary, WriteTotals)> {
   let target = RoundTarget {
     size_idx,
     pattern: PayloadPattern::Uniform,
     prefix: "obj",
   };
-  let cold = measure_round_with_pattern(config, bucket, key, RoundPhase::Cold, 0, target).await?;
+  let (cold, mut writes) =
+    measure_round_with_pattern(config, bucket, key, RoundPhase::Cold, 0, target).await?;
   pre_read_with_pattern(config, bucket, target).await?;
   let mut warm_li = Vec::with_capacity(config.round_cnt);
   let mut throughput_li = Vec::with_capacity(config.round_cnt);
   for round_idx in 0..config.round_cnt {
-    let sample =
+    let (sample, round_writes) =
       measure_round_with_pattern(config, bucket, key, RoundPhase::Warm, round_idx, target).await?;
+    writes.add(round_writes);
     throughput_li.push(sample.throughput_byte_s);
     warm_li.push(sample);
   }
-  Ok(summarize_group(*key, cold, warm_li, throughput_li))
+  Ok((summarize_group(*key, cold, warm_li, throughput_li), writes))
 }
 
 /// Aggregates cold and warm round samples into one [`GroupSummary`].
@@ -418,8 +436,61 @@ pub(super) fn summarize_group(
   }
 }
 
-/// Builds the representative warm sample of a group.
+/// Selects the representative warm round of a group without mixing round scopes.
+///
+/// When every warm round is valid and error-free, returns the median-throughput
+/// round verbatim so `op_cnt`, `byte_cnt`, `elapsed_s`, throughput, and
+/// percentiles come from the same measurement window. If any round failed or
+/// saturated, preserves the worst failing round verbatim instead of hiding it.
 fn median_sample(round_li: &[RoundSample]) -> RoundSample {
+  let Some(first) = round_li.first() else {
+    return RoundSample {
+      phase: RoundPhase::Warm,
+      round_idx: 0,
+      op_cnt: 0,
+      err_cnt: 0,
+      socket_error_cnt: 0,
+      byte_cnt: 0,
+      elapsed_s: 0.0,
+      p50_us: 0.0,
+      p95_us: 0.0,
+      p99_us: 0.0,
+      first_byte_p50_us: 0.0,
+      first_byte_p99_us: 0.0,
+      throughput_byte_s: 0.0,
+      saturation: SaturationCheck {
+        cpu_util: 0.0,
+        socket_error_cnt: 0,
+        valid: false,
+      },
+      bottleneck: BottleneckKind::Unclassified,
+      resource: ResourceDelta::default(),
+    };
+  };
+  let is_bad = |round: &RoundSample| {
+    !round.saturation.valid || round.err_cnt > 0 || round.socket_error_cnt > 0
+  };
+  if round_li.iter().any(is_bad) {
+    let mut worst = first;
+    for round in &round_li[1..] {
+      let cur_bad = is_bad(round);
+      let worst_bad = is_bad(worst);
+      let cur_errs = round.err_cnt.saturating_add(round.socket_error_cnt);
+      let worst_errs = worst.err_cnt.saturating_add(worst.socket_error_cnt);
+      let worse = (cur_bad && !worst_bad)
+        || (cur_bad == worst_bad
+          && (cur_errs > worst_errs
+            || (cur_errs == worst_errs
+              && round
+                .throughput_byte_s
+                .total_cmp(&worst.throughput_byte_s)
+                .is_lt())));
+      if worse {
+        worst = round;
+      }
+    }
+    return worst.clone();
+  }
   let mut sorted_idx: Vec<usize> = (0..round_li.len()).collect();
   sorted_idx.sort_by(|lhs, rhs| {
     round_li[*lhs]
@@ -427,27 +498,7 @@ fn median_sample(round_li: &[RoundSample]) -> RoundSample {
       .total_cmp(&round_li[*rhs].throughput_byte_s)
   });
   let mid = sorted_idx[sorted_idx.len() / 2];
-  let mut out = round_li[mid].clone();
-  out.round_idx = 0;
-  out.op_cnt = round_li.iter().map(|round| round.op_cnt).sum();
-  out.err_cnt = round_li.iter().map(|round| round.err_cnt).sum();
-  out.socket_error_cnt = round_li.iter().map(|round| round.socket_error_cnt).sum();
-  out.byte_cnt = round_li.iter().map(|round| round.byte_cnt).sum();
-  out.elapsed_s = round_li
-    .iter()
-    .map(|round| round.elapsed_s)
-    .sum::<f64>()
-    .max(1.0e-9);
-  out.saturation.socket_error_cnt = out.socket_error_cnt;
-  out.saturation.valid = round_li.iter().all(|round| round.saturation.valid);
-  if !out.saturation.valid {
-    out.bottleneck = if round_li.iter().any(|round| round.saturation.saturated()) {
-      BottleneckKind::ClientSaturated
-    } else {
-      BottleneckKind::Unclassified
-    };
-  }
-  out
+  round_li[mid].clone()
 }
 
 /// Reads every object of one size class once before the warm rounds.
@@ -509,7 +560,7 @@ pub(super) async fn measure_round_with_pattern(
   phase: RoundPhase,
   round_idx: usize,
   target: RoundTarget,
-) -> Result<RoundSample> {
+) -> Result<(RoundSample, WriteTotals)> {
   let before = snapshot();
   let heap_base = begin_peak();
   let start = Instant::now();
@@ -528,6 +579,7 @@ pub(super) async fn measure_round_with_pattern(
   let mut byte_cnt = 0_u64;
   let mut err_cnt = 0_u64;
   let mut socket_error_cnt = 0_u64;
+  let mut write_totals = WriteTotals::default();
   let mut total_hist = Hist::new()?;
   let mut first_hist = Hist::new()?;
   for handle in handle_li {
@@ -535,8 +587,14 @@ pub(super) async fn measure_round_with_pattern(
     socket_error_cnt += worker.socket_error_cnt;
     for record in &worker.op_li {
       op_cnt += 1;
-      byte_cnt += record.bytes;
-      if !is_success(record.status) || record.cancelled || !record.digest_ok {
+      let ok = is_success(record.status) && !record.cancelled && record.digest_ok;
+      if ok {
+        byte_cnt += record.bytes;
+        if is_write_op(record.op) {
+          write_totals.bytes = write_totals.bytes.saturating_add(record.bytes);
+          write_totals.ops = write_totals.ops.saturating_add(1);
+        }
+      } else {
         err_cnt += 1;
       }
       total_hist.record_ns(record.last_byte_ns.max(1))?;
@@ -551,7 +609,7 @@ pub(super) async fn measure_round_with_pattern(
   let bottleneck = classify_bottleneck(&saturation, &resource);
   let total = total_hist.summary();
   let first = first_hist.summary();
-  Ok(RoundSample {
+  let sample = RoundSample {
     phase,
     round_idx,
     op_cnt,
@@ -568,7 +626,13 @@ pub(super) async fn measure_round_with_pattern(
     saturation,
     bottleneck,
     resource,
-  })
+  };
+  Ok((sample, write_totals))
+}
+
+/// Whether `op` is a client write request whose payload adds logical object bytes.
+fn is_write_op(op: &str) -> bool {
+  op == "put_stream" || op == "put_buffered"
 }
 
 /// Operations one worker completed in a round.
@@ -621,7 +685,8 @@ async fn run_worker(
       Err(_) => out.socket_error_cnt += 1,
     }
     seq += 1;
-    if Instant::now() >= deadline && out.op_li.len() >= MIN_OP_PER_WORKER {
+    let attempt_cnt = (out.op_li.len() as u64).saturating_add(out.socket_error_cnt);
+    if Instant::now() >= deadline && attempt_cnt >= MIN_OP_PER_WORKER as u64 {
       break;
     }
   }

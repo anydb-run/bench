@@ -22,7 +22,7 @@ Options:
       --json                 Print JSON instead of Markdown
       --out <base>           Output path base for <base>-s3.json and <base>-s3.md
       --host <host>          S3 endpoint host (default 127.0.0.1)
-      --port <port>          S3 endpoint port (default 9000)
+      --port <port>          S3 endpoint port (default 9010)
       --admin-port <port>    Optional anydb-srv admin port for /metrics write-amp capture
       --compare-64k-patterns Enable 64 KiB repeated vs uniform contrast alongside size matrix
       --region <name>        SigV4 signing region (default us-east-1)
@@ -62,22 +62,87 @@ pub(super) struct Cli {
   pub(super) opt: S3RunOpt,
 }
 
-/// Parses the command line.
+/// Parses the command line sequentially so option values are never treated as flags.
 pub(super) fn parse_cli() -> Result<CliAction, String> {
   let raw_li: Vec<String> = env::args().skip(1).collect();
-  if raw_li.iter().any(|arg| arg == "-h" || arg == "--help") {
+  let mut help = false;
+  let mut smoke = false;
+  let mut small_1m = false;
+  let mut tier_boundary = false;
+  let mut compare_64k_patterns = false;
+  let mut json = false;
+  let mut no_cancel = false;
+  let mut no_cleanup = false;
+  let mut out = String::from(DEFAULT_OUT);
+  let mut build_profile = None;
+  let mut host = None;
+  let mut port = None;
+  let mut admin_port = None;
+  let mut region = None;
+  let mut access_key = None;
+  let mut secret_key = None;
+  let mut bucket = None;
+  let mut obj_cnt = None;
+  let mut concurrency_li = None;
+  let mut size_li = None;
+  let mut round_cnt = None;
+  let mut round_secs = None;
+  let mut stream_window_bytes = None;
+
+  let mut idx = 0;
+  while idx < raw_li.len() {
+    let arg = raw_li[idx].as_str();
+    match arg {
+      "-h" | "--help" => {
+        help = true;
+        break;
+      }
+      "--smoke" => smoke = true,
+      "--small-1m" => small_1m = true,
+      "--tier-boundary" => tier_boundary = true,
+      "--compare-64k-patterns" => compare_64k_patterns = true,
+      "--json" => json = true,
+      "--no-cancel" => no_cancel = true,
+      "--no-cleanup" => no_cleanup = true,
+      "--out" => out = take_value(&raw_li, &mut idx, arg)?,
+      "--host" => host = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--port" => port = Some(parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?),
+      "--admin-port" => {
+        admin_port = Some(parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?);
+      }
+      "--region" => region = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--access-key" => access_key = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--secret-key" => secret_key = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--bucket" => bucket = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--objects" => obj_cnt = Some(parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?),
+      "--concurrency" => {
+        concurrency_li = Some(parse_csv(&take_value(&raw_li, &mut idx, arg)?, arg)?);
+      }
+      "--sizes" => {
+        size_li = Some(parse_csv(&take_value(&raw_li, &mut idx, arg)?, arg)?);
+      }
+      "--rounds" => round_cnt = Some(parse_usize(&take_value(&raw_li, &mut idx, arg)?, arg)?),
+      "--round-secs" => {
+        round_secs = Some(parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?);
+      }
+      "--window-bytes" => {
+        stream_window_bytes = Some(parse_usize(&take_value(&raw_li, &mut idx, arg)?, arg)?);
+      }
+      "--build-profile" => build_profile = Some(take_value(&raw_li, &mut idx, arg)?),
+      _ => return Err(format!("unknown argument: {arg}")),
+    }
+    idx += 1;
+  }
+  if help {
     return Ok(CliAction::Help);
   }
-  let smoke = raw_li.iter().any(|arg| arg == "--smoke");
-  let small_1m = raw_li.iter().any(|arg| arg == "--small-1m");
-  let tier_boundary = raw_li.iter().any(|arg| arg == "--tier-boundary");
   let mode_cnt = usize::from(smoke) + usize::from(small_1m) + usize::from(tier_boundary);
   if mode_cnt > 1 {
     return Err(String::from(
       "--smoke, --small-1m, and --tier-boundary are mutually exclusive",
     ));
   }
-  let config = if small_1m {
+  let mut config = if small_1m {
     S3BenchConfig::small_1m()
   } else if smoke {
     S3BenchConfig::smoke()
@@ -87,64 +152,62 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     S3BenchConfig::full()
   };
   let mut opt = S3RunOpt::for_config(&config);
-  if raw_li.iter().any(|arg| arg == "--compare-64k-patterns") {
+  if compare_64k_patterns {
     opt.compare_64k_patterns = true;
   }
-  let mut cli = Cli {
-    json: raw_li.iter().any(|arg| arg == "--json"),
-    out: String::from(DEFAULT_OUT),
-    build_profile: None,
+  if let Some(port) = admin_port {
+    opt.admin_port = Some(port);
+  }
+  if no_cancel {
+    config.cancel = false;
+  }
+  if no_cleanup {
+    config.cleanup = false;
+  }
+  if let Some(val) = host {
+    config.host = val;
+  }
+  if let Some(val) = port {
+    config.port = val;
+  }
+  if let Some(val) = region {
+    config.region = val;
+  }
+  if let Some(val) = access_key {
+    config.access_key = val;
+  }
+  if let Some(val) = secret_key {
+    config.secret_key = val;
+  }
+  if let Some(val) = bucket {
+    config.bucket = val;
+  }
+  if let Some(val) = obj_cnt {
+    config.obj_cnt = val;
+  }
+  if let Some(val) = concurrency_li {
+    config.concurrency_li = val;
+  }
+  if let Some(val) = size_li {
+    config.size_li = val;
+  }
+  if let Some(val) = round_cnt {
+    config.round_cnt = val;
+  }
+  if let Some(val) = round_secs {
+    config.round_secs = val;
+  }
+  if let Some(val) = stream_window_bytes {
+    config.stream_window_bytes = val;
+  }
+  config.validate().map_err(|err| err.to_string())?;
+  Ok(CliAction::Run(Box::new(Cli {
+    json,
+    out,
+    build_profile,
     config,
     opt,
-  };
-  if raw_li.iter().any(|arg| arg == "--no-cancel") {
-    cli.config.cancel = false;
-  }
-  if raw_li.iter().any(|arg| arg == "--no-cleanup") {
-    cli.config.cleanup = false;
-  }
-  let mut idx = 0;
-  while idx < raw_li.len() {
-    let arg = raw_li[idx].as_str();
-    match arg {
-      "--smoke"
-      | "--small-1m"
-      | "--tier-boundary"
-      | "--compare-64k-patterns"
-      | "--json"
-      | "--no-cancel"
-      | "--no-cleanup" => {}
-      "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
-      "--host" => cli.config.host = take_value(&raw_li, &mut idx, arg)?,
-      "--port" => cli.config.port = parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      "--admin-port" => {
-        cli.opt.admin_port = Some(parse_u16(&take_value(&raw_li, &mut idx, arg)?, arg)?);
-      }
-      "--region" => cli.config.region = take_value(&raw_li, &mut idx, arg)?,
-      "--access-key" => cli.config.access_key = take_value(&raw_li, &mut idx, arg)?,
-      "--secret-key" => cli.config.secret_key = take_value(&raw_li, &mut idx, arg)?,
-      "--bucket" => cli.config.bucket = take_value(&raw_li, &mut idx, arg)?,
-      "--objects" => cli.config.obj_cnt = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      "--concurrency" => {
-        cli.config.concurrency_li = parse_csv(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--sizes" => {
-        cli.config.size_li = parse_csv(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--rounds" => cli.config.round_cnt = parse_usize(&take_value(&raw_li, &mut idx, arg)?, arg)?,
-      "--round-secs" => {
-        cli.config.round_secs = parse_u64(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--window-bytes" => {
-        cli.config.stream_window_bytes = parse_usize(&take_value(&raw_li, &mut idx, arg)?, arg)?;
-      }
-      "--build-profile" => cli.build_profile = Some(take_value(&raw_li, &mut idx, arg)?),
-      _ => return Err(format!("unknown argument: {arg}")),
-    }
-    idx += 1;
-  }
-  cli.config.validate().map_err(|err| err.to_string())?;
-  Ok(CliAction::Run(Box::new(cli)))
+  })))
 }
 
 fn take_value(raw_li: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {

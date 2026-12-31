@@ -29,9 +29,6 @@ pub enum Error {
   /// Embedded engine failure.
   #[error("embed: {0}")]
   Embed(#[from] anydb_pg_engine::Error),
-  /// Runtime failure.
-  #[error("runtime: {0}")]
-  Runtime(#[from] anydb_runtime::Error),
   /// Catalog failure.
   #[error("catalog: {0}")]
   Catalog(#[from] anydb_catalog::Error),

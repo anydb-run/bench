@@ -124,6 +124,20 @@ impl Hist {
     self.inner.is_empty()
   }
 
+  /// Single quantile value in microseconds.
+  #[inline]
+  #[must_use]
+  pub fn quantile_us(&self, quantile: f64) -> f64 {
+    self.inner.value_at_quantile(quantile) as f64 / NS_PER_US as f64
+  }
+
+  /// 99.9th percentile latency in microseconds.
+  #[inline]
+  #[must_use]
+  pub fn p999_us(&self) -> f64 {
+    self.quantile_us(0.999)
+  }
+
   /// Percentile summary in microseconds.
   pub fn summary(&self) -> LatSummary {
     let us = |ns: u64| ns as f64 / NS_PER_US as f64;

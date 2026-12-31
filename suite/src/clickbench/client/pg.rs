@@ -263,7 +263,11 @@ impl PgClient {
   }
 
   /// Writes one tagged frontend frame.
-  fn write_frame(&mut self, tag: u8, body: &[u8]) -> Result<()> {
+  ///
+  /// # Errors
+  ///
+  /// Returns a wire or I/O error if the frame exceeds `i32::MAX` or writing fails.
+  pub fn write_frame(&mut self, tag: u8, body: &[u8]) -> Result<()> {
     let len =
       i32::try_from(body.len() + 4).map_err(|err| Error::Wire(format!("frame length: {err}")))?;
     self.stream.write_all(&[tag])?;
@@ -272,8 +276,32 @@ impl PgClient {
     Ok(())
   }
 
-  /// Reads one tagged backend frame.
-  fn read_frame(&mut self) -> Result<(u8, Vec<u8>)> {
+  /// Writes pre-framed frontend bytes directly to the transport.
+  ///
+  /// # Errors
+  ///
+  /// Returns an I/O error if writing to the socket fails.
+  pub fn write_raw(&mut self, raw: &[u8]) -> Result<()> {
+    self.stream.write_all(raw)?;
+    Ok(())
+  }
+
+  /// Flushes buffered frontend writes to the transport.
+  ///
+  /// # Errors
+  ///
+  /// Returns an I/O error if flushing fails.
+  pub fn flush(&mut self) -> Result<()> {
+    self.stream.flush()?;
+    Ok(())
+  }
+
+  /// Reads one tagged backend frame into `body`, reusing its buffer capacity.
+  ///
+  /// # Errors
+  ///
+  /// Returns a wire or I/O error for truncated or oversized frames.
+  pub fn read_frame_into(&mut self, body: &mut Vec<u8>) -> Result<u8> {
     let mut head = [0_u8; 5];
     self.stream.read_exact(&mut head)?;
     let len = i32::from_be_bytes([head[1], head[2], head[3], head[4]]);
@@ -282,16 +310,27 @@ impl PgClient {
         "invalid PostgreSQL frame length {len}"
       )));
     }
-    let len = usize::try_from(len).map_err(|err| Error::Wire(format!("frame length: {err}")))?;
-    if len - 4 > proto::MAX_FRAME_LEN {
+    let body_len =
+      usize::try_from(len - 4).map_err(|err| Error::Wire(format!("frame length: {err}")))?;
+    if body_len > proto::MAX_FRAME_LEN {
       return Err(Error::Wire(format!(
-        "PostgreSQL frame of {} bytes exceeds the limit",
-        len - 4
+        "PostgreSQL frame of {body_len} bytes exceeds the limit"
       )));
     }
-    let mut body = vec![0_u8; len - 4];
-    self.stream.read_exact(&mut body)?;
-    Ok((head[0], body))
+    body.resize(body_len, 0);
+    self.stream.read_exact(body)?;
+    Ok(head[0])
+  }
+
+  /// Reads one tagged backend frame.
+  ///
+  /// # Errors
+  ///
+  /// Returns a wire or I/O error for truncated or oversized frames.
+  pub fn read_frame(&mut self) -> Result<(u8, Vec<u8>)> {
+    let mut body = Vec::new();
+    let tag = self.read_frame_into(&mut body)?;
+    Ok((tag, body))
   }
 }
 

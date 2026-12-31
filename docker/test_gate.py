@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""Unit tests for the PF2_04 offline benchmark regression gate (gate.py)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+BENCH_DIR = Path(__file__).resolve().parent.parent
+BASELINE_DIR = BENCH_DIR / "baseline"
+GATE_PY = Path(__file__).resolve().parent / "gate.py"
+BENCH_SH = Path(__file__).resolve().parent / "bench.sh"
+THRESHOLDS_JSON = BASELINE_DIR / "thresholds.json"
+
+
+def run_gate(
+    *args: str,
+    expect_json: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], dict | None]:
+    cmd = [sys.executable, str(GATE_PY), *args]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    parsed = json.loads(proc.stdout) if expect_json else None
+    return proc, parsed
+
+
+def load_baseline(name: str) -> dict:
+    with open(BASELINE_DIR / name, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_json(directory: Path, name: str, data: object) -> str:
+    path = directory / name
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    return str(path)
+
+
+def make_tpcc_report() -> dict:
+    return {
+        "title": "go-tpc v1.0.12 TPC-C anydbd vs tidb-server",
+        "generated_unix_s": 1797660000,
+        "warehouse_li": [10],
+        "warmup_s": 30,
+        "run_s": 60,
+        "row_li": [
+            {
+                "warehouse_cnt": 10,
+                "thread_cnt": 8,
+                "tpmc_ratio": 1.2,
+                "new_order_p50_ratio": 0.9,
+                "new_order_p95_ratio": 0.9,
+                "new_order_p99_ratio": 0.9,
+                "payment_p50_ratio": 0.9,
+                "payment_p95_ratio": 0.9,
+                "payment_p99_ratio": 0.9,
+                "anydb": {
+                    "target": "anydbd",
+                    "warehouse_cnt": 10,
+                    "thread_cnt": 8,
+                    "tpmc": {"tpm_c": 1000.0, "tpm_total": 2200.0, "efficiency_pct": 95.0},
+                    "op_li": [
+                        {"op": "NEW_ORDER", "count": 500, "p50_ms": 10.0, "p95_ms": 20.0, "p99_ms": 30.0},
+                        {"op": "PAYMENT", "count": 500, "p50_ms": 5.0, "p95_ms": 10.0, "p99_ms": 15.0},
+                    ],
+                },
+                "tidb": {
+                    "target": "tidb-server",
+                    "warehouse_cnt": 10,
+                    "thread_cnt": 8,
+                    "tpmc": {"tpm_c": 833.3, "tpm_total": 1800.0, "efficiency_pct": 90.0},
+                    "op_li": [
+                        {"op": "NEW_ORDER", "count": 500, "p50_ms": 11.1, "p95_ms": 22.2, "p99_ms": 33.3},
+                        {"op": "PAYMENT", "count": 500, "p50_ms": 5.5, "p95_ms": 11.1, "p99_ms": 16.6},
+                    ],
+                },
+            }
+        ],
+        "check_li": [{"name": "measured_operation_count", "passed": True, "detail": "ok"}],
+    }
+
+
+def make_sysbench_report() -> dict:
+    return {
+        "title": "sysbench 1.0.20 anydbd vs tidb-server",
+        "generated_unix_s": 1797660000,
+        "table_cnt": 4,
+        "table_size": 100000,
+        "warmup_s": 10,
+        "run_s": 60,
+        "row_li": [
+            {
+                "workload": "oltp_read_write",
+                "thread_cnt": 16,
+                "txn_ratio": 1.1,
+                "query_ratio": 1.1,
+                "p50_ratio": 0.9,
+                "p95_ratio": 0.9,
+                "p99_ratio": 0.9,
+                "anydb": {
+                    "target": "anydbd",
+                    "workload": "oltp_read_write",
+                    "thread_cnt": 16,
+                    "txn_per_s": 2000.0,
+                    "query_per_s": 40000.0,
+                    "p50_ms": 4.0,
+                    "p95_ms": 8.0,
+                    "p99_ms": 12.0,
+                },
+                "tidb": {
+                    "target": "tidb-server",
+                    "workload": "oltp_read_write",
+                    "thread_cnt": 16,
+                    "txn_per_s": 1818.0,
+                    "query_per_s": 36360.0,
+                    "p50_ms": 4.4,
+                    "p95_ms": 8.9,
+                    "p99_ms": 13.3,
+                },
+            }
+        ],
+        "check_li": [{"name": "measured_event_count", "passed": True, "detail": "ok"}],
+    }
+
+
+def make_s3_report() -> dict:
+    return {
+        "title": "anydb s3 mixed-object benchmark",
+        "mode": "smoke",
+        "live": True,
+        "generated_unix_s": 1797660000,
+        "bucket": "bench-smoke",
+        "obj_cnt": 64,
+        "seeded_obj_cnt": 64,
+        "round_cnt": 3,
+        "round_secs": 5,
+        "stream_window_bytes": 1048576,
+        "expected_group_cnt": 1,
+        "group_li": [
+            {
+                "size_byte": 65536,
+                "dist": "uniform",
+                "mix": "read",
+                "concurrency": 4,
+                "median_throughput_byte_s": 100000000.0,
+                "phase_warm": {
+                    "throughput_byte_s": 100000000.0,
+                    "p50_us": 400.0,
+                    "p95_us": 700.0,
+                    "p99_us": 900.0,
+                    "first_byte_p99_us": 500.0,
+                },
+            }
+        ],
+        "checks": [{"name": "s3_ryow_readable", "passed": True, "detail": "ok"}],
+    }
+
+
+def make_idle_bench_report(
+    slot_meta: float = 96.0,
+    meta_per_conn: float = 96.0,
+    wake_p99: float = 500.0,
+    remote_wake_p99: float | None = None,
+) -> dict:
+    rows = [
+        {"dimension": "idle", "metric": "tier1_slot_meta_byte", "value": slot_meta, "unit": "B", "note": "slot"},
+        {"dimension": "idle", "metric": "meta_byte_per_conn", "value": meta_per_conn, "unit": "B/conn", "note": "meta"},
+        {"dimension": "idle", "metric": "wake_p50", "value": 100.0, "unit": "us", "note": "wake"},
+        {"dimension": "idle", "metric": "wake_p99", "value": wake_p99, "unit": "us", "note": ""},
+    ]
+    if remote_wake_p99 is not None:
+        rows.append(
+            {"dimension": "idle", "metric": "remote_wake_p99", "value": remote_wake_p99, "unit": "us", "note": "remote"}
+        )
+    return {
+        "title": "anydb idle-1m benchmark",
+        "mode": "full",
+        "live": True,
+        "generated_unix_s": 1797660000,
+        "row_li": rows,
+        "ablation_li": [],
+        "check_li": [{"name": "idle_slot_meta_budget", "passed": True, "detail": "ok"}],
+    }
+
+
+class TestGate(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_real_baselines_self_compare(self) -> None:
+        names = [
+            "ycsb-8core.json",
+            "analytic-pg-tpch-08c2b.json",
+            "analytic-pg-clickbench.json",
+            "valkey-meter-on.json",
+        ]
+        for name in names:
+            with self.subTest(baseline=name):
+                p = str(BASELINE_DIR / name)
+                proc, out = run_gate("--baseline", p, "--current", p, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertTrue(out["passed"])
+                self.assertEqual(out["exit_code"], 0)
+                self.assertEqual(out["summary"]["total_suites"], 1)
+
+        joined = ",".join(str(BASELINE_DIR / n) for n in names)
+        proc, out = run_gate("--baseline", joined, "--current", joined, "--json", expect_json=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        assert out is not None
+        self.assertEqual(out["summary"]["total_suites"], 4)
+
+    def test_throughput_drop_15pct_exits_1(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        cur = copy.deepcopy(base)
+        cur["row_li"][0]["anydb"]["ops"] *= 0.85
+        bp = write_json(self.tmp, "base.json", base)
+        cp = write_json(self.tmp, "cur.json", cur)
+        proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        assert out is not None
+        self.assertFalse(out["passed"])
+        self.assertGreaterEqual(out["summary"]["regressions"], 1)
+
+    def test_latency_rise_25pct_exits_1(self) -> None:
+        for name, mutate in [
+            ("ycsb-8core.json", lambda d: d["row_li"][0]["anydb"].__setitem__("p99_us", d["row_li"][0]["anydb"]["p99_us"] * 1.25)),
+            ("analytic-pg-tpch-08c2b.json", lambda d: d["row_li"][0].__setitem__("anydb_warm_ms", d["row_li"][0]["anydb_warm_ms"] * 1.25)),
+            ("analytic-pg-clickbench.json", lambda d: d["row_li"][0]["anydb"].__setitem__("warm_p50_us", d["row_li"][0]["anydb"]["warm_p50_us"] * 1.25)),
+            ("valkey-meter-on.json", lambda d: [r.__setitem__("p50_us", r["p50_us"] * 1.25) for r in d["raw_rep_li"] if r["scenario"] == "point_read"]),
+        ]:
+            with self.subTest(baseline=name):
+                base = load_baseline(name)
+                cur = copy.deepcopy(base)
+                mutate(cur)
+                bp = write_json(self.tmp, f"b-{name}", base)
+                cp = write_json(self.tmp, f"c-{name}", cur)
+                proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertGreaterEqual(out["summary"]["regressions"], 1)
+
+    def test_exact_threshold_boundary(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        # Throughput: exact 10.0% drop passes, 10.1% drop fails.
+        cur_eq = copy.deepcopy(base)
+        cur_eq["row_li"][0]["anydb"]["ops"] = base["row_li"][0]["anydb"]["ops"] * 0.90
+        cur_over = copy.deepcopy(base)
+        cur_over["row_li"][0]["anydb"]["ops"] = base["row_li"][0]["anydb"]["ops"] * 0.899
+
+        bp = write_json(self.tmp, "ycsb-b.json", base)
+        ep = write_json(self.tmp, "ycsb-eq.json", cur_eq)
+        op = write_json(self.tmp, "ycsb-over.json", cur_over)
+
+        proc_eq, _ = run_gate("--baseline", bp, "--current", ep)
+        self.assertEqual(proc_eq.returncode, 0, proc_eq.stdout + proc_eq.stderr)
+        proc_over, _ = run_gate("--baseline", bp, "--current", op)
+        self.assertEqual(proc_over.returncode, 1, proc_over.stdout + proc_over.stderr)
+
+        # Latency: exact 20.0% rise passes, 20.1% rise fails.
+        lat_eq = copy.deepcopy(base)
+        lat_eq["row_li"][0]["anydb"]["p99_us"] = base["row_li"][0]["anydb"]["p99_us"] * 1.20
+        lat_over = copy.deepcopy(base)
+        lat_over["row_li"][0]["anydb"]["p99_us"] = base["row_li"][0]["anydb"]["p99_us"] * 1.201
+
+        lep = write_json(self.tmp, "ycsb-leq.json", lat_eq)
+        lop = write_json(self.tmp, "ycsb-lover.json", lat_over)
+
+        proc_leq, _ = run_gate("--baseline", bp, "--current", lep)
+        self.assertEqual(proc_leq.returncode, 0, proc_leq.stdout + proc_leq.stderr)
+        proc_lover, _ = run_gate("--baseline", bp, "--current", lop)
+        self.assertEqual(proc_lover.returncode, 1, proc_lover.stdout + proc_lover.stderr)
+
+        # Geomean score_vs_tidb: exact 10.0% drop passes, 10.1% drop fails.
+        base_sc = copy.deepcopy(base)
+        base_sc["summary"] = {"score_vs_tidb": 2.0}
+        sc_eq = copy.deepcopy(base_sc)
+        sc_eq["summary"] = {"score_vs_tidb": 1.8}
+        sc_over = copy.deepcopy(base_sc)
+        sc_over["summary"] = {"score_vs_tidb": 2.0 * 0.899}
+
+        bsp = write_json(self.tmp, "ycsb-sb.json", base_sc)
+        sep = write_json(self.tmp, "ycsb-seq.json", sc_eq)
+        sop = write_json(self.tmp, "ycsb-sover.json", sc_over)
+
+        self.assertEqual(run_gate("--baseline", bsp, "--current", sep)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", bsp, "--current", sop)[0].returncode, 1)
+
+    def test_check_li_failure_exits_1(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        cur = copy.deepcopy(base)
+        cur["check_li"][0]["passed"] = False
+        bp = write_json(self.tmp, "b.json", base)
+        cp = write_json(self.tmp, "c.json", cur)
+        proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+        self.assertEqual(proc.returncode, 1)
+        assert out is not None
+        self.assertEqual(out["summary"]["failed_checks"], 1)
+
+    def test_scale_mismatch_exits_2(self) -> None:
+        cases = [
+            ("ycsb-8core.json", lambda d: d.__setitem__("record_cnt", d["record_cnt"] + 1)),
+            ("ycsb-8core.json", lambda d: d.__setitem__("op_cnt", d["op_cnt"] + 1)),
+            ("ycsb-8core.json", lambda d: d.__setitem__("warmup_s", d["warmup_s"] + 1)),
+            ("analytic-pg-tpch-08c2b.json", lambda d: d.__setitem__("scale_factor", d["scale_factor"] + 1)),
+            ("analytic-pg-clickbench.json", lambda d: d.__setitem__("row_cnt", d["row_cnt"] + 1)),
+            ("valkey-meter-on.json", lambda d: d["params"].__setitem__("ops", d["params"]["ops"] + 1)),
+        ]
+        for idx, (name, mutate) in enumerate(cases):
+            with self.subTest(case=idx, baseline=name):
+                base = load_baseline(name)
+                cur = copy.deepcopy(base)
+                mutate(cur)
+                bp = write_json(self.tmp, f"sb-{idx}.json", base)
+                cp = write_json(self.tmp, f"sc-{idx}.json", cur)
+                proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertGreaterEqual(out["summary"]["errors"], 1)
+
+    def test_missing_item_default_2_allow_missing_0(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        cur = copy.deepcopy(base)
+        cur["row_li"] = cur["row_li"][:-1]
+        bp = write_json(self.tmp, "b.json", base)
+        cp = write_json(self.tmp, "c.json", cur)
+
+        proc_strict, out_strict = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+        self.assertEqual(proc_strict.returncode, 2)
+        assert out_strict is not None
+        self.assertGreaterEqual(out_strict["summary"]["missing_items"], 1)
+
+        proc_allow, out_allow = run_gate(
+            "--baseline", bp, "--current", cp, "--allow-missing", "--json", expect_json=True
+        )
+        self.assertEqual(proc_allow.returncode, 0, proc_allow.stdout + proc_allow.stderr)
+        assert out_allow is not None
+        self.assertGreaterEqual(len(out_allow["warnings"]), 1)
+
+    def test_unknown_schema_and_invalid_json_exit_2(self) -> None:
+        unknown = write_json(self.tmp, "unknown.json", {"foo": "bar"})
+        proc, out = run_gate("--baseline", unknown, "--current", unknown, "--json", expect_json=True)
+        self.assertEqual(proc.returncode, 2)
+        assert out is not None
+        self.assertEqual(out["exit_code"], 2)
+
+        bad_path = self.tmp / "bad.json"
+        bad_path.write_text("{not json", encoding="utf-8")
+        proc_bad, _ = run_gate("--baseline", str(bad_path), "--current", str(bad_path))
+        self.assertEqual(proc_bad.returncode, 2)
+
+        proc_args, _ = run_gate("--baseline", unknown)
+        self.assertEqual(proc_args.returncode, 2)
+
+    def test_idle_hard_limits(self) -> None:
+        ok = make_idle_bench_report(slot_meta=112.0, meta_per_conn=112.0, wake_p99=1000.0, remote_wake_p99=1000.0)
+        ok_p = write_json(self.tmp, "idle-ok.json", ok)
+        proc_ok, _ = run_gate("--baseline", ok_p, "--current", ok_p)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+
+        for label, report in [
+            ("slot_over", make_idle_bench_report(slot_meta=113.0, remote_wake_p99=1000.0)),
+            ("meta_per_conn_over", make_idle_bench_report(meta_per_conn=112.1, remote_wake_p99=1000.0)),
+            ("wake_p99_over", make_idle_bench_report(wake_p99=1000.1, remote_wake_p99=1000.0)),
+            ("remote_wake_p99_over", make_idle_bench_report(remote_wake_p99=1200.0)),
+        ]:
+            with self.subTest(case=label):
+                bad_p = write_json(self.tmp, f"{label}.json", report)
+                proc, out = run_gate("--baseline", ok_p, "--current", bad_p, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertGreaterEqual(out["summary"]["failed_hard_limits"], 1)
+
+    def test_tpcc_sysbench_s3_valkey_smoke(self) -> None:
+        # TPC-C
+        tpcc_b = make_tpcc_report()
+        tpcc_c = copy.deepcopy(tpcc_b)
+        tpcc_c["row_li"][0]["anydb"]["tpmc"]["tpm_c"] = 800.0
+        tb = write_json(self.tmp, "tpcc-b.json", tpcc_b)
+        tc = write_json(self.tmp, "tpcc-c.json", tpcc_c)
+        self.assertEqual(run_gate("--baseline", tb, "--current", tb)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", tb, "--current", tc)[0].returncode, 1)
+
+        # sysbench
+        sys_b = make_sysbench_report()
+        sys_c = copy.deepcopy(sys_b)
+        sys_c["row_li"][0]["anydb"]["txn_per_s"] = 1600.0
+        sb = write_json(self.tmp, "sys-b.json", sys_b)
+        sc = write_json(self.tmp, "sys-c.json", sys_c)
+        self.assertEqual(run_gate("--baseline", sb, "--current", sb)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", sb, "--current", sc)[0].returncode, 1)
+
+        # S3
+        s3_b = make_s3_report()
+        s3_c = copy.deepcopy(s3_b)
+        s3_c["checks"][0]["passed"] = False
+        s3b = write_json(self.tmp, "s3-b.json", s3_b)
+        s3c = write_json(self.tmp, "s3-c.json", s3_c)
+        self.assertEqual(run_gate("--baseline", s3b, "--current", s3b)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", s3b, "--current", s3c)[0].returncode, 1)
+
+        # valkey_meter
+        vk_b = load_baseline("valkey-meter-on.json")
+        vk_c = copy.deepcopy(vk_b)
+        for rep in vk_c["raw_rep_li"]:
+            if rep["scenario"] == "point_read":
+                rep["requests_per_s"] *= 0.80
+        vkb = write_json(self.tmp, "vk-b.json", vk_b)
+        vkc = write_json(self.tmp, "vk-c.json", vk_c)
+        self.assertEqual(run_gate("--baseline", vkb, "--current", vkb)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", vkb, "--current", vkc)[0].returncode, 1)
+
+    def test_zero_and_non_finite_safe(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        cur = copy.deepcopy(base)
+        base["row_li"][0]["ops_ratio"] = 0.0
+        cur["row_li"][0]["anydb"]["ops"] = float("nan")
+        cur["row_li"][0]["anydb"]["p99_us"] = float("inf")
+        bp = write_json(self.tmp, "zero-b.json", base)
+        cp = write_json(self.tmp, "nan-c.json", cur)
+        proc, _ = run_gate(
+            "--baseline", bp, "--current", cp, "--thresholds", str(THRESHOLDS_JSON), "--allow-missing"
+        )
+        self.assertNotIn("ZeroDivisionError", proc.stderr)
+        self.assertNotIn("ValueError", proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_non_positive_latency_and_throughput_gated(self) -> None:
+        # Sub-10ms TPC-H rounding to 0.00s (0.0 ms) must not be silently skipped.
+        tpch_b = load_baseline("analytic-pg-tpch-08c2b.json")
+        for label, b_warm, c_warm in [
+            ("tpch_zero_base_regresses", 0.0, 50.0),
+            ("tpch_zero_both", 0.0, 0.0),
+            ("tpch_zero_cur", 50.0, 0.0),
+            ("tpch_negative_cur", 50.0, -1.0),
+        ]:
+            with self.subTest(case=label):
+                b = copy.deepcopy(tpch_b)
+                c = copy.deepcopy(tpch_b)
+                b["row_li"][0]["anydb_warm_ms"] = b_warm
+                c["row_li"][0]["anydb_warm_ms"] = c_warm
+                bp = write_json(self.tmp, f"{label}-b.json", b)
+                cp = write_json(self.tmp, f"{label}-c.json", c)
+                proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertEqual(out["suites"][0]["regressions"][0]["metric"], "warm_ms")
+                self.assertEqual(out["suites"][0]["regressions"][0]["reason"], "non_positive_latency")
+
+        # Real throughput <= 0 must be gated on both baseline and current.
+        ycsb_b = load_baseline("ycsb-8core.json")
+        for label, b_ops, c_ops in [
+            ("ycsb_zero_base", 0.0, 1000.0),
+            ("ycsb_zero_cur", 1000.0, 0.0),
+            ("ycsb_zero_both", 0.0, 0.0),
+        ]:
+            with self.subTest(case=label):
+                b = copy.deepcopy(ycsb_b)
+                c = copy.deepcopy(ycsb_b)
+                b["row_li"][0]["anydb"]["ops"] = b_ops
+                c["row_li"][0]["anydb"]["ops"] = c_ops
+                bp = write_json(self.tmp, f"{label}-b.json", b)
+                cp = write_json(self.tmp, f"{label}-c.json", c)
+                proc, out = run_gate("--baseline", bp, "--current", cp, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertEqual(out["suites"][0]["regressions"][0]["metric"], "ops")
+                self.assertEqual(out["suites"][0]["regressions"][0]["reason"], "non_positive_throughput")
+
+        # Explicit non-latency counts and percentage fluctuation at 0.0 remain valid,
+        # while a zero latency metric in bench_report is gated.
+        br_b = {
+            "title": "bench report zero check",
+            "mode": "smoke",
+            "live": True,
+            "row_li": [
+                {"dimension": "s3_object", "metric": "parked_cnt", "value": 0.0, "unit": "count", "note": ""},
+                {"dimension": "s3_object", "metric": "fluctuation_pct", "value": 0.0, "unit": "%", "note": ""},
+                {"dimension": "idle", "metric": "wake_p99", "value": 100.0, "unit": "us", "note": ""},
+            ],
+            "ablation_li": [],
+            "check_li": [],
+        }
+        br_c_ok = copy.deepcopy(br_b)
+        br_c_bad = copy.deepcopy(br_b)
+        br_c_bad["row_li"][2]["value"] = 0.0
+        br_bp = write_json(self.tmp, "br-b.json", br_b)
+        br_okp = write_json(self.tmp, "br-ok.json", br_c_ok)
+        br_badp = write_json(self.tmp, "br-bad.json", br_c_bad)
+        self.assertEqual(run_gate("--baseline", br_bp, "--current", br_okp)[0].returncode, 0)
+        proc_br, out_br = run_gate("--baseline", br_bp, "--current", br_badp, "--json", expect_json=True)
+        self.assertEqual(proc_br.returncode, 1, proc_br.stdout + proc_br.stderr)
+        assert out_br is not None
+        self.assertEqual(out_br["suites"][0]["regressions"][0]["reason"], "non_positive_latency")
+
+    def test_mail_schema_gate(self) -> None:
+        base = {
+            "title": "anydb mail smtp benchmark",
+            "mode": "smoke",
+            "live": True,
+            "msg_bytes": 4096,
+            "round_cnt": 3,
+            "round_secs": 5,
+            "expected_group_cnt": 2,
+            "group_li": [
+                {
+                    "role": "submit_465",
+                    "msg_bytes": 4096,
+                    "concurrency": 8,
+                    "qps": 1000.0,
+                    "throughput_byte_s": 4096000.0,
+                    "p50_us": 6500.0,
+                    "p95_us": 9800.0,
+                    "p99_us": 12000.0,
+                    "tls_p50_us": 1800.0,
+                    "tls_p95_us": 2600.0,
+                    "tls_p99_us": 3400.0,
+                    "queue_p50_us": 1200.0,
+                    "queue_p95_us": 2100.0,
+                    "queue_p99_us": 3000.0,
+                },
+                {
+                    "role": "inbound_25",
+                    "msg_bytes": 4096,
+                    "concurrency": 8,
+                    "qps": 1200.0,
+                    "throughput_byte_s": 4915200.0,
+                    "p50_us": 5000.0,
+                    "p95_us": 8000.0,
+                    "p99_us": 10000.0,
+                    "tls_p50_us": None,
+                    "tls_p95_us": None,
+                    "tls_p99_us": None,
+                    "queue_p50_us": 900.0,
+                    "queue_p95_us": 1600.0,
+                    "queue_p99_us": 2500.0,
+                },
+            ],
+            "check_li": [{"name": "mail_all_roles_reachable", "passed": True, "detail": "2/2 ok"}],
+        }
+        bp = write_json(self.tmp, "mail-b.json", base)
+        self.assertEqual(run_gate("--baseline", bp, "--current", bp)[0].returncode, 0)
+
+        drop_qps = copy.deepcopy(base)
+        drop_qps["group_li"][0]["qps"] = 850.0
+        dp = write_json(self.tmp, "mail-qps.json", drop_qps)
+        self.assertEqual(run_gate("--baseline", bp, "--current", dp)[0].returncode, 1)
+
+        rise_tls = copy.deepcopy(base)
+        rise_tls["group_li"][0]["tls_p99_us"] = 4500.0
+        tp = write_json(self.tmp, "mail-tls.json", rise_tls)
+        self.assertEqual(run_gate("--baseline", bp, "--current", tp)[0].returncode, 1)
+
+        bad_scale = copy.deepcopy(base)
+        bad_scale["msg_bytes"] = 8192
+        sp = write_json(self.tmp, "mail-scale.json", bad_scale)
+        self.assertEqual(run_gate("--baseline", bp, "--current", sp)[0].returncode, 2)
+
+    def test_point_in_schema_gate(self) -> None:
+        base = {
+            "benchmark": "point_in",
+            "endpoint": "127.0.0.1:5432",
+            "db": "postgres",
+            "rows": 10000,
+            "ops": 2000,
+            "warmup": 200,
+            "txn_mode": "autocommit",
+            "index_mode": "primary_key",
+            "results": [
+                {
+                    "in_size": 1,
+                    "ops": 2000,
+                    "warmup": 200,
+                    "rows_per_op": 1,
+                    "elapsed_s": 0.2,
+                    "qps": 10000.0,
+                    "mean_us": 90.0,
+                    "p50_us": 85.0,
+                    "p95_us": 120.0,
+                    "p99_us": 160.0,
+                    "p999_us": 220.0,
+                    "max_us": 400.0,
+                },
+                {
+                    "in_size": 16,
+                    "ops": 2000,
+                    "warmup": 200,
+                    "rows_per_op": 16,
+                    "elapsed_s": 0.25,
+                    "qps": 8000.0,
+                    "mean_us": 120.0,
+                    "p50_us": 110.0,
+                    "p95_us": 160.0,
+                    "p99_us": 200.0,
+                    "p999_us": 280.0,
+                    "max_us": 500.0,
+                },
+            ],
+        }
+        bp = write_json(self.tmp, "point_in-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "point_in")
+
+        # QPS drop > 10% triggers exit 1.
+        drop_qps = copy.deepcopy(base)
+        drop_qps["results"][0]["qps"] = 8500.0
+        qp = write_json(self.tmp, "point_in-qps.json", drop_qps)
+        proc_qps, out_qps = run_gate("--baseline", bp, "--current", qp, "--json", expect_json=True)
+        self.assertEqual(proc_qps.returncode, 1, proc_qps.stdout + proc_qps.stderr)
+        assert out_qps is not None
+        self.assertEqual(out_qps["suites"][0]["regressions"][0]["item"], "in-1")
+        self.assertEqual(out_qps["suites"][0]["regressions"][0]["metric"], "qps")
+
+        # Latency tail rise > 20% triggers exit 1.
+        for metric in ("mean_us", "p50_us", "p95_us", "p99_us", "p999_us", "max_us"):
+            with self.subTest(metric=metric):
+                rise_lat = copy.deepcopy(base)
+                rise_lat["results"][1][metric] = base["results"][1][metric] * 1.25
+                lp = write_json(self.tmp, f"point_in-{metric}.json", rise_lat)
+                proc_lat, out_lat = run_gate(
+                    "--baseline", bp, "--current", lp, "--json", expect_json=True
+                )
+                self.assertEqual(proc_lat.returncode, 1, proc_lat.stdout + proc_lat.stderr)
+                assert out_lat is not None
+                self.assertEqual(out_lat["suites"][0]["regressions"][0]["item"], "in-16")
+                self.assertEqual(out_lat["suites"][0]["regressions"][0]["metric"], metric)
+
+        # Scale mismatches trigger exit 2.
+        for field, bad_val in (
+            ("rows", 20000),
+            ("ops", 4000),
+            ("warmup", 400),
+            ("txn_mode", "explicit"),
+            ("index_mode", "unique_idx"),
+        ):
+            with self.subTest(scale_field=field):
+                bad_scale = copy.deepcopy(base)
+                bad_scale[field] = bad_val
+                sp = write_json(self.tmp, f"point_in-scale-{field}.json", bad_scale)
+                self.assertEqual(run_gate("--baseline", bp, "--current", sp)[0].returncode, 2)
+
+        # Missing in_size item exits 2 strictly, 0 with --allow-missing.
+        missing_item = copy.deepcopy(base)
+        missing_item["results"] = missing_item["results"][:1]
+        mp = write_json(self.tmp, "point_in-missing.json", missing_item)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mp)[0].returncode, 2)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
+        )
+
+    def test_p999_gating_across_suites(self) -> None:
+        # YCSB TOTAL p999_us regression exits 1.
+        ycsb_b = load_baseline("ycsb-8core.json")
+        ycsb_c = copy.deepcopy(ycsb_b)
+        for op in ycsb_c["row_li"][0]["anydb"]["op_li"]:
+            if op["op"] == "TOTAL":
+                op["p999_us"] *= 1.30
+        ybp = write_json(self.tmp, "ycsb-p999-b.json", ycsb_b)
+        ycp = write_json(self.tmp, "ycsb-p999-c.json", ycsb_c)
+        proc_y, out_y = run_gate("--baseline", ybp, "--current", ycp, "--json", expect_json=True)
+        self.assertEqual(proc_y.returncode, 1, proc_y.stdout + proc_y.stderr)
+        assert out_y is not None
+        self.assertEqual(out_y["suites"][0]["regressions"][0]["metric"], "p999_us")
+
+        # S3 warm p999_us and first_byte_p999_us regressions exit 1.
+        s3_b = make_s3_report()
+        s3_b["group_li"][0]["phase_warm"]["p999_us"] = 1200.0
+        s3_b["group_li"][0]["phase_warm"]["first_byte_p999_us"] = 700.0
+        s3_bp = write_json(self.tmp, "s3-p999-b.json", s3_b)
+        for field, expected_metric in [
+            ("p999_us", "warm_p999_us"),
+            ("first_byte_p999_us", "first_byte_p999_us"),
+        ]:
+            s3_c = copy.deepcopy(s3_b)
+            s3_c["group_li"][0]["phase_warm"][field] *= 1.30
+            s3_cp = write_json(self.tmp, f"s3-{field}.json", s3_c)
+            proc_s, out_s = run_gate("--baseline", s3_bp, "--current", s3_cp, "--json", expect_json=True)
+            self.assertEqual(proc_s.returncode, 1, proc_s.stdout + proc_s.stderr)
+            assert out_s is not None
+            self.assertEqual(out_s["suites"][0]["regressions"][0]["metric"], expected_metric)
+
+        # Mail p999_us / tls_p999_us / queue_p999_us regressions exit 1.
+        mail_b = {
+            "title": "anydb mail smtp benchmark",
+            "mode": "smoke",
+            "live": True,
+            "msg_bytes": 4096,
+            "round_cnt": 3,
+            "round_secs": 5,
+            "expected_group_cnt": 1,
+            "group_li": [
+                {
+                    "role": "submit_465",
+                    "msg_bytes": 4096,
+                    "concurrency": 8,
+                    "qps": 1000.0,
+                    "throughput_byte_s": 4096000.0,
+                    "p50_us": 6500.0,
+                    "p95_us": 9800.0,
+                    "p99_us": 12000.0,
+                    "p999_us": 15000.0,
+                    "tls_p50_us": 1800.0,
+                    "tls_p95_us": 2600.0,
+                    "tls_p99_us": 3400.0,
+                    "tls_p999_us": 4500.0,
+                    "queue_p50_us": 1200.0,
+                    "queue_p95_us": 2100.0,
+                    "queue_p99_us": 3000.0,
+                    "queue_p999_us": 4200.0,
+                }
+            ],
+            "check_li": [{"name": "mail_all_roles_reachable", "passed": True, "detail": "1/1 ok"}],
+        }
+        mail_bp = write_json(self.tmp, "mail-p999-b.json", mail_b)
+        for field in ("p999_us", "tls_p999_us", "queue_p999_us"):
+            mail_c = copy.deepcopy(mail_b)
+            mail_c["group_li"][0][field] *= 1.30
+            mail_cp = write_json(self.tmp, f"mail-{field}.json", mail_c)
+            proc_m, out_m = run_gate("--baseline", mail_bp, "--current", mail_cp, "--json", expect_json=True)
+            self.assertEqual(proc_m.returncode, 1, proc_m.stdout + proc_m.stderr)
+            assert out_m is not None
+            self.assertEqual(out_m["suites"][0]["regressions"][0]["metric"], field)
+
+        # TPC-C p999_ms regression exits 1.
+        tpcc_b = make_tpcc_report()
+        tpcc_b["row_li"][0]["anydb"]["op_li"][0]["p999_ms"] = 45.0
+        tpcc_c = copy.deepcopy(tpcc_b)
+        tpcc_c["row_li"][0]["anydb"]["op_li"][0]["p999_ms"] = 60.0
+        tpcc_bp = write_json(self.tmp, "tpcc-p999-b.json", tpcc_b)
+        tpcc_cp = write_json(self.tmp, "tpcc-p999-c.json", tpcc_c)
+        proc_t, out_t = run_gate("--baseline", tpcc_bp, "--current", tpcc_cp, "--json", expect_json=True)
+        self.assertEqual(proc_t.returncode, 1, proc_t.stdout + proc_t.stderr)
+        assert out_t is not None
+        self.assertEqual(out_t["suites"][0]["regressions"][0]["metric"], "NEW_ORDER.p999_ms")
+
+    def test_bench_sh_gate_forward(self) -> None:
+        p = str(BASELINE_DIR / "ycsb-8core.json")
+        proc = subprocess.run(
+            ["bash", str(BENCH_SH), "gate", "--baseline", p, "--current", p],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("gate: PASS", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

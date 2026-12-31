@@ -3,7 +3,7 @@
 //! ```text
 //! cargo run -p anydb_bench --bin s3 -- --smoke
 //! cargo run -p anydb_bench --bin s3 -- --out target/s3-report
-//! cargo run -p anydb_bench --bin s3 -- --host 127.0.0.1 --port 9000 --region us-east-1
+//! cargo run -p anydb_bench --bin s3 -- --host 127.0.0.1 --port 9010 --region us-east-1
 //! ```
 //!
 //! The runner creates an isolated bucket on the endpoint, seeds the

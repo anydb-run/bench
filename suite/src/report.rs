@@ -109,7 +109,8 @@ pub(crate) fn safe_ratio(numerator: f64, denominator: f64) -> f64 {
 }
 
 /// Encodes one finite float, keeping the document valid for a non-finite input.
-pub(crate) fn float_value(value: f64) -> Value {
+#[must_use]
+pub fn float_value(value: f64) -> Value {
   Value::new_f64(value).unwrap_or_else(Value::new_null)
 }
 

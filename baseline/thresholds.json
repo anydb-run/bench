@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "max_throughput_drop_pct": 10.0,
+    "max_latency_rise_pct": 20.0,
+    "max_score_drop_pct": 10.0,
+    "require_checks_pass": true,
+    "noise_floor": {
+      "latency_us": 5.0,
+      "latency_ms": 0.1,
+      "latency_ns": 0.0,
+      "throughput_ops": 0.0,
+      "throughput_byte_s": 0.0,
+      "throughput_tpmc": 0.0
+    }
+  },
+  "suites": {
+    "ycsb": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0
+      }
+    },
+    "tpch": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_ms": 0.1
+      }
+    },
+    "clickbench": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0
+      }
+    },
+    "tpcc": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_ms": 0.1
+      }
+    },
+    "sysbench": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_ms": 0.1
+      }
+    },
+    "bench_report": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0,
+        "latency_ms": 0.1
+      }
+    },
+    "s3": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0
+      }
+    },
+    "mail": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 10.0,
+        "throughput_ops": 0.0,
+        "throughput_byte_s": 0.0
+      }
+    },
+    "valkey_meter": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 0.2
+      }
+    },
+    "point_in": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0,
+        "throughput_ops": 0.0
+      }
+    }
+  },
+  "hard_limits": {
+    "idle": {
+      "tier1_slot_meta_byte": 112.0,
+      "meta_byte_per_conn": 112.0,
+      "wake_p99": 1000.0,
+      "remote_wake_p99": 1000.0
+    }
+  }
+}

@@ -37,6 +37,24 @@ name = "s3"
 bench = false
 test = false
 
+[[bin]]
+name = "mail_smtp"
+path = "src/bin/mail_smtp.rs"
+bench = false
+test = false
+
+[[bin]]
+name = "point_in"
+path = "src/bin/point_in.rs"
+bench = false
+test = false
+
+[[bin]]
+name = "point_in_mt"
+path = "src/bin/point_in_mt.rs"
+bench = false
+test = false
+
 [[bench]]
 name = "suite"
 harness = false
@@ -50,6 +68,7 @@ hdrhistogram = "7.6.0"
 hio = { workspace = true, features = [
   "tcp",
   "tls",
+  "cert",
   "dns",
   "chan",
   "sync",
@@ -77,7 +96,6 @@ anydb_mock_kv.workspace = true
 anydb_plan.workspace = true
 anydb_pg_engine.workspace = true
 anydb_plugin_core.workspace = true
-anydb_runtime.workspace = true
 anydb_spi_kv.workspace = true
 anydb_spi_net.workspace = true
 anydb_spi_tenant.workspace = true

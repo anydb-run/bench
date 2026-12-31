@@ -5,11 +5,7 @@ mod support;
 
 use std::{
   io::{Read, Write},
-  net::{Ipv4Addr, TcpListener as StdTcpListener, TcpStream as StdTcpStream},
-  sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-  },
+  net::{Ipv4Addr, TcpListener as StdTcpListener},
   thread,
 };
 
@@ -159,26 +155,26 @@ anydb_obj_pool_dedup_unique_bytes 50000
 
 #[test]
 fn os2_02_boundary_and_metrics_loopback_end_to_end() {
-  let stop_metrics = Arc::new(AtomicBool::new(false));
-  let poll_cnt = Arc::new(AtomicU64::new(0));
   let metrics_listener = StdTcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind metrics");
   let metrics_port = metrics_listener.local_addr().expect("metrics addr").port();
-  let stop_flag = Arc::clone(&stop_metrics);
-  let polls = Arc::clone(&poll_cnt);
   let metrics_thread = thread::Builder::new()
     .name(String::from("os2_02_metrics_mock"))
     .stack_size(2 * 1024 * 1024)
     .spawn(move || {
-      while !stop_flag.load(Ordering::Acquire) {
+      let mut polls = 0_u64;
+      loop {
         let Ok((mut stream, _)) = metrics_listener.accept() else {
           break;
         };
-        if stop_flag.load(Ordering::Acquire) {
+        let mut req_buf = [0_u8; 512];
+        let Ok(read) = stream.read(&mut req_buf) else {
+          break;
+        };
+        if read == 0 || req_buf[..read].starts_with(b"GET /__shutdown__") {
           break;
         }
-        let mut req_buf = [0_u8; 512];
-        let _ = stream.read(&mut req_buf);
-        let n = polls.fetch_add(1, Ordering::AcqRel) + 1;
+        polls += 1;
+        let n = polls;
         let body = format!(
           "anydb_kv_commit_total {}\n\
            anydb_kv_namespace_obj_meta_bytes {}\n\
@@ -260,8 +256,7 @@ fn os2_02_boundary_and_metrics_loopback_end_to_end() {
         }
         result.expect("tier boundary run")
       }));
-      stop_metrics.store(true, Ordering::Release);
-      let _ = StdTcpStream::connect((Ipv4Addr::LOCALHOST, metrics_port));
+      send_shutdown(metrics_port);
       metrics_thread.join().expect("join metrics mock");
       out
     })

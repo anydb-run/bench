@@ -57,7 +57,7 @@ pub const SMOKE_ROUND_SECS: u64 = 1;
 /// Default server host.
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 /// Default S3 gateway port.
-pub const DEFAULT_PORT: u16 = 9000;
+pub const DEFAULT_PORT: u16 = 9010;
 /// Default signing region.
 pub const DEFAULT_REGION: &str = "us-east-1";
 /// Default access key identifier.

@@ -22,10 +22,22 @@ pub(super) async fn cleanup_bucket(
 ) -> Result<CleanupInventory> {
   let mut client = client_of(config, bucket)?;
   let listed = list_all_keys(&mut client, seeded_obj_cnt).await?;
+  if !is_success(listed.status) {
+    return Err(Error::Wire(format!(
+      "cleanup list failed with status {}",
+      listed.status
+    )));
+  }
   let listed_obj_cnt = listed.key_li.len();
   let deleted_obj_cnt = delete_keys(config, bucket, &listed.key_li).await?;
   let remaining = list_all_keys(&mut client, seeded_obj_cnt).await?;
-  let remaining_obj_cnt = remaining.key_li.len() * usize::from(is_success(remaining.status));
+  if !is_success(remaining.status) {
+    return Err(Error::Wire(format!(
+      "cleanup verify list failed with status {}",
+      remaining.status
+    )));
+  }
+  let remaining_obj_cnt = remaining.key_li.len();
   if deleted_obj_cnt != listed_obj_cnt || remaining_obj_cnt != 0 {
     return Err(Error::Wire(format!(
       "cleanup incomplete: listed {listed_obj_cnt} deleted {deleted_obj_cnt} remaining {remaining_obj_cnt}"

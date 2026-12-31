@@ -45,6 +45,7 @@ pub mod idle_pool;
 pub mod idle_remote;
 pub mod isolation;
 pub mod live;
+pub mod mail_smtp;
 pub mod oltp;
 pub mod org;
 pub mod proc_util;

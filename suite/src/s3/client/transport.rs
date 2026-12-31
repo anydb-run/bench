@@ -61,6 +61,8 @@ struct ResponseHead {
   content_length: Option<u64>,
   /// Whether the body uses chunked transfer encoding.
   chunked: bool,
+  /// Whether the peer requested closing the connection after this response.
+  connection_close: bool,
   /// `Content-Range` header.
   content_range: Option<String>,
   /// Bytes read after the head terminator.
@@ -178,6 +180,8 @@ pub(super) struct Reply {
   pub(super) digest: u64,
   /// Whether the caller requested an early stop.
   pub(super) terminated: bool,
+  /// Whether the peer requested closing the connection after this response.
+  pub(super) connection_close: bool,
 }
 
 /// Result of one chunk frame decode step.
@@ -236,6 +240,7 @@ pub(super) async fn finish_exchange(
     verify_ok,
     digest: digest.digest(),
     terminated,
+    connection_close: head.connection_close,
   })
 }
 
@@ -269,6 +274,7 @@ async fn read_head(stream: &mut TcpStream) -> Result<ResponseHead> {
     .ok_or_else(|| Error::Wire(format!("malformed s3 status line: {status_line}")))?;
   let mut content_length = None;
   let mut chunked = false;
+  let mut connection_close = false;
   let mut content_range = None;
   for line in line_li {
     let Some((name, value)) = line.split_once(':') else {
@@ -277,8 +283,19 @@ async fn read_head(stream: &mut TcpStream) -> Result<ResponseHead> {
     let name = name.trim().to_ascii_lowercase();
     let value = value.trim();
     match name.as_str() {
-      "content-length" => content_length = value.parse::<u64>().ok(),
+      "content-length" => {
+        content_length = Some(
+          value
+            .parse::<u64>()
+            .map_err(|_| Error::Wire(format!("malformed s3 content-length: {value}")))?,
+        );
+      }
       "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+      "connection" => {
+        connection_close = value
+          .split(',')
+          .any(|token| token.trim().eq_ignore_ascii_case("close"));
+      }
       "content-range" => content_range = Some(value.to_owned()),
       _ => {}
     }
@@ -287,6 +304,7 @@ async fn read_head(stream: &mut TcpStream) -> Result<ResponseHead> {
     status,
     content_length,
     chunked,
+    connection_close,
     content_range,
     leftover: raw[head_end + 4..].to_vec(),
   })
@@ -333,7 +351,9 @@ async fn read_fixed_body(
     let (res, buf) = stream.read(buf).await;
     let n = res.map_err(Error::Io)?;
     if n == 0 {
-      break;
+      return Err(Error::Wire(format!(
+        "s3 response body truncated: {remaining} bytes remaining"
+      )));
     }
     let take = n.min(remaining as usize);
     sink.push(&buf.as_slice()[..take]);

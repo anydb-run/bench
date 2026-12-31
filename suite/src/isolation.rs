@@ -427,7 +427,7 @@ pub async fn run(report: &mut BenchReport, scale: Scale) -> Result<IsolationOut>
 
   let role_cluster = MockKvCluster::new();
   let role_cfg = AnyDbConfig::default();
-  let role_ks = role_cluster.register_keyspace(&role_cfg.keyspace)?;
+  let role_ks = role_cluster.register_keyspace(&role_cfg.shared.keyspace)?;
   let role_client = role_cluster.scoped(role_ks.clone());
   let role_plane = Rc::new(TenantPlane::new(role_client.clone())?);
   let role_engine = Rc::new(EngineCtx::from_backend_with_keyspace_and_plane(

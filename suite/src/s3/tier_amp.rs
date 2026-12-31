@@ -4,7 +4,7 @@
 //! uniform versus repeated payload contrast runs, and optional Prometheus
 //! `/metrics` scraping against a live `anydb-srv` admin endpoint.
 
-use std::{fmt::Write, net::SocketAddr, time::Duration};
+use std::{fmt::Write, time::Duration};
 
 use hio::{
   buf::{LocalBuf, LocalBufMut, WriteRentExt},
@@ -20,11 +20,12 @@ use crate::{
   report::{BenchReport, float_value, safe_ratio},
   s3::{
     DIM, INLINE_THRESHOLD_BYTE,
-    client::is_success,
-    config::{PACK_THRESHOLD_BYTE, RoundPhase, S3BenchConfig, WorkloadMix, payload_seed},
+    client::{is_success, resolve_socket_addr},
+    config::{PACK_THRESHOLD_BYTE, RoundPhase, S3BenchConfig, payload_seed},
     report::{GroupKey, GroupSummary, MIB},
     run::{
-      RoundTarget, client_of, measure_round_with_pattern, pre_read_with_pattern, summarize_group,
+      RoundTarget, WriteTotals, client_of, measure_round_with_pattern, pre_read_with_pattern,
+      summarize_group,
     },
   },
 };
@@ -358,7 +359,7 @@ impl ServerWriteAmpDelta {
   }
 
   /// Renders this delta as a JSON value.
-  fn to_value(&self) -> Value {
+  fn to_value(self) -> Value {
     let mut obj = Object::new();
     obj.insert(
       "client_logical_write_bytes",
@@ -417,10 +418,7 @@ pub async fn fetch_server_metrics(host: &str, admin_port: u16) -> Result<ServerM
 }
 
 async fn fetch_metrics_inner(host: &str, admin_port: u16) -> Result<ServerMetricsSnapshot> {
-  let addr_text = format!("{host}:{admin_port}");
-  let addr: SocketAddr = addr_text
-    .parse()
-    .map_err(|err| Error::Input(format!("metrics endpoint {addr_text}: {err}")))?;
+  let (addr, addr_text) = resolve_socket_addr(host, admin_port)?;
   let core = current_net_core();
   let mut stream = TcpStream::connect(core, addr).await.map_err(Error::Io)?;
   let req = format!("GET /metrics HTTP/1.1\r\nHost: {addr_text}\r\nConnection: close\r\n\r\n");
@@ -460,25 +458,13 @@ async fn fetch_metrics_inner(host: &str, admin_port: u16) -> Result<ServerMetric
   Ok(ServerMetricsSnapshot::parse_prometheus(&body))
 }
 
-/// Estimates client logical write bytes emitted across a group's cold + warm rounds.
-#[must_use]
-pub(super) fn estimate_group_write_bytes(summary: &GroupSummary) -> (u64, u64) {
-  let ops = summary.cold.op_cnt.saturating_add(summary.warm.op_cnt);
-  let bytes = summary.cold.byte_cnt.saturating_add(summary.warm.byte_cnt);
-  match summary.key.mix {
-    WorkloadMix::ReadOnly => (0, 0),
-    WorkloadMix::WriteOnly => (bytes, ops),
-    WorkloadMix::ReadWrite50 => (bytes / 2, ops / 2),
-  }
-}
-
 /// Appends repeated `64 KiB` objects under `rep/` and measures repeated contrast groups.
 pub(super) async fn run_pattern_contrast(
   config: &S3BenchConfig,
   bucket: &str,
   opt: &S3RunOpt,
   size_idx: usize,
-) -> Result<(usize, Vec<TierAmpSample>)> {
+) -> Result<(usize, Vec<TierAmpSample>, WriteTotals)> {
   let size = config.size_of(config.class_object_index(size_idx, 0));
   let class_cnt = config.class_cnt();
   let workers = config
@@ -495,6 +481,7 @@ pub(super) async fn run_pattern_contrast(
     handle_li.push(spawn_local(async move {
       let mut client = client_of(&cfg, &bucket)?;
       let mut seeded = 0_usize;
+      let mut seed_writes = WriteTotals::default();
       let mut ordinal = worker_idx as u64;
       while ordinal < class_cnt {
         let index = cfg.class_object_index(size_idx, ordinal);
@@ -516,16 +503,21 @@ pub(super) async fn run_pattern_contrast(
           )));
         }
         seeded += 1;
+        seed_writes.bytes = seed_writes.bytes.saturating_add(rec.bytes);
+        seed_writes.ops = seed_writes.ops.saturating_add(1);
         ordinal += workers as u64;
       }
-      Ok::<usize, Error>(seeded)
+      Ok::<(usize, WriteTotals), Error>((seeded, seed_writes))
     }));
   }
   let mut seeded_extra = 0_usize;
+  let mut total_writes = WriteTotals::default();
   for handle in handle_li {
-    seeded_extra += handle
+    let (seeded, worker_writes) = handle
       .await
       .map_err(|err| Error::Wire(format!("s3 pattern worker join: {err}")))??;
+    seeded_extra += seeded;
+    total_writes.add(worker_writes);
   }
 
   let mut out = Vec::new();
@@ -547,25 +539,29 @@ pub(super) async fn run_pattern_contrast(
           pattern: PayloadPattern::Repeated,
           prefix: "rep",
         };
-        let cold =
+        let (cold, mut group_writes) =
           measure_round_with_pattern(config, bucket, &key, RoundPhase::Cold, 0, target).await?;
         pre_read_with_pattern(config, bucket, target).await?;
         let mut warm_li = Vec::with_capacity(config.round_cnt);
         let mut tput_li = Vec::with_capacity(config.round_cnt);
         for round_idx in 0..config.round_cnt {
-          let sample =
+          let (sample, round_writes) =
             measure_round_with_pattern(config, bucket, &key, RoundPhase::Warm, round_idx, target)
               .await?;
+          group_writes.add(round_writes);
           tput_li.push(sample.throughput_byte_s);
           warm_li.push(sample);
         }
+        total_writes.add(group_writes);
         let summary = summarize_group(key, cold, warm_li, tput_li);
         let server_amp = match (opt.admin_port, before) {
           (Some(port), Some(ref pre)) => {
             let post = fetch_server_metrics(&config.host, port).await?;
-            let (write_b, write_ops) = estimate_group_write_bytes(&summary);
             Some(ServerWriteAmpDelta::from_samples(
-              pre, &post, write_b, write_ops,
+              pre,
+              &post,
+              group_writes.bytes,
+              group_writes.ops,
             ))
           }
           _ => None,
@@ -579,7 +575,7 @@ pub(super) async fn run_pattern_contrast(
       }
     }
   }
-  Ok((seeded_extra, out))
+  Ok((seeded_extra, out, total_writes))
 }
 
 /// Pushes tier-boundary and server write-amplification metrics to [`BenchReport`].
@@ -666,7 +662,7 @@ pub(super) fn insert_tier_json(
     item.insert(
       "server_amp",
       match entry.server_amp {
-        Some(ref amp) => amp.to_value(),
+        Some(amp) => amp.to_value(),
         None => Value::new_null(),
       },
     );

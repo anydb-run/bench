@@ -8,14 +8,16 @@
 mod transport;
 
 use std::{
-  net::SocketAddr,
+  fmt::Write as _,
+  future::Future,
+  net::{SocketAddr, ToSocketAddrs},
   time::{Duration, Instant},
 };
 
 use hio::{current_net_core, tcp::TcpStream, time::timeout};
 use transport::{
-  ReadCfg, encode_query_value, finish_exchange, make_record, timeout_err, write_bytes, xml_tag,
-  xml_tag_values,
+  ReadCfg, Reply, encode_query_value, finish_exchange, make_record, timeout_err, write_bytes,
+  xml_tag, xml_tag_values,
 };
 
 use crate::{
@@ -106,6 +108,41 @@ pub fn is_success(status: u16) -> bool {
   (200..300).contains(&status)
 }
 
+/// Resolves a `host:port` endpoint, supporting both IP literals and DNS hostnames.
+///
+/// # Errors
+///
+/// Returns an input error when `host` is empty or fails address resolution.
+pub(crate) fn resolve_socket_addr(host: &str, port: u16) -> Result<(SocketAddr, String)> {
+  let trimmed = host.trim();
+  if trimmed.is_empty() {
+    return Err(Error::Input(String::from(
+      "s3 endpoint host must not be empty",
+    )));
+  }
+  let bracketed = trimmed.starts_with('[') && trimmed.ends_with(']');
+  let host_header = if bracketed || !trimmed.contains(':') {
+    format!("{trimmed}:{port}")
+  } else {
+    format!("[{trimmed}]:{port}")
+  };
+  if let Ok(addr) = host_header.parse::<SocketAddr>() {
+    return Ok((addr, host_header));
+  }
+  let lookup_host = if bracketed {
+    &trimmed[1..trimmed.len() - 1]
+  } else {
+    trimmed
+  };
+  let mut addrs = (lookup_host, port)
+    .to_socket_addrs()
+    .map_err(|err| Error::Input(format!("s3 endpoint {host_header}: {err}")))?;
+  let addr = addrs
+    .next()
+    .ok_or_else(|| Error::Input(format!("s3 endpoint {host_header}: no resolved addresses")))?;
+  Ok((addr, host_header))
+}
+
 /// Async loopback S3 client bound to one bucket.
 pub struct S3Client {
   /// Resolved endpoint address.
@@ -122,6 +159,10 @@ pub struct S3Client {
   bucket: String,
   /// Timeout of one request.
   timeout: Duration,
+  /// Whether to request and reuse HTTP/1.1 keep-alive connections.
+  keep_alive: bool,
+  /// Cached keep-alive stream ready for the next request.
+  conn: Option<TcpStream>,
   /// Next request number.
   next_req_id: u64,
 }
@@ -131,7 +172,7 @@ impl S3Client {
   ///
   /// # Errors
   ///
-  /// Returns an input error when `host:port` is not a socket address.
+  /// Returns an input error when `host:port` cannot be resolved.
   pub fn new(
     host: &str,
     port: u16,
@@ -140,10 +181,7 @@ impl S3Client {
     access_key: &str,
     secret_key: &str,
   ) -> Result<Self> {
-    let host_header = format!("{host}:{port}");
-    let addr = host_header
-      .parse::<SocketAddr>()
-      .map_err(|err| Error::Input(format!("s3 endpoint {host_header}: {err}")))?;
+    let (addr, host_header) = resolve_socket_addr(host, port)?;
     Ok(Self {
       addr,
       host: host_header,
@@ -152,6 +190,8 @@ impl S3Client {
       secret_key: secret_key.to_owned(),
       bucket: bucket.to_owned(),
       timeout: REQUEST_TIMEOUT,
+      keep_alive: true,
+      conn: None,
       next_req_id: 0,
     })
   }
@@ -161,6 +201,22 @@ impl S3Client {
   pub fn with_timeout(mut self, timeout: Duration) -> Self {
     self.timeout = timeout;
     self
+  }
+
+  /// Configures HTTP/1.1 keep-alive connection reuse.
+  #[must_use]
+  pub fn with_keep_alive(mut self, keep_alive: bool) -> Self {
+    self.keep_alive = keep_alive;
+    if !keep_alive {
+      self.conn = None;
+    }
+    self
+  }
+
+  /// Whether HTTP/1.1 keep-alive connection reuse is enabled.
+  #[must_use]
+  pub const fn keep_alive(&self) -> bool {
+    self.keep_alive
   }
 
   /// Bucket this client addresses.
@@ -181,10 +237,10 @@ impl S3Client {
   ///
   /// Returns a transport or protocol failure.
   pub async fn create_bucket(&mut self) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(limit, self.create_bucket_inner())
+    let path = self.bucket_path();
+    self
+      .timed("create_bucket", self.empty_op("PUT", path, "create_bucket"))
       .await
-      .map_err(|_| timeout_err("create_bucket"))?
   }
 
   /// Deletes the bound bucket.
@@ -193,10 +249,13 @@ impl S3Client {
   ///
   /// Returns a transport or protocol failure.
   pub async fn delete_bucket(&mut self) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(limit, self.delete_bucket_inner())
+    let path = self.bucket_path();
+    self
+      .timed(
+        "delete_bucket",
+        self.empty_op("DELETE", path, "delete_bucket"),
+      )
       .await
-      .map_err(|_| timeout_err("delete_bucket"))?
   }
 
   /// Lists one page of object keys.
@@ -205,10 +264,38 @@ impl S3Client {
   ///
   /// Returns a transport or protocol failure.
   pub async fn list_objects_v2(&mut self, continuation: Option<&str>) -> Result<ListOutcome> {
-    let limit = self.timeout;
-    timeout(limit, self.list_objects_v2_inner(continuation))
-      .await
-      .map_err(|_| timeout_err("list_objects_v2"))?
+    let req_id = self.take_id();
+    let path = self.bucket_path();
+    let query = match continuation {
+      Some(token) => format!(
+        "list-type=2&continuation-token={}",
+        encode_query_value(token)
+      ),
+      None => String::from("list-type=2"),
+    };
+    let head = self.head_bytes("GET", &path, &query, &[], &sha256_hex(b""));
+    let cfg = ReadCfg::default_collect();
+    let reply = self
+      .timed(
+        "list_objects_v2",
+        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+      )
+      .await?;
+    let xml = String::from_utf8_lossy(&reply.body).into_owned();
+    Ok(ListOutcome {
+      record: make_record(
+        &reply,
+        req_id,
+        "list_objects_v2",
+        0,
+        is_success(reply.status),
+        false,
+      ),
+      key_li: xml_tag_values(&xml, "Key"),
+      truncated: xml_tag(&xml, "IsTruncated")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
+      next_token: xml_tag(&xml, "NextContinuationToken"),
+    })
   }
 
   /// Streams one object with an unsigned payload in `O(window)` memory.
@@ -223,13 +310,9 @@ impl S3Client {
     seed: u64,
     window: usize,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(
-      limit,
-      self.put_streamed_inner(key, size, seed, window, PayloadPattern::Uniform),
-    )
-    .await
-    .map_err(|_| timeout_err("put_object_streamed"))?
+    self
+      .put_object_streamed_pattern(key, size, seed, window, PayloadPattern::Uniform)
+      .await
   }
 
   /// Uploads one object from a single `O(N)` buffer.
@@ -243,10 +326,39 @@ impl S3Client {
     size: usize,
     seed: u64,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(limit, self.put_buffered_inner(key, size, seed))
-      .await
-      .map_err(|_| timeout_err("put_object_buffered"))?
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let mut body = vec![0_u8; size];
+    fill_payload_chunk(seed, 0, &mut body);
+    let payload_sha = sha256_hex(&body);
+    drop(body);
+    let len_text = size.to_string();
+    let head = self.head_bytes(
+      "PUT",
+      &path,
+      "",
+      &[("content-length", len_text.as_str())],
+      &payload_sha,
+    );
+    let cfg = ReadCfg::default_collect();
+    let reply = self
+      .timed(
+        "put_object_buffered",
+        self.exchange_streamed(head, &cfg, size, size, |_, buf| {
+          fill_payload_chunk(seed, 0, buf)
+        }),
+      )
+      .await?;
+    let ok = is_success(reply.status);
+    let bytes = if ok { size as u64 } else { 0 };
+    Ok(make_record(
+      &reply,
+      req_id,
+      "put_buffered",
+      bytes,
+      ok,
+      false,
+    ))
   }
 
   /// Reads one object, verifying every byte and the stream digest.
@@ -260,13 +372,9 @@ impl S3Client {
     expected_byte: usize,
     seed: u64,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(
-      limit,
-      self.get_streamed_inner(key, expected_byte, seed, PayloadPattern::Uniform),
-    )
-    .await
-    .map_err(|_| timeout_err("get_object_streamed"))?
+    self
+      .get_object_streamed_pattern(key, expected_byte, seed, PayloadPattern::Uniform)
+      .await
   }
 
   /// Streams one object body using the given [`PayloadPattern`].
@@ -282,13 +390,29 @@ impl S3Client {
     window: usize,
     pattern: PayloadPattern,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(
-      limit,
-      self.put_streamed_inner(key, size, seed, window, pattern),
-    )
-    .await
-    .map_err(|_| timeout_err("put_object_streamed_pattern"))?
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let len_text = size.to_string();
+    let head = self.head_bytes(
+      "PUT",
+      &path,
+      "",
+      &[("content-length", len_text.as_str())],
+      UNSIGNED_PAYLOAD,
+    );
+    let chunk_byte = window.clamp(1, STREAM_CHUNK_BYTE);
+    let cfg = ReadCfg::default_collect();
+    let reply = self
+      .timed(
+        "put_object_streamed_pattern",
+        self.exchange_streamed(head, &cfg, size, chunk_byte, |offset, buf| {
+          fill_payload_chunk_pattern(pattern, seed, offset as u64, buf);
+        }),
+      )
+      .await?;
+    let ok = is_success(reply.status);
+    let bytes = if ok { size as u64 } else { 0 };
+    Ok(make_record(&reply, req_id, "put_stream", bytes, ok, false))
   }
 
   /// Reads one object body and verifies it against the expected [`PayloadPattern`].
@@ -303,13 +427,33 @@ impl S3Client {
     seed: u64,
     pattern: PayloadPattern,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(
-      limit,
-      self.get_streamed_inner(key, expected_byte, seed, pattern),
-    )
-    .await
-    .map_err(|_| timeout_err("get_object_streamed_pattern"))?
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let head = self.head_bytes("GET", &path, "", &[], &sha256_hex(b""));
+    let cfg = ReadCfg {
+      verify_seed: Some(seed),
+      verify_pattern: pattern,
+      ..ReadCfg::default()
+    };
+    let reply = self
+      .timed(
+        "get_object_streamed_pattern",
+        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+      )
+      .await?;
+    let digest_ok = is_success(reply.status)
+      && reply.verify_ok
+      && reply.decoded_byte == expected_byte as u64
+      && reply.digest == expected_digest_pattern(pattern, seed, expected_byte as u64);
+    let bytes = if digest_ok { reply.decoded_byte } else { 0 };
+    Ok(make_record(
+      &reply,
+      req_id,
+      "get_stream",
+      bytes,
+      digest_ok,
+      false,
+    ))
   }
 
   /// Reads object metadata.
@@ -318,10 +462,30 @@ impl S3Client {
   ///
   /// Returns a transport or protocol failure.
   pub async fn head_object(&mut self, key: &str) -> Result<HeadOutcome> {
-    let limit = self.timeout;
-    timeout(limit, self.head_inner(key))
-      .await
-      .map_err(|_| timeout_err("head_object"))?
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let head = self.head_bytes("HEAD", &path, "", &[], &sha256_hex(b""));
+    let cfg = ReadCfg {
+      skip_body: true,
+      ..ReadCfg::default()
+    };
+    let reply = self
+      .timed(
+        "head_object",
+        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+      )
+      .await?;
+    Ok(HeadOutcome {
+      record: make_record(
+        &reply,
+        req_id,
+        "head_object",
+        0,
+        is_success(reply.status),
+        false,
+      ),
+      content_length: reply.content_length,
+    })
   }
 
   /// Deletes one object.
@@ -330,10 +494,13 @@ impl S3Client {
   ///
   /// Returns a transport or protocol failure.
   pub async fn delete_object(&mut self, key: &str) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(limit, self.delete_inner(key))
+    let path = self.object_path(key);
+    self
+      .timed(
+        "delete_object",
+        self.empty_op("DELETE", path, "delete_object"),
+      )
       .await
-      .map_err(|_| timeout_err("delete_object"))?
   }
 
   /// Sends a ranged read and closes the socket after the first body chunk.
@@ -347,10 +514,46 @@ impl S3Client {
     range: ByteRange,
     seed: u64,
   ) -> Result<RangeAbortOutcome> {
-    let limit = self.timeout;
-    timeout(limit, self.range_abort_inner(key, range, seed))
-      .await
-      .map_err(|_| timeout_err("get_range_aborted_after_first_chunk"))?
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let range_text = format!("bytes={}-{}", range.start, range.end);
+    let head = self.head_bytes(
+      "GET",
+      &path,
+      "",
+      &[("range", range_text.as_str())],
+      &sha256_hex(b""),
+    );
+    let cfg = ReadCfg {
+      verify_seed: Some(seed),
+      base_offset: range.start,
+      stop_after_byte: Some(1),
+      ..ReadCfg::default()
+    };
+    let reply = self
+      .timed("get_range_aborted_after_first_chunk", async {
+        let start = Instant::now();
+        let mut stream = self.open().await?;
+        write_bytes(&mut stream, head).await?;
+        // Closing after the first body chunk stops before any terminal chunk arrives.
+        finish_exchange(&mut stream, &cfg, start).await
+      })
+      .await?;
+    let digest_ok = matches!(reply.status, 200 | 206) && reply.verify_ok && reply.decoded_byte > 0;
+    let record = make_record(
+      &reply,
+      req_id,
+      "get_range_abort",
+      reply.decoded_byte,
+      digest_ok,
+      true,
+    );
+    Ok(RangeAbortOutcome {
+      record,
+      terminal_chunk_absent: !reply.terminated,
+      content_range: reply.content_range.clone(),
+      decoded_byte: reply.decoded_byte,
+    })
   }
 
   /// Sends an upload head and first chunk, then closes the socket early.
@@ -364,10 +567,52 @@ impl S3Client {
     size: usize,
     seed: u64,
   ) -> Result<OpRecord> {
-    let limit = self.timeout;
-    timeout(limit, self.put_abort_inner(key, size, seed))
+    let req_id = self.take_id();
+    let path = self.object_path(key);
+    let len_text = size.to_string();
+    let head = self.head_bytes(
+      "PUT",
+      &path,
+      "",
+      &[("content-length", len_text.as_str())],
+      UNSIGNED_PAYLOAD,
+    );
+    let first_byte = if size <= 1 {
+      0
+    } else {
+      (size / 2).min(ABORT_PREFIX_BYTE)
+    };
+    self
+      .timed("put_aborted_after_first_chunk", async {
+        let start = Instant::now();
+        let mut stream = self.open().await?;
+        write_bytes(&mut stream, head).await?;
+        if first_byte > 0 {
+          let mut tmp = vec![0_u8; first_byte];
+          fill_payload_chunk(seed, 0, &mut tmp);
+          write_bytes(&mut stream, tmp).await?;
+        }
+        // Closing early proves the server discards partial uploads.
+        drop(stream);
+        Ok(OpRecord {
+          req_id,
+          op: "put_abort",
+          first_byte_ns: 0,
+          last_byte_ns: start.elapsed().as_nanos() as u64,
+          bytes: first_byte as u64,
+          cancelled: true,
+          digest_ok: false,
+          status: 0,
+        })
+      })
       .await
-      .map_err(|_| timeout_err("put_aborted_after_first_chunk"))?
+  }
+
+  /// Bounds `fut` by the client's request timeout.
+  async fn timed<T>(&self, op: &str, fut: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(self.timeout, fut)
+      .await
+      .map_err(|_| timeout_err(op))?
   }
 
   /// Allocates the next request number.
@@ -406,333 +651,119 @@ impl S3Client {
       now_secs: transport::unix_secs_now(),
       payload_sha256: payload_sha,
     });
-    let mut out = Vec::with_capacity(512);
-    out.extend_from_slice(method.as_bytes());
-    out.push(b' ');
-    out.extend_from_slice(path.as_bytes());
-    if !query.is_empty() {
-      out.push(b'?');
-      out.extend_from_slice(query.as_bytes());
-    }
-    out.extend_from_slice(b" HTTP/1.1\r\nHost: ");
-    out.extend_from_slice(self.host.as_bytes());
-    out.extend_from_slice(b"\r\nx-amz-date: ");
-    out.extend_from_slice(signed.amz_date.as_bytes());
-    out.extend_from_slice(b"\r\nx-amz-content-sha256: ");
-    out.extend_from_slice(signed.content_sha256.as_bytes());
-    out.extend_from_slice(b"\r\nAuthorization: ");
-    out.extend_from_slice(signed.authorization.as_bytes());
-    out.extend_from_slice(b"\r\n");
+    let q = if query.is_empty() { "" } else { "?" };
+    let conn = if self.keep_alive {
+      "keep-alive"
+    } else {
+      "close"
+    };
+    let mut out = format!(
+      "{method} {path}{q}{query} HTTP/1.1\r\nHost: {}\r\nx-amz-date: {}\r\nx-amz-content-sha256: {}\r\nAuthorization: {}\r\n",
+      self.host, signed.amz_date, signed.content_sha256, signed.authorization
+    );
     for (name, value) in extra_li {
-      out.extend_from_slice(name.as_bytes());
-      out.extend_from_slice(b": ");
-      out.extend_from_slice(value.as_bytes());
-      out.extend_from_slice(b"\r\n");
+      let _ = write!(out, "{name}: {value}\r\n");
     }
-    out.extend_from_slice(b"Connection: close\r\n\r\n");
-    out
+    let _ = write!(out, "Connection: {conn}\r\n\r\n");
+    out.into_bytes()
   }
 
   /// Connects one stream to the endpoint.
   async fn open(&self) -> Result<TcpStream> {
     let core = current_net_core();
     match timeout(self.timeout, TcpStream::connect(core, self.addr)).await {
-      Ok(Ok(stream)) => Ok(stream),
+      Ok(Ok(stream)) => {
+        let _ = stream.set_nodelay(true);
+        Ok(stream)
+      }
       Ok(Err(err)) => Err(Error::Io(err)),
       Err(_) => Err(Error::Wire(format!("s3 connect {} timed out", self.addr))),
     }
   }
 
-  /// Sends the empty-payload bucket creation.
-  async fn create_bucket_inner(&mut self) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.bucket_path();
-    let head = self.head_bytes("PUT", &path, "", &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let ok = is_success(reply.status);
-    Ok(make_record(&reply, req_id, "create_bucket", 0, ok, false))
+  /// Acquires a cached keep-alive stream or opens a fresh one.
+  async fn take_stream(&mut self) -> Result<(TcpStream, bool)> {
+    if self.keep_alive
+      && let Some(stream) = self.conn.take()
+    {
+      return Ok((stream, true));
+    }
+    Ok((self.open().await?, false))
   }
 
-  /// Sends the bucket deletion.
-  async fn delete_bucket_inner(&mut self) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.bucket_path();
-    let head = self.head_bytes("DELETE", &path, "", &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let ok = is_success(reply.status);
-    Ok(make_record(&reply, req_id, "delete_bucket", 0, ok, false))
+  /// Returns `stream` to the keep-alive slot when the HTTP exchange ended cleanly.
+  fn return_stream(&mut self, stream: TcpStream, cfg: &ReadCfg, reply: &Reply) {
+    let bounded = cfg.skip_body
+      || reply.terminated
+      || reply
+        .content_length
+        .is_some_and(|len| reply.decoded_byte == len);
+    if self.keep_alive
+      && !reply.connection_close
+      && cfg.stop_after_byte.is_none()
+      && reply.status > 0
+      && reply.status < 500
+      && bounded
+    {
+      self.conn = Some(stream);
+    }
   }
 
-  /// Sends one page request and parses the list XML.
-  async fn list_objects_v2_inner(&mut self, continuation: Option<&str>) -> Result<ListOutcome> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.bucket_path();
-    let query = match continuation {
-      Some(token) => format!(
-        "list-type=2&continuation-token={}",
-        encode_query_value(token)
-      ),
-      None => String::from("list-type=2"),
-    };
-    let head = self.head_bytes("GET", &path, &query, &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let xml = String::from_utf8_lossy(&reply.body).into_owned();
-    let key_li = xml_tag_values(&xml, "Key");
-    let truncated =
-      xml_tag(&xml, "IsTruncated").is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    let next_token = xml_tag(&xml, "NextContinuationToken");
-    let ok = is_success(reply.status);
-    Ok(ListOutcome {
-      record: make_record(&reply, req_id, "list_objects_v2", 0, ok, false),
-      key_li,
-      truncated,
-      next_token,
-    })
-  }
-
-  /// Streams one upload body in window-sized writes.
-  async fn put_streamed_inner(
+  /// Executes a request with an optional streamed upload chunk generator, retrying once on a stale socket.
+  async fn exchange_streamed<F>(
     &mut self,
-    key: &str,
+    head: Vec<u8>,
+    cfg: &ReadCfg,
     size: usize,
-    seed: u64,
-    window: usize,
-    pattern: PayloadPattern,
-  ) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let len_text = size.to_string();
-    let head = self.head_bytes(
-      "PUT",
-      &path,
-      "",
-      &[("content-length", len_text.as_str())],
-      UNSIGNED_PAYLOAD,
-    );
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let chunk_byte = window.clamp(1, STREAM_CHUNK_BYTE);
-    let mut tmp = vec![0_u8; chunk_byte];
-    let mut offset = 0_usize;
-    while offset < size {
-      let take = chunk_byte.min(size - offset);
-      fill_payload_chunk_pattern(pattern, seed, offset as u64, &mut tmp[..take]);
-      write_bytes(&mut stream, tmp[..take].to_vec()).await?;
-      offset += take;
+    chunk_byte: usize,
+    mut write_chunk: F,
+  ) -> Result<Reply>
+  where
+    F: FnMut(usize, &mut [u8]),
+  {
+    let mut tmp = (size > 0 && chunk_byte > 0).then(|| vec![0_u8; chunk_byte]);
+    for attempt in 0..2 {
+      let start = Instant::now();
+      let (mut stream, reused) = self.take_stream().await?;
+      let io_res = async {
+        write_bytes(&mut stream, head.clone()).await?;
+        if let Some(buf) = tmp.as_mut() {
+          let mut offset = 0_usize;
+          while offset < size {
+            let take = chunk_byte.min(size - offset);
+            write_chunk(offset, &mut buf[..take]);
+            write_bytes(&mut stream, buf[..take].to_vec()).await?;
+            offset += take;
+          }
+        }
+        finish_exchange(&mut stream, cfg, start).await
+      }
+      .await;
+      match io_res {
+        Ok(reply) => {
+          self.return_stream(stream, cfg, &reply);
+          return Ok(reply);
+        }
+        Err(err) if reused && attempt == 0 && is_retryable_conn_err(&err) => continue,
+        Err(err) => return Err(err),
+      }
     }
+    Err(Error::Wire(String::from("s3 connection retry exhausted")))
+  }
+
+  /// Sends an empty-body request (`PUT` bucket, `DELETE` bucket/object).
+  async fn empty_op(&mut self, method: &str, path: String, op: &'static str) -> Result<OpRecord> {
+    let req_id = self.take_id();
+    let head = self.head_bytes(method, &path, "", &[], &sha256_hex(b""));
     let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
+    let reply = self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}).await?;
     let ok = is_success(reply.status);
-    Ok(make_record(
-      &reply,
-      req_id,
-      "put_stream",
-      size as u64,
-      ok,
-      false,
-    ))
+    Ok(make_record(&reply, req_id, op, 0, ok, false))
   }
+}
 
-  /// Uploads one body from a single hashable buffer.
-  async fn put_buffered_inner(&mut self, key: &str, size: usize, seed: u64) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let mut body = vec![0_u8; size];
-    fill_payload_chunk(seed, 0, &mut body);
-    let payload_sha = sha256_hex(&body);
-    let len_text = size.to_string();
-    let head = self.head_bytes(
-      "PUT",
-      &path,
-      "",
-      &[("content-length", len_text.as_str())],
-      &payload_sha,
-    );
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    write_bytes(&mut stream, body).await?;
-    let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let ok = is_success(reply.status);
-    Ok(make_record(
-      &reply,
-      req_id,
-      "put_buffered",
-      size as u64,
-      ok,
-      false,
-    ))
-  }
-
-  /// Reads one object and compares it against the deterministic generator.
-  async fn get_streamed_inner(
-    &mut self,
-    key: &str,
-    expected_byte: usize,
-    seed: u64,
-    pattern: PayloadPattern,
-  ) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let head = self.head_bytes("GET", &path, "", &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg {
-      verify_seed: Some(seed),
-      verify_pattern: pattern,
-      ..ReadCfg::default()
-    };
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let digest_ok = is_success(reply.status)
-      && reply.verify_ok
-      && reply.decoded_byte == expected_byte as u64
-      && reply.digest == expected_digest_pattern(pattern, seed, expected_byte as u64);
-    Ok(make_record(
-      &reply,
-      req_id,
-      "get_stream",
-      reply.decoded_byte,
-      digest_ok,
-      false,
-    ))
-  }
-
-  /// Reads one object head.
-  async fn head_inner(&mut self, key: &str) -> Result<HeadOutcome> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let head = self.head_bytes("HEAD", &path, "", &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg {
-      skip_body: true,
-      ..ReadCfg::default()
-    };
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let ok = is_success(reply.status);
-    let content_length = reply.content_length;
-    Ok(HeadOutcome {
-      record: make_record(&reply, req_id, "head_object", 0, ok, false),
-      content_length,
-    })
-  }
-
-  /// Deletes one object.
-  async fn delete_inner(&mut self, key: &str) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let head = self.head_bytes("DELETE", &path, "", &[], &sha256_hex(b""));
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg::default_collect();
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    let ok = is_success(reply.status);
-    Ok(make_record(&reply, req_id, "delete_object", 0, ok, false))
-  }
-
-  /// Reads a range and closes the socket after the first body chunk.
-  async fn range_abort_inner(
-    &mut self,
-    key: &str,
-    range: ByteRange,
-    seed: u64,
-  ) -> Result<RangeAbortOutcome> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let range_text = format!("bytes={}-{}", range.start, range.end);
-    let head = self.head_bytes(
-      "GET",
-      &path,
-      "",
-      &[("range", range_text.as_str())],
-      &sha256_hex(b""),
-    );
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let cfg = ReadCfg {
-      verify_seed: Some(seed),
-      base_offset: range.start,
-      stop_after_byte: Some(1),
-      ..ReadCfg::default()
-    };
-    let reply = finish_exchange(&mut stream, &cfg, start).await?;
-    // The socket closes before the body finishes, so the client never observes
-    // an acknowledged terminal chunk and no half object can stay visible.
-    drop(stream);
-    let terminal_chunk_absent = !reply.terminated;
-    let digest_ok = matches!(reply.status, 200 | 206) && reply.verify_ok && reply.decoded_byte > 0;
-    let record = make_record(
-      &reply,
-      req_id,
-      "get_range_abort",
-      reply.decoded_byte,
-      digest_ok,
-      true,
-    );
-    Ok(RangeAbortOutcome {
-      record,
-      terminal_chunk_absent,
-      content_range: reply.content_range.clone(),
-      decoded_byte: reply.decoded_byte,
-    })
-  }
-
-  /// Writes one upload head and first chunk, then closes the socket early.
-  async fn put_abort_inner(&mut self, key: &str, size: usize, seed: u64) -> Result<OpRecord> {
-    let req_id = self.take_id();
-    let start = Instant::now();
-    let path = self.object_path(key);
-    let len_text = size.to_string();
-    let head = self.head_bytes(
-      "PUT",
-      &path,
-      "",
-      &[("content-length", len_text.as_str())],
-      UNSIGNED_PAYLOAD,
-    );
-    let mut stream = self.open().await?;
-    write_bytes(&mut stream, head).await?;
-    let first_byte = if size <= 1 {
-      0
-    } else {
-      (size / 2).min(ABORT_PREFIX_BYTE)
-    };
-    if first_byte > 0 {
-      let mut tmp = vec![0_u8; first_byte];
-      fill_payload_chunk(seed, 0, &mut tmp);
-      write_bytes(&mut stream, tmp).await?;
-    }
-    // Closing the socket before the declared body completes proves that the
-    // server discards the partial upload instead of publishing a half object.
-    drop(stream);
-    let elapsed_ns = start.elapsed().as_nanos() as u64;
-    Ok(OpRecord {
-      req_id,
-      op: "put_abort",
-      first_byte_ns: 0,
-      last_byte_ns: elapsed_ns,
-      bytes: first_byte as u64,
-      cancelled: true,
-      digest_ok: false,
-      status: 0,
-    })
-  }
+/// Whether a reused keep-alive socket failed because the peer closed it.
+fn is_retryable_conn_err(err: &Error) -> bool {
+  matches!(err, Error::Io(_))
+    || matches!(err, Error::Wire(msg) if msg.contains("closed before the response head"))
 }

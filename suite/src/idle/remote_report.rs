@@ -12,6 +12,7 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
   let out = run_remote(cfg)?;
   let round_cnt = out.round_li.len();
   let mut min_established = usize::MAX;
+  let mut total_connect_err = 0_usize;
   let mut total_dropped = 0_usize;
   let mut total_wake_ok = 0_usize;
   let mut total_wake_err = 0_usize;
@@ -19,6 +20,7 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
   let mut saturated = false;
   for round in &out.round_li {
     min_established = min_established.min(round.established_cnt);
+    total_connect_err = total_connect_err.saturating_add(round.connect_err_cnt);
     total_dropped = total_dropped.saturating_add(round.dropped_cnt);
     total_wake_ok = total_wake_ok.saturating_add(round.wake_ok_cnt);
     total_wake_err = total_wake_err.saturating_add(round.wake_err_cnt);
@@ -42,6 +44,13 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
     min_established as f64,
     "conn",
     "min per round",
+  );
+  push_metric(
+    report,
+    "remote_connect_err_cnt",
+    total_connect_err as f64,
+    "conn",
+    "connect err",
   );
   push_metric(
     report,
@@ -132,9 +141,9 @@ pub fn run_remote_explicit(report: &mut BenchReport, cfg: &RemoteIdleCfg) -> Res
   let expected_total_wake = cfg.conn_cnt.saturating_mul(round_cnt);
   report.check(
     "remote_established_all",
-    round_cnt > 0 && min_established == cfg.conn_cnt,
+    round_cnt > 0 && min_established == cfg.conn_cnt && total_connect_err == 0,
     format!(
-      "{min_established}/{} conns across {round_cnt} rounds",
+      "{min_established}/{} conns across {round_cnt} rounds, {total_connect_err} connect err",
       cfg.conn_cnt
     ),
   );

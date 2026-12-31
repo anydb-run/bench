@@ -22,6 +22,8 @@ Commands:
   bench-olap [args...]   Run env-check, then invoke analytic with --*-reuse-data --*-keep-data defaults
   score [--baseline f1,f2,...] <r1.json> [r2.json ...]
                          Compute per-suite, suite-balanced, and all-item geometric mean scores vs TiDB
+  gate --baseline f1,f2,... --current c1,c2,... [args...]
+                         Validate current reports against baseline regression thresholds
   help                   Show this help message
 EOF
 }
@@ -294,6 +296,11 @@ else:
 PY
 }
 
+cmd_gate() {
+  require_tools python3
+  exec python3 "$DIR/gate.py" "$@"
+}
+
 action=${1:-help}
 if [ "$#" -gt 0 ]; then
   shift
@@ -305,6 +312,7 @@ case "$action" in
   bench-oltp) cmd_bench_oltp "$@" ;;
   bench-olap) cmd_bench_olap "$@" ;;
   score) cmd_score "$@" ;;
+  gate) cmd_gate "$@" ;;
   help|-h|--help) usage ;;
   *)
     echo "bench.sh: unknown command '$action'" >&2
