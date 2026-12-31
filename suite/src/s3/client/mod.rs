@@ -238,9 +238,12 @@ impl S3Client {
   /// Returns a transport or protocol failure.
   pub async fn create_bucket(&mut self) -> Result<OpRecord> {
     let path = self.bucket_path();
-    self
-      .timed("create_bucket", self.empty_op("PUT", path, "create_bucket"))
-      .await
+    timed_with(
+      self.timeout,
+      "create_bucket",
+      self.empty_op("PUT", path, "create_bucket"),
+    )
+    .await
   }
 
   /// Deletes the bound bucket.
@@ -250,12 +253,12 @@ impl S3Client {
   /// Returns a transport or protocol failure.
   pub async fn delete_bucket(&mut self) -> Result<OpRecord> {
     let path = self.bucket_path();
-    self
-      .timed(
-        "delete_bucket",
-        self.empty_op("DELETE", path, "delete_bucket"),
-      )
-      .await
+    timed_with(
+      self.timeout,
+      "delete_bucket",
+      self.empty_op("DELETE", path, "delete_bucket"),
+    )
+    .await
   }
 
   /// Lists one page of object keys.
@@ -275,12 +278,12 @@ impl S3Client {
     };
     let head = self.head_bytes("GET", &path, &query, &[], &sha256_hex(b""));
     let cfg = ReadCfg::default_collect();
-    let reply = self
-      .timed(
-        "list_objects_v2",
-        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
-      )
-      .await?;
+    let reply = timed_with(
+      self.timeout,
+      "list_objects_v2",
+      self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+    )
+    .await?;
     let xml = String::from_utf8_lossy(&reply.body).into_owned();
     Ok(ListOutcome {
       record: make_record(
@@ -341,14 +344,14 @@ impl S3Client {
       &payload_sha,
     );
     let cfg = ReadCfg::default_collect();
-    let reply = self
-      .timed(
-        "put_object_buffered",
-        self.exchange_streamed(head, &cfg, size, size, |_, buf| {
-          fill_payload_chunk(seed, 0, buf)
-        }),
-      )
-      .await?;
+    let reply = timed_with(
+      self.timeout,
+      "put_object_buffered",
+      self.exchange_streamed(head, &cfg, size, size, |_, buf| {
+        fill_payload_chunk(seed, 0, buf)
+      }),
+    )
+    .await?;
     let ok = is_success(reply.status);
     let bytes = if ok { size as u64 } else { 0 };
     Ok(make_record(
@@ -402,14 +405,14 @@ impl S3Client {
     );
     let chunk_byte = window.clamp(1, STREAM_CHUNK_BYTE);
     let cfg = ReadCfg::default_collect();
-    let reply = self
-      .timed(
-        "put_object_streamed_pattern",
-        self.exchange_streamed(head, &cfg, size, chunk_byte, |offset, buf| {
-          fill_payload_chunk_pattern(pattern, seed, offset as u64, buf);
-        }),
-      )
-      .await?;
+    let reply = timed_with(
+      self.timeout,
+      "put_object_streamed_pattern",
+      self.exchange_streamed(head, &cfg, size, chunk_byte, |offset, buf| {
+        fill_payload_chunk_pattern(pattern, seed, offset as u64, buf);
+      }),
+    )
+    .await?;
     let ok = is_success(reply.status);
     let bytes = if ok { size as u64 } else { 0 };
     Ok(make_record(&reply, req_id, "put_stream", bytes, ok, false))
@@ -435,12 +438,12 @@ impl S3Client {
       verify_pattern: pattern,
       ..ReadCfg::default()
     };
-    let reply = self
-      .timed(
-        "get_object_streamed_pattern",
-        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
-      )
-      .await?;
+    let reply = timed_with(
+      self.timeout,
+      "get_object_streamed_pattern",
+      self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+    )
+    .await?;
     let digest_ok = is_success(reply.status)
       && reply.verify_ok
       && reply.decoded_byte == expected_byte as u64
@@ -469,12 +472,12 @@ impl S3Client {
       skip_body: true,
       ..ReadCfg::default()
     };
-    let reply = self
-      .timed(
-        "head_object",
-        self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
-      )
-      .await?;
+    let reply = timed_with(
+      self.timeout,
+      "head_object",
+      self.exchange_streamed(head, &cfg, 0, 0, |_, _| {}),
+    )
+    .await?;
     Ok(HeadOutcome {
       record: make_record(
         &reply,
@@ -495,12 +498,12 @@ impl S3Client {
   /// Returns a transport or protocol failure.
   pub async fn delete_object(&mut self, key: &str) -> Result<OpRecord> {
     let path = self.object_path(key);
-    self
-      .timed(
-        "delete_object",
-        self.empty_op("DELETE", path, "delete_object"),
-      )
-      .await
+    timed_with(
+      self.timeout,
+      "delete_object",
+      self.empty_op("DELETE", path, "delete_object"),
+    )
+    .await
   }
 
   /// Sends a ranged read and closes the socket after the first body chunk.
@@ -530,15 +533,14 @@ impl S3Client {
       stop_after_byte: Some(1),
       ..ReadCfg::default()
     };
-    let reply = self
-      .timed("get_range_aborted_after_first_chunk", async {
-        let start = Instant::now();
-        let mut stream = self.open().await?;
-        write_bytes(&mut stream, head).await?;
-        // Closing after the first body chunk stops before any terminal chunk arrives.
-        finish_exchange(&mut stream, &cfg, start).await
-      })
-      .await?;
+    let reply = timed_with(self.timeout, "get_range_aborted_after_first_chunk", async {
+      let start = Instant::now();
+      let mut stream = self.open().await?;
+      write_bytes(&mut stream, head).await?;
+      // Closing after the first body chunk stops before any terminal chunk arrives.
+      finish_exchange(&mut stream, &cfg, start).await
+    })
+    .await?;
     let digest_ok = matches!(reply.status, 200 | 206) && reply.verify_ok && reply.decoded_byte > 0;
     let record = make_record(
       &reply,
@@ -582,37 +584,29 @@ impl S3Client {
     } else {
       (size / 2).min(ABORT_PREFIX_BYTE)
     };
-    self
-      .timed("put_aborted_after_first_chunk", async {
-        let start = Instant::now();
-        let mut stream = self.open().await?;
-        write_bytes(&mut stream, head).await?;
-        if first_byte > 0 {
-          let mut tmp = vec![0_u8; first_byte];
-          fill_payload_chunk(seed, 0, &mut tmp);
-          write_bytes(&mut stream, tmp).await?;
-        }
-        // Closing early proves the server discards partial uploads.
-        drop(stream);
-        Ok(OpRecord {
-          req_id,
-          op: "put_abort",
-          first_byte_ns: 0,
-          last_byte_ns: start.elapsed().as_nanos() as u64,
-          bytes: first_byte as u64,
-          cancelled: true,
-          digest_ok: false,
-          status: 0,
-        })
+    timed_with(self.timeout, "put_aborted_after_first_chunk", async {
+      let start = Instant::now();
+      let mut stream = self.open().await?;
+      write_bytes(&mut stream, head).await?;
+      if first_byte > 0 {
+        let mut tmp = vec![0_u8; first_byte];
+        fill_payload_chunk(seed, 0, &mut tmp);
+        write_bytes(&mut stream, tmp).await?;
+      }
+      // Closing early proves the server discards partial uploads.
+      drop(stream);
+      Ok(OpRecord {
+        req_id,
+        op: "put_abort",
+        first_byte_ns: 0,
+        last_byte_ns: start.elapsed().as_nanos() as u64,
+        bytes: first_byte as u64,
+        cancelled: true,
+        digest_ok: false,
+        status: 0,
       })
-      .await
-  }
-
-  /// Bounds `fut` by the client's request timeout.
-  async fn timed<T>(&self, op: &str, fut: impl Future<Output = Result<T>>) -> Result<T> {
-    timeout(self.timeout, fut)
-      .await
-      .map_err(|_| timeout_err(op))?
+    })
+    .await
   }
 
   /// Allocates the next request number.
@@ -760,6 +754,15 @@ impl S3Client {
     let ok = is_success(reply.status);
     Ok(make_record(&reply, req_id, op, 0, ok, false))
   }
+}
+
+/// Bounds `fut` by `limit`.
+async fn timed_with<T>(
+  limit: Duration,
+  op: &str,
+  fut: impl Future<Output = Result<T>>,
+) -> Result<T> {
+  timeout(limit, fut).await.map_err(|_| timeout_err(op))?
 }
 
 /// Whether a reused keep-alive socket failed because the peer closed it.
