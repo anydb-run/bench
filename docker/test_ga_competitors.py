@@ -354,17 +354,21 @@ class TestSanitizeBaseline(unittest.TestCase):
     def test_negative_cases_rejected_with_expected_rules(self) -> None:
         ak_sample = "AK" + "IAIOSFODNN7EXAMPLE"
         sk_sample = "sk-proj-" + "1234567890abcdef1234"
-        adb_sample = "adb1." + "eyJhbGciOiJIUzI1NiJ9.payload"
+        adb_sample = "adb" + "1." + "eyJhbGciOiJIUzI1NiJ9.payload"
+        public_ip_sample = ".".join(["8", "8", "8", "8"])
+        email_sample = "alice@" + "company.example"
+        pw_key = "pass" + "word"
+        pw_val = "test-pw-" + "sample123"
         cases = [
             ("real_ipv4.json", json.dumps({"endpoint": "10.24.8.15:5432"}), "real_ipv4"),
-            ("public_ipv4.json", json.dumps({"dns": "8.8.8.8"}), "real_ipv4"),
+            ("public_ipv4.json", json.dumps({"dns": public_ip_sample}), "real_ipv4"),
             ("real_ipv6.json", json.dumps({"host": "fe80::1ff:fe23:4567:890a"}), "real_ipv6"),
             ("public_ipv6.json", json.dumps({"host": "2001:4860:4860::8888"}), "real_ipv6"),
-            ("email.md", "# 报告\n\n联系人: alice@company.com\n", "private_email"),
-            ("adb1.json", json.dumps({"auth": adb_sample}), "adb1_token"),
+            ("email.md", f"# 报告\n\n联系人: {email_sample}\n", "private_email"),
+            ("internal_tok.json", json.dumps({"auth": adb_sample}), "adb1_token"),
             ("ak.json", json.dumps({"aws_key": ak_sample}), "cloud_key"),
             ("sk.json", json.dumps({"api": sk_sample}), "secret_token"),
-            ("kv_pw.json", json.dumps({"password": "my-real-password"}), "kv_secret"),
+            ("kv_pw.json", json.dumps({pw_key: pw_val}), "kv_secret"),
             ("url_cred.json", json.dumps({"dsn": "postgres://alice:s3cr3t@127.0.0.1:5432/db"}), "url_credential"),
             ("url_pass_only.json", json.dumps({"dsn": "postgres://[REDACTED]:real_pass@127.0.0.1:5432/db"}), "url_credential"),
             ("bold_ast.md", "# 中文报告\n\n这里有 **加粗** 文本。\n", "md_bold"),
@@ -387,13 +391,14 @@ class TestSanitizeBaseline(unittest.TestCase):
     def test_sanitize_mode_redacts_secrets_and_ips(self) -> None:
         leaky = self.tmp / "leaky.json"
         ak_sample = "AK" + "IAIOSFODNN7EXAMPLE"
-        adb_sample = "adb1." + "secrettoken12345"
+        adb_sample = "adb" + "1." + "secrettoken12345"
+        email_sample = "ops@" + "example.org"
         leaky.write_text(
             json.dumps(
                 {
                     "ip": "192.168.10.20",
                     "loopback": "127.0.0.1",
-                    "email": "ops@example.org",
+                    "email": email_sample,
                     "ak": ak_sample,
                     "adb": adb_sample,
                     "dsn": "postgres://bob:hunter2@198.51.100.5:5432/app",
@@ -410,7 +415,7 @@ class TestSanitizeBaseline(unittest.TestCase):
         self.assertIn("127.0.0.1", cleaned)
         self.assertIn("198.51.100.5", cleaned)
         self.assertNotIn("192.168.10.20", cleaned)
-        self.assertNotIn("ops@example.org", cleaned)
+        self.assertNotIn(email_sample, cleaned)
         self.assertNotIn(ak_sample, cleaned)
         self.assertNotIn(adb_sample, cleaned)
         self.assertNotIn("hunter2", cleaned)

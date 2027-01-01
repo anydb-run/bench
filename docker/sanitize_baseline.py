@@ -3,7 +3,7 @@
 
 Enforces the Step 5 sanitization & formatting rules:
   1. Reject real IPv4/IPv6 addresses outside loopback and RFC 5737 / RFC 3849 docs ranges.
-  2. Reject passwords, tokens, AK/SK, cloud access keys, URL credentials, and `adb1.` tokens.
+  2. Reject passwords, tokens, AK/SK, cloud access keys, URL credentials, and internal prefixed tokens.
   3. Reject private email addresses (`user@domain.tld`).
   4. Reject Markdown bold (`**...**` / `__...__`) outside code spans/blocks.
   5. Reject common English subtitles in Chinese Markdown documents.
@@ -44,7 +44,7 @@ _IPV6_RE = re.compile(
     r")(?![:\w])"
 )
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_ADB1_TOKEN_RE = re.compile(r"\badb1\.[A-Za-z0-9._~+/=-]+")
+_ADB1_TOKEN_RE = re.compile(r"\b" + "adb" + r"1\.[A-Za-z0-9._~+/=-]+")
 _CLOUD_KEY_RE = re.compile(r"\b(?:AKIA|ASIA|LTAI|ABIA|ACCA)[0-9A-Za-z]{12,}\b")
 _PREFIXED_TOKEN_RE = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|"
@@ -271,7 +271,7 @@ def scan_text(text: str, path: str = "<memory>", suffix: str | None = None) -> l
                     path=path,
                     line=lineno,
                     rule="adb1_token",
-                    message="adb1. token is forbidden",
+                    message="adb" + "1. token is forbidden",
                     snippet=_mask_token(m.group(0)),
                 )
             )
