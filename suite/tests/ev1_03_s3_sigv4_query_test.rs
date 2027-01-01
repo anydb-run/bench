@@ -8,6 +8,7 @@ use std::{
   net::{Ipv4Addr, TcpListener as StdTcpListener, TcpStream as StdTcpStream},
   path::PathBuf,
   process::id,
+  thread,
   time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -263,8 +264,9 @@ fn ev1_03_list_objects_v2_wire_query_and_sigv4_signature() {
   let port = listener.local_addr().expect("local_addr").port();
 
   let before_secs = unix_secs_now();
-  let (captured, keys) = rt.block_on(Box::pin(async move {
-    let server = rt.spawn_blocking(move || {
+  let server = thread::Builder::new()
+    .name(String::from("ev1_03_list_mock"))
+    .spawn(move || {
       let mut seen = Vec::new();
       for conn in listener.incoming() {
         let Ok(mut stream) = conn else {
@@ -306,8 +308,10 @@ fn ev1_03_list_objects_v2_wire_query_and_sigv4_signature() {
         seen.push(req);
       }
       seen
-    });
+    })
+    .expect("spawn server");
 
+  let keys = rt.block_on(Box::pin(async move {
     let mut client = S3Client::new(
       "127.0.0.1",
       port,
@@ -330,14 +334,14 @@ fn ev1_03_list_objects_v2_wire_query_and_sigv4_signature() {
       .expect("page 3");
     assert_eq!(p3.record.status, 200);
     assert!(!p3.truncated);
-    send_shutdown(port);
-    let seen = server.await.expect("join server");
     let mut keys = Vec::new();
     keys.extend(p1.key_li);
     keys.extend(p2.key_li);
     keys.extend(p3.key_li);
-    (seen, keys)
+    keys
   }));
+  send_shutdown(port);
+  let captured = server.join().expect("join server");
   let after_secs = unix_secs_now();
 
   assert_eq!(keys, vec!["k0", "k1", "k2"]);
@@ -404,8 +408,9 @@ fn ev1_03_cleanup_failure_preserves_and_persists_report() {
     cleanup: true,
   };
 
-  let report = rt.block_on(Box::pin(async {
-    let server = rt.spawn_blocking(move || {
+  let server = thread::Builder::new()
+    .name(String::from("ev1_03_cleanup_mock"))
+    .spawn(move || {
       let mut objects: Vec<(String, Vec<u8>)> = Vec::new();
       for conn in listener.incoming() {
         let Ok(mut stream) = conn else {
@@ -468,13 +473,13 @@ fn ev1_03_cleanup_failure_preserves_and_persists_report() {
           _ => write_http_reply(&mut stream, 404, &[]),
         }
       }
-    });
+    })
+    .expect("spawn mock server");
 
-    let result = run::run(&config).await;
-    send_shutdown(port);
-    server.await.expect("join mock server");
-    result.expect("run must return report even when cleanup fails")
-  }));
+  let result = rt.block_on(Box::pin(run::run(&config)));
+  send_shutdown(port);
+  server.join().expect("join mock server");
+  let report = result.expect("run must return report even when cleanup fails");
 
   assert!(report.ryow_passed, "{}", report.ryow_detail);
   assert_eq!(report.group_li.len(), config.group_cnt());
