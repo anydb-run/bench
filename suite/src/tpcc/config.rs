@@ -8,6 +8,7 @@
 //! listener; `primary` selects it statically. Keeping each AnyDB run next to
 //! its TiDB twin keeps environmental drift symmetric.
 
+use core::slice;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -412,7 +413,7 @@ impl TpccPlan {
     let config = &self.config;
     let pair = config.pair();
     let target_li: &[Target] = if config.tidb_baseline.is_some() {
-      core::slice::from_ref(&config.primary)
+      slice::from_ref(&config.primary)
     } else {
       &pair
     };

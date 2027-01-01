@@ -111,8 +111,16 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     None
   };
   validate_input(tpcc_plan.as_ref(), sys_plan.as_ref())?;
-  let tpcc_baseline = tpcc_plan.as_ref().map(load_tpcc_baseline).transpose()?;
-  let sys_baseline = sys_plan.as_ref().map(load_sys_baseline).transpose()?;
+  let tpcc_baseline = tpcc_plan
+    .as_ref()
+    .map(load_tpcc_baseline)
+    .transpose()?
+    .flatten();
+  let sys_baseline = sys_plan
+    .as_ref()
+    .map(load_sys_baseline)
+    .transpose()?
+    .flatten();
   let server_cmd_hint = cli
     .server_cmd_li
     .iter()

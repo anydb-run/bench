@@ -286,7 +286,7 @@ fn tpcc_tidb_baseline_round_trips_and_fails_closed_on_scale_mismatch() {
     .verify_plan(&plan)
     .expect("baseline matches smoke plan");
 
-  let mut replayed = TpccReport::new(cfg.warehouse_li, cfg.warmup_s, cfg.run_s);
+  let mut replayed = TpccReport::new(cfg.warehouse_li.clone(), cfg.warmup_s, cfg.run_s);
   let tidb = loaded
     .sample_map
     .remove(&(1, 1))

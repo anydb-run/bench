@@ -5,6 +5,7 @@
 //! and thread count, an AnyDB warm-up and measured run immediately followed by
 //! the TiDB pair. The AnyDB/TiDB adjacency keeps environmental drift symmetric.
 
+use core::slice;
 use std::path::{Path, PathBuf};
 
 use crate::{
@@ -412,7 +413,7 @@ impl SysPlan {
     let config = &self.config;
     let pair = config.pair();
     let target_li: &[Target] = if config.tidb_baseline.is_some() {
-      core::slice::from_ref(&config.primary)
+      slice::from_ref(&config.primary)
     } else {
       &pair
     };
