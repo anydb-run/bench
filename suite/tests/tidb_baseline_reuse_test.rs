@@ -3,6 +3,7 @@
 use std::{
   env, fs,
   path::{Path, PathBuf},
+  process,
 };
 
 use anydb_bench::{
@@ -184,7 +185,7 @@ fn single_target_tpch_and_ycsb_plans_skip_tidb() {
 }
 
 fn temp_json_path(tag: &str) -> PathBuf {
-  env::temp_dir().join(format!("anydb-bench-{tag}-{}.json", std::process::id()))
+  env::temp_dir().join(format!("anydb-bench-{tag}-{}.json", process::id()))
 }
 
 fn sample_tpcc_op(op: &str) -> TpccOp {
