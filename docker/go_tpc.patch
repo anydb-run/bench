@@ -19,19 +19,48 @@
  
  	for rows.Next() {
  		rawResult := make([][]byte, len(cols))
-@@ -76,7 +81,11 @@
+@@ -76,18 +81,27 @@
  			if raw == nil {
  				row[i] = "\\N"
  			} else {
 -				row[i] = string(raw)
 +				value := string(raw)
-+				if i < len(colTyps) && strings.EqualFold(colTyps[i].DatabaseTypeName(), "date") && len(value) > 10 {
-+					value = value[:10]
++				if i < len(colTyps) && colTyps[i] != nil {
++					typeName := colTyps[i].DatabaseTypeName()
++					if strings.EqualFold(typeName, "date") && len(value) > 10 {
++						value = value[:10]
++					} else if strings.EqualFold(typeName, "bpchar") {
++						value = strings.TrimRight(value, " ")
++					}
 +				}
 +				row[i] = value
  			}
  		}
  		got = append(got, row)
+ 	}
+ 	if w.cfg.ScaleFactor == 1 && w.cfg.EnableOutputCheck {
+-		return checkOutput(queryColPrecisions[queryName], ans[queryName], got)
++		return checkOutput(queryColPrecisions[queryName], ans[queryName], got, colTyps...)
+ 	}
+ 	return nil
+ }
+ 
+-func checkOutput(colPrecisions []precision, expect [][]string, got [][]string) (ret error) {
++func checkOutput(colPrecisions []precision, expect [][]string, got [][]string, colTyps ...*sql.ColumnType) (ret error) {
+ 	if len(expect) != len(got) {
+ 		return fmt.Errorf("expect %d rows, got %d rows", len(expect), len(got))
+ 	}
+@@ -99,6 +113,10 @@
+ 	for i, row := range got {
+ 		for j, column := range row {
+ 			expectStr := expect[i][j]
++			if j < len(colTyps) && colTyps[j] != nil && strings.EqualFold(colTyps[j].DatabaseTypeName(), "bpchar") {
++				expectStr = strings.TrimRight(expectStr, " ")
++				column = strings.TrimRight(column, " ")
++			}
+ 			ret = fmt.Errorf("expect %s at row %d column %d, got %s", expectStr, i, j, column)
+ 
+ 			// 2.1.3.5
 --- tpch/query.go
 +++ tpch/query.go
 @@ -683,7 +683,7 @@
