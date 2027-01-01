@@ -619,7 +619,7 @@ fn parse_cli() -> Res<Option<Cfg>> {
   let (mut ops, mut warmup, mut rows) = (1_000_usize, 100_usize, 10_000_usize);
   let (mut in_li, mut modes) = (vec![1, 4, 16, 64, 256, 1024, 1025], vec![Mode::Pk]);
   while let Some(arg) = args.next() {
-    let val = || args.next().ok_or_else(|| format!("missing {arg}"));
+    let mut val = || args.next().ok_or_else(|| format!("missing {arg}"));
     let num = |s: String| s.trim().parse().map_err(|e| format!("{arg}: {e}"));
     match arg.as_str() {
       "-h" | "--help" => return Ok(None),

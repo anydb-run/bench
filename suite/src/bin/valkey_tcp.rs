@@ -611,7 +611,7 @@ fn real_main() -> Result<(), String> {
     stdout.write_all(md.as_bytes()).map_err(err_s)?;
   }
   stdout.flush().map_err(err_s)?;
-  if checks.iter().any(|c| !c.passed) {
+  if checks.iter().any(|c| !c.1) {
     return Err(String::from("valkey_tcp benchmark assertions failed"));
   }
   Ok(())

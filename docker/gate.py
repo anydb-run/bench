@@ -38,6 +38,7 @@ SUPPORTED_SCHEMAS = (
     "mail",
     "valkey_meter",
     "valkey_tcp",
+    "worker_cross",
     "point_in",
 )
 
@@ -67,6 +68,14 @@ SCALE_KEYS = {
         "persistence_tier",
         "topology_tier",
         "metering_enabled",
+    ),
+    "worker_cross": (
+        "requests",
+        "warmup",
+        "concurrency",
+        "topology_tier",
+        "persistence_tier",
+        "workload_mix",
     ),
     "point_in": ("rows", "ops", "warmup", "txn_mode", "index_mode"),
 }
@@ -187,6 +196,9 @@ def detect_schema(data: Any, path: str) -> str:
     if data.get("benchmark") == "valkey_tcp" and isinstance(data.get("group_li"), list):
         return "valkey_tcp"
 
+    if data.get("benchmark") == "worker_cross" and isinstance(data.get("group_li"), list):
+        return "worker_cross"
+
     if "raw_rep_li" in data and isinstance(data.get("raw_rep_li"), list):
         if "metering_enabled" in data or "valkey" in title or "meter" in title:
             return "valkey_meter"
@@ -223,7 +235,11 @@ def detect_schema(data: Any, path: str) -> str:
 
 
 def extract_scale(schema: str, data: dict[str, Any]) -> dict[str, Any]:
-    source = data.get("params") if schema in ("valkey_meter", "valkey_tcp") else data
+    source = (
+        data.get("params")
+        if schema in ("valkey_meter", "valkey_tcp", "worker_cross")
+        else data
+    )
     if not isinstance(source, dict):
         return {}
     out: dict[str, Any] = {}
@@ -603,6 +619,47 @@ def parse_report(path: str) -> dict[str, Any]:
                 add_metric(item_key, key, group.get(key), "lower", "us")
             add_metric(item_key, "peak_rss_byte", group.get("peak_rss_byte"), "lower", "byte")
 
+    elif schema == "worker_cross":
+        groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
+        params = data.get("params") if isinstance(data.get("params"), dict) else {}
+        trace_syscall = params.get("trace_syscall") is True
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            grp = str(group.get("group", "?"))
+            comp = str(group.get("competitor_name", "none"))
+            topo = str(group.get("topology_tier", "?"))
+            pers = str(group.get("persistence_tier", "?"))
+            wl = str(group.get("workload", "?"))
+            conc = group.get("concurrency", "?")
+            item_key = f"{grp}-{comp}-{topo}-{pers}-{wl}-c{conc}"
+            items.setdefault(item_key, {})
+            add_metric(item_key, "qps", group.get("qps"), "higher", "ops")
+            for key in ("p50_us", "p95_us", "p99_us", "p999_us"):
+                add_metric(item_key, key, group.get(key), "lower", "us")
+            add_metric(item_key, "syscall_per_req", group.get("syscall_per_req"), "lower", "count")
+            add_metric(
+                item_key,
+                "ctx_switch_per_req",
+                group.get("ctx_switch_per_req"),
+                "lower",
+                "count",
+            )
+            if grp == "embedded_worker":
+                for metric in ("internal_tcp_connect_cnt", "internal_loopback_send_cnt"):
+                    raw_val = group.get(metric)
+                    val = finite_float(raw_val)
+                    hard_limit_samples.append(
+                        {
+                            "dimension": "worker_cross",
+                            "metric": metric,
+                            "value": val,
+                            "raw_value": raw_val,
+                            "unit": "count",
+                            "require_present": trace_syscall,
+                        }
+                    )
+
     elif schema == "point_in":
         results = data.get("results") if isinstance(data.get("results"), list) else []
         for row in results:
@@ -674,6 +731,8 @@ def check_hard_limits(
         if limit is None:
             continue
         val = sample["value"]
+        if val is None and not sample.get("require_present", True):
+            continue
         if val is None or val > limit + EPS:
             failures.append(
                 {
@@ -824,7 +883,7 @@ def evaluate_suite(
                                 }
                             )
                         continue
-                    if unit.lower() == "byte" and direction == "lower":
+                    if unit.lower() in ("byte", "count") and direction == "lower":
                         if b_val < 0.0 or c_val < 0.0:
                             regressions.append(
                                 {

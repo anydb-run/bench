@@ -899,6 +899,179 @@ class TestGate(unittest.TestCase):
             run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
         )
 
+    def test_worker_cross_schema_gate(self) -> None:
+        base = {
+            "benchmark": "worker_cross",
+            "title": "anydb worker cross-protocol benchmark",
+            "git_sha": "deadbeef",
+            "topology_tier": "single_node_wal",
+            "persistence_tier": "strong_always",
+            "params": {
+                "requests": 10000,
+                "warmup": 500,
+                "concurrency": [32],
+                "topology_tier": "single_node_wal",
+                "persistence_tier": "strong_always",
+                "workload_mix": "composite_biz",
+                "trace_syscall": True,
+            },
+            "checks": [
+                {"name": "worker_cross_matrix_complete", "passed": True, "detail": "3 of 3 groups"},
+                {"name": "exclusive_serial_window", "passed": True, "detail": "clean"},
+                {"name": "result_consistency_ok", "passed": True, "detail": "verified"},
+                {"name": "zero_internal_tcp", "passed": True, "detail": "0 connect 0 send"},
+            ],
+            "group_li": [
+                {
+                    "group": "embedded_worker",
+                    "competitor_name": "anydb_worker",
+                    "topology_tier": "single_node_wal",
+                    "persistence_tier": "strong_always",
+                    "workload": "composite_biz",
+                    "concurrency": 32,
+                    "qps": 85000.0,
+                    "p50_us": 320.0,
+                    "p95_us": 580.0,
+                    "p99_us": 810.0,
+                    "p999_us": 1350.0,
+                    "syscall_per_req": 4.2,
+                    "ctx_switch_per_req": 0.4,
+                    "internal_tcp_connect_cnt": 0,
+                    "internal_loopback_send_cnt": 0,
+                },
+                {
+                    "group": "external_tcp_anydb",
+                    "competitor_name": "anydb_tcp",
+                    "topology_tier": "single_node_wal",
+                    "persistence_tier": "strong_always",
+                    "workload": "composite_biz",
+                    "concurrency": 32,
+                    "qps": 42000.0,
+                    "p50_us": 680.0,
+                    "p95_us": 1200.0,
+                    "p99_us": 1750.0,
+                    "p999_us": 2900.0,
+                    "syscall_per_req": 18.5,
+                    "ctx_switch_per_req": 2.4,
+                    "internal_tcp_connect_cnt": 12,
+                    "internal_loopback_send_cnt": 30000,
+                },
+                {
+                    "group": "external_tcp_competitor",
+                    "competitor_name": "valkey",
+                    "topology_tier": "single_node_wal",
+                    "persistence_tier": "strong_always",
+                    "workload": "composite_biz",
+                    "concurrency": 32,
+                    "qps": 39000.0,
+                    "p50_us": 740.0,
+                    "p95_us": 1300.0,
+                    "p99_us": 1900.0,
+                    "p999_us": 3200.0,
+                    "syscall_per_req": None,
+                    "ctx_switch_per_req": None,
+                    "internal_tcp_connect_cnt": None,
+                    "internal_loopback_send_cnt": None,
+                },
+            ],
+            "decomposition_li": [
+                {
+                    "kind": "a_vs_b",
+                    "workload": "composite_biz",
+                    "concurrency": 32,
+                    "qps_ratio": 2.024,
+                    "p50_diff_us": -360.0,
+                    "p99_diff_us": -940.0,
+                    "syscall_saved_per_req": 14.3,
+                    "ctx_switch_saved_per_req": 2.0,
+                }
+            ],
+        }
+        bp = write_json(self.tmp, "worker_cross-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "worker_cross")
+
+        # Hard limit: embedded_worker must have 0 internal TCP connect/send.
+        for field in ("internal_tcp_connect_cnt", "internal_loopback_send_cnt"):
+            with self.subTest(hard_limit=field):
+                bad_hl = copy.deepcopy(base)
+                bad_hl["group_li"][0][field] = 1
+                hlp = write_json(self.tmp, f"wc-hl-{field}.json", bad_hl)
+                proc_hl, out_hl = run_gate(
+                    "--baseline", bp, "--current", hlp, "--json", expect_json=True
+                )
+                self.assertEqual(proc_hl.returncode, 1, proc_hl.stdout + proc_hl.stderr)
+                assert out_hl is not None
+                self.assertGreaterEqual(out_hl["summary"]["failed_hard_limits"], 1)
+
+        # Missing trace counts when trace_syscall=True also fails hard limit; disabled passes.
+        missing_trace = copy.deepcopy(base)
+        missing_trace["group_li"][0]["internal_tcp_connect_cnt"] = None
+        mtp = write_json(self.tmp, "wc-missing-trace.json", missing_trace)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mtp)[0].returncode, 1)
+
+        no_trace = copy.deepcopy(base)
+        no_trace["params"]["trace_syscall"] = False
+        for grp in no_trace["group_li"]:
+            grp["syscall_per_req"] = None
+            grp["ctx_switch_per_req"] = None
+            grp["internal_tcp_connect_cnt"] = None
+            grp["internal_loopback_send_cnt"] = None
+        ntp = write_json(self.tmp, "wc-no-trace.json", no_trace)
+        self.assertEqual(run_gate("--baseline", ntp, "--current", ntp)[0].returncode, 0)
+
+        # QPS drop > 10% exits 1.
+        drop_qps = copy.deepcopy(base)
+        drop_qps["group_li"][0]["qps"] = 72000.0
+        qp = write_json(self.tmp, "wc-qps.json", drop_qps)
+        self.assertEqual(run_gate("--baseline", bp, "--current", qp)[0].returncode, 1)
+
+        # Latency & syscall/ctx_switch rise > 20% exits 1.
+        for metric in ("p50_us", "p95_us", "p99_us", "p999_us", "syscall_per_req", "ctx_switch_per_req"):
+            with self.subTest(metric=metric):
+                rise = copy.deepcopy(base)
+                rise["group_li"][0][metric] = base["group_li"][0][metric] * 1.25
+                rp = write_json(self.tmp, f"wc-{metric}.json", rise)
+                proc_r, out_r = run_gate(
+                    "--baseline", bp, "--current", rp, "--json", expect_json=True
+                )
+                self.assertEqual(proc_r.returncode, 1, proc_r.stdout + proc_r.stderr)
+                assert out_r is not None
+                self.assertEqual(out_r["suites"][0]["regressions"][0]["metric"], metric)
+
+        # Failed check exits 1.
+        bad_chk = copy.deepcopy(base)
+        bad_chk["checks"][1]["passed"] = False
+        bcp = write_json(self.tmp, "wc-chk.json", bad_chk)
+        self.assertEqual(run_gate("--baseline", bp, "--current", bcp)[0].returncode, 1)
+
+        # Scale mismatches exit 2.
+        for field, bad_val in (
+            ("requests", 20000),
+            ("warmup", 1000),
+            ("concurrency", [8, 32]),
+            ("topology_tier", "three_node_quorum"),
+            ("persistence_tier", "ref_everysec"),
+            ("workload_mix", "pg_point_rw"),
+        ):
+            with self.subTest(scale_field=field):
+                bad_scale = copy.deepcopy(base)
+                bad_scale["params"][field] = bad_val
+                sp = write_json(self.tmp, f"wc-scale-{field}.json", bad_scale)
+                self.assertEqual(run_gate("--baseline", bp, "--current", sp)[0].returncode, 2)
+
+        # Missing item exits 2 strictly, 0 with --allow-missing.
+        missing_item = copy.deepcopy(base)
+        missing_item["group_li"] = base["group_li"][:2]
+        mp = write_json(self.tmp, "wc-missing.json", missing_item)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mp)[0].returncode, 2)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
+        )
+
     def test_bench_sh_gate_forward(self) -> None:
         p = str(BASELINE_DIR / "ycsb-8core.json")
         proc = subprocess.run(

@@ -233,7 +233,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let (mut sessions_li, mut pipeline_li, mut cmd_li) = (None, None, None);
 
   while let Some(arg) = args.next() {
-    let val = || {
+    let mut val = || {
       args
         .next()
         .ok_or_else(|| format!("missing value for {arg}"))
