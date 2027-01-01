@@ -12,11 +12,13 @@
 //! the strict `tpcc check` transcript, and [`TpccReport`] pairs both targets
 //! per warehouse and thread count with `NEW_ORDER` / `PAYMENT` p50 and p99.
 
+pub mod baseline;
 pub mod check;
 pub mod config;
 pub mod measurement;
 pub mod report;
 
+pub use baseline::{TpccTiDbBaseline, load_tidb_baseline};
 pub use check::{CHECK_ALL_CONDITION_CNT, TpccCheck};
 pub use config::{
   DEFAULT_GO_TPC, DEFAULT_GO_TPC_SRC, Phase, TpccConfig, TpccInvocation, TpccPlan,

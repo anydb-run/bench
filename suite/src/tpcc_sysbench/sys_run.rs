@@ -4,7 +4,7 @@
 use anydb_bench::{
   sysbench::{
     Phase as SysPhase, SysInvocation, SysParam, SysPlan, SysReport, SysSample, SysStat,
-    failure_line_li,
+    SysTiDbBaseline, failure_line_li, load_tidb_baseline,
   },
   work_dir::WorkDir,
 };
@@ -21,11 +21,22 @@ impl PairReport<SysSample> for SysReport {
   }
 }
 
+/// Loads and verifies the offline TiDB baseline against `plan` scaling keys.
+pub(crate) fn load_baseline_for_plan(plan: &SysPlan) -> Result<Option<SysTiDbBaseline>, String> {
+  let Some(path) = &plan.config().tidb_baseline else {
+    return Ok(None);
+  };
+  let loaded = load_tidb_baseline(path).map_err(|err| err.to_string())?;
+  loaded.verify_plan(plan).map_err(|err| err.to_string())?;
+  Ok(Some(loaded))
+}
+
 /// Runs one sysbench section and returns its report.
 pub(crate) async fn run_sysbench(
   rt: &Runtime,
   plan: &SysPlan,
   work_dir: &WorkDir,
+  mut baseline: Option<SysTiDbBaseline>,
 ) -> Result<SysReport, String> {
   let config = plan.config();
   let mut report = SysReport::new(
@@ -77,7 +88,23 @@ pub(crate) async fn run_sysbench(
           warmup_s: config.warmup_s,
           run_s: config.run_s,
         });
-        pair_push(&mut pending, inv.target, sample, &mut report)?;
+        if let Some(loaded) = baseline.as_mut() {
+          let tidb = loaded
+            .sample_map
+            .remove(&(inv.workload, inv.thread_cnt))
+            .ok_or_else(|| {
+              format!(
+                "sysbench baseline lacks TiDB sample for {} {}T",
+                inv.workload.name(),
+                inv.thread_cnt
+              )
+            })?;
+          report
+            .push_pair(sample, tidb)
+            .map_err(|err| err.to_string())?;
+        } else {
+          pair_push(&mut pending, inv.target, sample, &mut report)?;
+        }
       }
     }
   }

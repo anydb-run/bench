@@ -4,7 +4,7 @@
 use anydb_bench::{
   tpcc::{
     Phase as TpccPhase, TpccCheck, TpccInvocation, TpccMeasurement, TpccParam, TpccPlan,
-    TpccReport, TpccSample, check::failure_line_li,
+    TpccReport, TpccSample, TpccTiDbBaseline, check::failure_line_li, load_tidb_baseline,
   },
   work_dir::WorkDir,
 };
@@ -21,11 +21,22 @@ impl PairReport<TpccSample> for TpccReport {
   }
 }
 
+/// Loads and verifies the offline TiDB baseline against `plan` scaling keys.
+pub(crate) fn load_baseline_for_plan(plan: &TpccPlan) -> Result<Option<TpccTiDbBaseline>, String> {
+  let Some(path) = &plan.config().tidb_baseline else {
+    return Ok(None);
+  };
+  let loaded = load_tidb_baseline(path).map_err(|err| err.to_string())?;
+  loaded.verify_plan(plan).map_err(|err| err.to_string())?;
+  Ok(Some(loaded))
+}
+
 /// Runs one TPC-C section and returns its report.
 pub(crate) async fn run_tpcc(
   rt: &Runtime,
   plan: &TpccPlan,
   work_dir: &WorkDir,
+  mut baseline: Option<TpccTiDbBaseline>,
 ) -> Result<TpccReport, String> {
   let config = plan.config();
   let mut report = TpccReport::new(config.warehouse_li.clone(), config.warmup_s, config.run_s);
@@ -75,7 +86,22 @@ pub(crate) async fn run_tpcc(
           warmup_s: config.warmup_s,
           run_s: config.run_s,
         });
-        pair_push(&mut pending, inv.target, sample, &mut report)?;
+        if let Some(loaded) = baseline.as_mut() {
+          let tidb = loaded
+            .sample_map
+            .remove(&(inv.warehouse_cnt, inv.thread_cnt))
+            .ok_or_else(|| {
+              format!(
+                "tpcc baseline lacks TiDB sample for {}W {}T",
+                inv.warehouse_cnt, inv.thread_cnt
+              )
+            })?;
+          report
+            .push_pair(sample, tidb)
+            .map_err(|err| err.to_string())?;
+        } else {
+          pair_push(&mut pending, inv.target, sample, &mut report)?;
+        }
       }
       TpccPhase::Check => {
         let check = TpccCheck::parse(&outcome.text, "", inv.warehouse_cnt);
@@ -99,7 +125,12 @@ pub(crate) async fn run_tpcc(
     report.pair_cnt() == expected,
     format!("{} of {expected} pairs", report.pair_cnt()),
   );
-  let expected_check = config.warehouse_li.len() * config.pair().len();
+  let target_cnt = if baseline.is_some() {
+    1
+  } else {
+    config.pair().len()
+  };
+  let expected_check = config.warehouse_li.len() * target_cnt;
   let check_cnt = report
     .check_li
     .iter()

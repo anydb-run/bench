@@ -59,6 +59,8 @@ Options:
       --tidb-db <name>       tidb-server database name (default test)
       --tidb-user <name>     tidb-server login user (default root)
       --tidb-password <pw>   tidb-server login password (default empty)
+      --tpcc-tidb-baseline <path>      Reuse TiDB samples from a paired TPC-C JSON report
+      --sysbench-tidb-baseline <path>  Reuse TiDB samples from a paired sysbench JSON report
       --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
       --anydb-mariadb-cmd <cmd>  Spawn and stop the MariaDB anydbd listener
       --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
@@ -115,6 +117,14 @@ pub(crate) struct Cli {
   pub(crate) server_cmd_li: Vec<ServerCmd>,
   /// Declared durability tier enforced on PG/AnyDB-PG before running.
   pub(crate) persistence_tier: PersistenceTier,
+}
+
+impl Cli {
+  /// Whether any enabled section needs a live `tidb-server` connection.
+  pub(crate) fn needs_live_tidb(&self) -> bool {
+    (self.run_tpcc && self.tpcc.tidb_baseline.is_none())
+      || (self.run_sysbench && self.sys.tidb_baseline.is_none())
+  }
 }
 
 /// Parses the command line, returning early for `--help` and build actions.
@@ -290,6 +300,12 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
         let value = take_value(&raw_li, &mut idx, arg)?;
         cli.tpcc.tidb_password = value.clone();
         cli.sys.tidb_password = value;
+      }
+      "--tpcc-tidb-baseline" => {
+        cli.tpcc.tidb_baseline = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?));
+      }
+      "--sysbench-tidb-baseline" => {
+        cli.sys.tidb_baseline = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?));
       }
       "--anydbd-cmd" => cli.server_cmd_li.push(ServerCmd {
         target: Target::AnyDb,

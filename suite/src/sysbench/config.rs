@@ -92,6 +92,8 @@ pub struct SysConfig {
   pub tidb_user: String,
   /// `tidb-server` login password.
   pub tidb_password: String,
+  /// Optional paired sysbench JSON report whose `tidb` samples replace live runs.
+  pub tidb_baseline: Option<PathBuf>,
   /// Number of `sbtest` tables.
   pub table_cnt: u32,
   /// Rows per table.
@@ -127,6 +129,7 @@ impl SysConfig {
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
+      tidb_baseline: None,
       table_cnt: DEFAULT_TABLE_CNT,
       table_size: SMOKE_TABLE_SIZE,
       thread_li: vec![MIN_THREAD_CNT],
@@ -408,17 +411,23 @@ impl SysPlan {
   pub fn invocation_li(&self) -> Vec<SysInvocation> {
     let config = &self.config;
     let pair = config.pair();
-    let per_workload = config.phase_count();
-    let mut out_li = Vec::with_capacity(pair.len() * 2 + self.workload_li.len() * per_workload);
+    let target_li: &[Target] = if config.tidb_baseline.is_some() {
+      core::slice::from_ref(&config.primary)
+    } else {
+      &pair
+    };
+    let per_workload = config.phase_count(target_li.len());
+    let mut out_li =
+      Vec::with_capacity(target_li.len() * 2 + self.workload_li.len() * per_workload);
     for phase in [Phase::Cleanup, Phase::Prepare] {
-      for target in pair {
+      for &target in target_li {
         out_li.push(self.invocation(target, self.workload_li[0], phase, config.load_thread_cnt));
       }
     }
     for &workload in &self.workload_li {
       for &thread_cnt in &config.thread_li {
         for phase in [Phase::WarmUp, Phase::Run] {
-          for target in pair {
+          for &target in target_li {
             out_li.push(self.invocation(target, workload, phase, thread_cnt));
           }
         }
@@ -428,13 +437,25 @@ impl SysPlan {
   }
 
   /// Verifies that every paired invocation shares identical workload, thread
-  /// and timing parameters across both targets.
+  /// and timing parameters across both targets, or validates single-target
+  /// parameters when an offline TiDB baseline is supplied.
   ///
   /// # Errors
   ///
   /// Returns an input error when any pair differs beyond connection flags.
   pub fn verify_pair_parity(&self) -> Result<()> {
     let inv_li = self.invocation_li();
+    if self.config.tidb_baseline.is_some() {
+      for inv in &inv_li {
+        if inv.target != self.config.primary {
+          return Err(Error::Input(String::from(
+            "baseline plan must target the configured primary only",
+          )));
+        }
+        self.verify_single_fingerprint(inv)?;
+      }
+      return Ok(());
+    }
     let (pair_li, rem) = inv_li.as_chunks::<2>();
     if !rem.is_empty() {
       return Err(Error::Input(String::from("unpaired plan invocation")));
@@ -462,22 +483,32 @@ impl SysPlan {
           anydb.phase.name()
         )));
       }
-      let fingerprint = anydb.workload_fingerprint();
-      let expected_thread = format!("--threads={}", anydb.thread_cnt);
-      if !fingerprint.contains(&expected_thread) {
+      self.verify_single_fingerprint(anydb)?;
+    }
+    Ok(())
+  }
+
+  fn verify_single_fingerprint(&self, inv: &SysInvocation) -> Result<()> {
+    let fingerprint = inv.workload_fingerprint();
+    let expected_tables = format!("--tables={}", self.config.table_cnt);
+    let expected_table_size = format!("--table-size={}", self.config.table_size);
+    let expected_thread = format!("--threads={}", inv.thread_cnt);
+    if !fingerprint.contains(&expected_tables)
+      || !fingerprint.contains(&expected_table_size)
+      || !fingerprint.contains(&expected_thread)
+    {
+      return Err(Error::Input(format!(
+        "plan pair missing table or thread count on {}",
+        inv.workload.name()
+      )));
+    }
+    if inv.phase.is_timed() {
+      let expected_time = format!("--time={}", self.timed_seconds(inv.phase));
+      if !fingerprint.contains(&expected_time) {
         return Err(Error::Input(format!(
-          "plan pair missing thread count on {}",
-          anydb.workload.name()
+          "plan pair missing timing window on {}",
+          inv.workload.name()
         )));
-      }
-      if anydb.phase.is_timed() {
-        let expected_time = format!("--time={}", self.timed_seconds(anydb.phase));
-        if !fingerprint.contains(&expected_time) {
-          return Err(Error::Input(format!(
-            "plan pair missing timing window on {}",
-            anydb.workload.name()
-          )));
-        }
       }
     }
     Ok(())
@@ -544,8 +575,8 @@ impl SysPlan {
 impl SysConfig {
   /// Invocation count of one workload across every thread count.
   #[inline]
-  const fn phase_count(&self) -> usize {
-    self.thread_li.len() * 2 * self.pair().len()
+  const fn phase_count(&self, target_cnt: usize) -> usize {
+    self.thread_li.len() * 2 * target_cnt
   }
 }
 

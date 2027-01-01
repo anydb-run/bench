@@ -1,6 +1,9 @@
 //! Offline TiDB baseline loading, checksum round-trip, and single-target plans.
 
-use std::path::{Path, PathBuf};
+use std::{
+  env, fs,
+  path::{Path, PathBuf},
+};
 
 use anydb_bench::{
   Error,
@@ -8,7 +11,15 @@ use anydb_bench::{
     Checksum, checksum::canonical_cell, load_tidb_baseline as load_clickbench_baseline,
     parse_query_li as parse_cb_queries,
   },
+  sysbench::{
+    SysConfig, SysParam, SysPlan, SysReport, SysSample, SysStat, SysWorkload,
+    load_tidb_baseline as load_sys_baseline,
+  },
   target::Target,
+  tpcc::{
+    OP_NEW_ORDER, OP_PAYMENT, TpccConfig, TpccMeasurement, TpccOp, TpccParam, TpccPlan, TpccReport,
+    TpccSample, Tpmc, load_tidb_baseline as load_tpcc_baseline,
+  },
   tpch::{
     Phase as TpchPhase, TpchConfig, TpchPlan, load_tidb_baseline as load_tpch_baseline,
     parse_query_li as parse_tpch_queries,
@@ -170,4 +181,212 @@ fn single_target_tpch_and_ycsb_plans_skip_tidb() {
   let yinv_li = yplan.invocation_li(out_dir);
   assert_eq!(yinv_li.len(), 4);
   assert!(yinv_li.iter().all(|inv| inv.target == Target::AnyDb));
+}
+
+fn temp_json_path(tag: &str) -> PathBuf {
+  env::temp_dir().join(format!("anydb-bench-{tag}-{}.json", std::process::id()))
+}
+
+fn sample_tpcc_op(op: &str) -> TpccOp {
+  TpccOp {
+    op: String::from(op),
+    takes_s: 5.0,
+    count: 120,
+    tpm: 1440.0,
+    avg_ms: 2.0,
+    p50_ms: 1.5,
+    p90_ms: 3.0,
+    p95_ms: 4.0,
+    p99_ms: 8.0,
+    p999_ms: 12.0,
+    max_ms: 15.0,
+  }
+}
+
+fn sample_tpcc(target: Target, warehouse_cnt: u32, thread_cnt: u32) -> TpccSample {
+  TpccSample::new(
+    target,
+    warehouse_cnt,
+    thread_cnt,
+    format!("{}-{warehouse_cnt}w-{thread_cnt}t.txt", target.name()),
+    TpccMeasurement {
+      op_li: vec![sample_tpcc_op(OP_NEW_ORDER), sample_tpcc_op(OP_PAYMENT)],
+      tpmc: Some(Tpmc {
+        tpm_c: 1440.0,
+        tpm_total: 3200.0,
+        efficiency_pct: 95.0,
+      }),
+    },
+  )
+  .with_param(TpccParam {
+    warehouse_cnt,
+    thread_cnt,
+    warmup_s: 1,
+    run_s: 5,
+  })
+}
+
+fn sample_sys(target: Target, workload: SysWorkload, thread_cnt: u32) -> SysSample {
+  SysSample::new(
+    target,
+    workload,
+    thread_cnt,
+    format!("{}-{}-{thread_cnt}t.txt", target.name(), workload.name()),
+    SysStat {
+      total_time_s: 5.0,
+      event_cnt: 500,
+      txn_per_s: 100.0,
+      query_cnt: 2000,
+      query_per_s: 400.0,
+      ignored_error_cnt: 0,
+      reconnect_cnt: 0,
+      min_ms: 0.2,
+      avg_ms: 1.0,
+      max_ms: 10.0,
+      p99_ms: 5.0,
+      p50_ms: Some(0.8),
+      p95_ms: Some(3.0),
+    },
+  )
+  .with_param(SysParam {
+    table_cnt: 1,
+    table_size: 10_000,
+    warmup_s: 1,
+    run_s: 5,
+  })
+}
+
+#[test]
+fn tpcc_tidb_baseline_round_trips_and_fails_closed_on_scale_mismatch() {
+  let mut seed = TpccReport::new(vec![1], 1, 5);
+  seed
+    .push_pair(
+      sample_tpcc(Target::AnyDb, 1, 1),
+      sample_tpcc(Target::TiDb, 1, 1),
+    )
+    .expect("seed tpcc pair");
+  let path = temp_json_path("tpcc-baseline");
+  fs::write(&path, seed.to_json().expect("tpcc json")).expect("write tpcc baseline");
+
+  let mut loaded = load_tpcc_baseline(&path).expect("load tpcc baseline");
+  assert_eq!(loaded.warehouse_li, vec![1]);
+  assert_eq!(loaded.warmup_s, 1);
+  assert_eq!(loaded.run_s, 5);
+
+  let mut cfg = TpccConfig::smoke();
+  cfg.tidb_baseline = Some(path.clone());
+  let plan = TpccPlan::new(cfg.clone()).expect("single-target tpcc plan");
+  plan
+    .verify_pair_parity()
+    .expect("single-target tpcc parity");
+  let inv_li = plan.invocation_li();
+  assert_eq!(inv_li.len(), 5);
+  assert!(inv_li.iter().all(|inv| inv.target == Target::AnyDb));
+  loaded
+    .verify_plan(&plan)
+    .expect("baseline matches smoke plan");
+
+  let mut replayed = TpccReport::new(cfg.warehouse_li, cfg.warmup_s, cfg.run_s);
+  let tidb = loaded
+    .sample_map
+    .remove(&(1, 1))
+    .expect("baseline tidb sample");
+  replayed
+    .push_pair(sample_tpcc(Target::AnyDb, 1, 1), tidb)
+    .expect("pair with baseline tidb");
+  assert!(replayed.passed());
+
+  // Scale mismatches and missing thread samples must fail closed.
+  let reload = load_tpcc_baseline(&path).expect("reload tpcc baseline");
+  let mut bad_wh = cfg.clone();
+  bad_wh.warehouse_li = vec![1, 10];
+  let bad_wh_plan = TpccPlan::new(bad_wh).expect("bad warehouse plan");
+  assert!(matches!(
+    reload.verify_plan(&bad_wh_plan),
+    Err(Error::Input(msg)) if msg.contains("sizing")
+  ));
+
+  let mut bad_run = cfg.clone();
+  bad_run.run_s = 10;
+  let bad_run_plan = TpccPlan::new(bad_run).expect("bad run_s plan");
+  assert!(matches!(
+    reload.verify_plan(&bad_run_plan),
+    Err(Error::Input(msg)) if msg.contains("sizing")
+  ));
+
+  let mut missing_thr = cfg;
+  missing_thr.thread_li = vec![4];
+  let missing_thr_plan = TpccPlan::new(missing_thr).expect("missing thread plan");
+  assert!(matches!(
+    reload.verify_plan(&missing_thr_plan),
+    Err(Error::Input(msg)) if msg.contains("lacks TiDB sample")
+  ));
+
+  let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn sysbench_tidb_baseline_round_trips_and_fails_closed_on_scale_mismatch() {
+  let mut seed = SysReport::new(1, 10_000, 1, 5);
+  for workload in SysWorkload::LIST {
+    seed
+      .push_pair(
+        sample_sys(Target::AnyDb, workload, 1),
+        sample_sys(Target::TiDb, workload, 1),
+      )
+      .expect("seed sys pair");
+  }
+  let path = temp_json_path("sysbench-baseline");
+  fs::write(&path, seed.to_json().expect("sys json")).expect("write sys baseline");
+
+  let mut loaded = load_sys_baseline(&path).expect("load sys baseline");
+  assert_eq!(loaded.table_cnt, 1);
+  assert_eq!(loaded.table_size, 10_000);
+  assert_eq!(loaded.warmup_s, 1);
+  assert_eq!(loaded.run_s, 5);
+
+  let mut cfg = SysConfig::smoke();
+  cfg.tidb_baseline = Some(path.clone());
+  let plan = SysPlan::new(cfg.clone(), SysWorkload::LIST.to_vec()).expect("single-target sys plan");
+  plan.verify_pair_parity().expect("single-target sys parity");
+  let inv_li = plan.invocation_li();
+  assert_eq!(inv_li.len(), 6);
+  assert!(inv_li.iter().all(|inv| inv.target == Target::AnyDb));
+  loaded
+    .verify_plan(&plan)
+    .expect("baseline matches smoke plan");
+
+  let mut replayed = SysReport::new(cfg.table_cnt, cfg.table_size, cfg.warmup_s, cfg.run_s);
+  for workload in SysWorkload::LIST {
+    let tidb = loaded
+      .sample_map
+      .remove(&(workload, 1))
+      .expect("baseline tidb sample");
+    replayed
+      .push_pair(sample_sys(Target::AnyDb, workload, 1), tidb)
+      .expect("pair with baseline tidb");
+  }
+  assert!(replayed.passed());
+
+  // Scale mismatches and missing thread samples must fail closed.
+  let reload = load_sys_baseline(&path).expect("reload sys baseline");
+  let mut bad_rows = cfg.clone();
+  bad_rows.table_size = 20_000;
+  let bad_rows_plan =
+    SysPlan::new(bad_rows, SysWorkload::LIST.to_vec()).expect("bad table_size plan");
+  assert!(matches!(
+    reload.verify_plan(&bad_rows_plan),
+    Err(Error::Input(msg)) if msg.contains("sizing")
+  ));
+
+  let mut missing_thr = cfg;
+  missing_thr.thread_li = vec![4];
+  let missing_thr_plan =
+    SysPlan::new(missing_thr, SysWorkload::LIST.to_vec()).expect("missing thread plan");
+  assert!(matches!(
+    reload.verify_plan(&missing_thr_plan),
+    Err(Error::Input(msg)) if msg.contains("lacks TiDB sample")
+  ));
+
+  let _ = fs::remove_file(&path);
 }

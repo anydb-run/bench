@@ -95,6 +95,8 @@ pub struct TpccConfig {
   pub tidb_user: String,
   /// `tidb-server` login password.
   pub tidb_password: String,
+  /// Optional paired TPC-C JSON report whose `tidb` samples replace live runs.
+  pub tidb_baseline: Option<PathBuf>,
   /// Compared warehouse counts, strictly ascending.
   pub warehouse_li: Vec<u32>,
   /// Compared thread counts, strictly ascending.
@@ -127,6 +129,7 @@ impl TpccConfig {
       tidb_db: String::from(DEFAULT_TIDB_DB),
       tidb_user: String::from(DEFAULT_TIDB_USER),
       tidb_password: String::new(),
+      tidb_baseline: None,
       warehouse_li: SMOKE_WAREHOUSE_LI.to_vec(),
       thread_li: vec![MIN_THREAD_CNT],
       load_thread_cnt: SMOKE_LOAD_THREAD_CNT,
@@ -408,10 +411,15 @@ impl TpccPlan {
   pub fn invocation_li(&self) -> Vec<TpccInvocation> {
     let config = &self.config;
     let pair = config.pair();
-    let per_warehouse = pair.len() * (2 + config.thread_li.len() * 2) + pair.len();
+    let target_li: &[Target] = if config.tidb_baseline.is_some() {
+      core::slice::from_ref(&config.primary)
+    } else {
+      &pair
+    };
+    let per_warehouse = target_li.len() * (2 + config.thread_li.len() * 2) + target_li.len();
     let mut out_li = Vec::with_capacity(config.warehouse_li.len() * per_warehouse);
     for &warehouse_cnt in &config.warehouse_li {
-      for target in pair {
+      for &target in target_li {
         out_li.push(self.invocation(
           target,
           warehouse_cnt,
@@ -419,7 +427,7 @@ impl TpccPlan {
           config.load_thread_cnt,
         ));
       }
-      for target in pair {
+      for &target in target_li {
         out_li.push(self.invocation(
           target,
           warehouse_cnt,
@@ -429,12 +437,12 @@ impl TpccPlan {
       }
       for &thread_cnt in &config.thread_li {
         for phase in [Phase::WarmUp, Phase::Run] {
-          for target in pair {
+          for &target in target_li {
             out_li.push(self.invocation(target, warehouse_cnt, phase, thread_cnt));
           }
         }
       }
-      for target in pair {
+      for &target in target_li {
         out_li.push(self.invocation(target, warehouse_cnt, Phase::Check, config.load_thread_cnt));
       }
     }
@@ -442,13 +450,25 @@ impl TpccPlan {
   }
 
   /// Verifies that every paired invocation shares identical warehouse, thread
-  /// and timing parameters across both targets.
+  /// and timing parameters across both targets, or validates single-target
+  /// parameters when an offline TiDB baseline is supplied.
   ///
   /// # Errors
   ///
   /// Returns an input error when any pair differs beyond connection flags.
   pub fn verify_pair_parity(&self) -> Result<()> {
     let inv_li = self.invocation_li();
+    if self.config.tidb_baseline.is_some() {
+      for inv in &inv_li {
+        if inv.target != self.config.primary {
+          return Err(Error::Input(String::from(
+            "baseline plan must target the configured primary only",
+          )));
+        }
+        self.verify_single_fingerprint(inv)?;
+      }
+      return Ok(());
+    }
     let (pair_li, rem) = inv_li.as_chunks::<2>();
     if !rem.is_empty() {
       return Err(Error::Input(String::from("unpaired plan invocation")));
@@ -476,23 +496,28 @@ impl TpccPlan {
           anydb.warehouse_cnt
         )));
       }
-      let fingerprint = anydb.workload_fingerprint();
-      let expected_warehouse = format!("--warehouses={}", anydb.warehouse_cnt);
-      let expected_thread = format!("-T={}", anydb.thread_cnt);
-      if !fingerprint.contains(&expected_warehouse) || !fingerprint.contains(&expected_thread) {
+      self.verify_single_fingerprint(anydb)?;
+    }
+    Ok(())
+  }
+
+  fn verify_single_fingerprint(&self, inv: &TpccInvocation) -> Result<()> {
+    let fingerprint = inv.workload_fingerprint();
+    let expected_warehouse = format!("--warehouses={}", inv.warehouse_cnt);
+    let expected_thread = format!("-T={}", inv.thread_cnt);
+    if !fingerprint.contains(&expected_warehouse) || !fingerprint.contains(&expected_thread) {
+      return Err(Error::Input(format!(
+        "plan pair missing warehouse or thread count on {}",
+        inv.phase.name()
+      )));
+    }
+    if inv.phase.is_timed() {
+      let expected_time = format!("{}s", self.timed_seconds(inv.phase));
+      if !fingerprint.contains(&expected_time) {
         return Err(Error::Input(format!(
-          "plan pair missing warehouse or thread count on {}",
-          anydb.phase.name()
+          "plan pair missing timing window on {}",
+          inv.phase.name()
         )));
-      }
-      if anydb.phase.is_timed() {
-        let expected_time = format!("{}s", self.timed_seconds(anydb.phase));
-        if !fingerprint.contains(&expected_time) {
-          return Err(Error::Input(format!(
-            "plan pair missing timing window on {}",
-            anydb.phase.name()
-          )));
-        }
       }
     }
     Ok(())

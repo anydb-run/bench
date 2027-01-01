@@ -9,9 +9,9 @@ use anydb_bench::{
   clickbench::client::ClientCfg,
   env_check::EnvInfo,
   persistence::{PgPersistenceProbe, probe_pg_persistence},
-  sysbench::SysPlan,
+  sysbench::{SysPlan, SysTiDbBaseline},
   target::Target,
-  tpcc::TpccPlan,
+  tpcc::{TpccPlan, TpccTiDbBaseline},
   work_dir::WorkDir,
 };
 use hio::{Runtime, RuntimeBuilder};
@@ -21,8 +21,8 @@ use super::{
   cli::{Cli, CliAction, USAGE, parse_cli},
   proc::{server_start, server_stop},
   report::{progress, report_base, write_report_pair, write_stdout},
-  sys_run::run_sysbench,
-  tpcc_run::run_tpcc,
+  sys_run::{load_baseline_for_plan as load_sys_baseline, run_sysbench},
+  tpcc_run::{load_baseline_for_plan as load_tpcc_baseline, run_tpcc},
 };
 
 /// Confirms the binaries and sysbench Lua scripts exist before any process
@@ -90,6 +90,16 @@ pub(crate) fn real_main() -> Result<(), String> {
 
 /// Runs one comparison session on the supplied runtime.
 async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
+  if !cli.needs_live_tidb()
+    && cli
+      .server_cmd_li
+      .iter()
+      .any(|cmd| cmd.target == Target::TiDb)
+  {
+    return Err(String::from(
+      "--tidb-cmd cannot be combined with offline TiDB baselines on every enabled section",
+    ));
+  }
   let tpcc_plan = if cli.run_tpcc {
     Some(TpccPlan::new(cli.tpcc.clone()).map_err(|err| err.to_string())?)
   } else {
@@ -101,6 +111,8 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     None
   };
   validate_input(tpcc_plan.as_ref(), sys_plan.as_ref())?;
+  let tpcc_baseline = tpcc_plan.as_ref().map(load_tpcc_baseline).transpose()?;
+  let sys_baseline = sys_plan.as_ref().map(load_sys_baseline).transpose()?;
   let server_cmd_hint = cli
     .server_cmd_li
     .iter()
@@ -173,6 +185,7 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     sys_plan.as_ref(),
     &work_dir,
     (&base, &env_info, pers.as_ref()),
+    (tpcc_baseline, sys_baseline),
   )
   .await;
   server_stop(rt, &server_li).await;
@@ -201,11 +214,13 @@ async fn run_compare(
   sys_plan: Option<&SysPlan>,
   work_dir: &WorkDir,
   meta: (&str, &EnvInfo, Option<&PgPersistenceProbe>),
+  baselines: (Option<TpccTiDbBaseline>, Option<SysTiDbBaseline>),
 ) -> Result<bool, String> {
   let (base, env_info, pers) = meta;
+  let (tpcc_baseline, sys_baseline) = baselines;
   let mut failed = false;
   if let Some(plan) = tpcc_plan {
-    let mut report = run_tpcc(rt, plan, work_dir)
+    let mut report = run_tpcc(rt, plan, work_dir, tpcc_baseline)
       .await?
       .with_env(env_info.clone());
     if let Some(probe) = pers {
@@ -217,7 +232,7 @@ async fn run_compare(
     failed |= !report.passed();
   }
   if let Some(plan) = sys_plan {
-    let mut report = run_sysbench(rt, plan, work_dir)
+    let mut report = run_sysbench(rt, plan, work_dir, sys_baseline)
       .await?
       .with_env(env_info.clone());
     if let Some(probe) = pers {

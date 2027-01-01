@@ -10,11 +10,13 @@
 //! aggregate transaction, query and latency block plus the latency histogram,
 //! and [`SysReport`] pairs both targets with p50, p99 and throughput ratios.
 
+pub mod baseline;
 pub mod config;
 pub mod measurement;
 pub mod report;
 pub mod workload;
 
+pub use baseline::{SysTiDbBaseline, load_tidb_baseline};
 pub use config::{
   DEFAULT_SYSBENCH, DEFAULT_SYSBENCH_LUA_DIR, DEFAULT_SYSBENCH_SRC, Phase, SysConfig,
   SysInvocation, SysPlan,
