@@ -298,8 +298,55 @@ pub(super) async fn post_json(ep: &HttpEndpoint, bearer: Option<&str>, body: &[u
   Ok(reply.status)
 }
 
-/// Initializes schema and deterministic sample keys `0..SAMPLE_CHECK_LIMIT` on `ep`.
-pub(super) async fn seed_target(ep: &HttpEndpoint, payload_bytes: usize) -> Res<()> {
+async fn send_seed_req(
+  conn: &mut HttpConn,
+  ep: &HttpEndpoint,
+  method: &str,
+  suffix: &str,
+  body: &[u8],
+) -> Res<()> {
+  conn.tx.clear();
+  let _ = write!(
+    conn.tx,
+    "{method} {}{suffix} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+    ep.base_path,
+    ep.host,
+    ep.port,
+    body.len()
+  );
+  conn.tx.extend_from_slice(body);
+  let rep = conn.exchange().await?;
+  if !(200..300).contains(&rep.status) {
+    let _ = conn.stream.close().await;
+    return Err(format!(
+      "seed {method} {suffix} returned HTTP {}",
+      rep.status
+    ));
+  }
+  if rep.close {
+    let _ = conn.stream.close().await;
+    *conn = HttpConn::open(ep).await?;
+  }
+  Ok(())
+}
+
+/// Initializes schema and deterministic sample keys `0..SAMPLE_CHECK_LIMIT` on `ep`
+/// for the backends required by `workload_li`.
+pub(super) async fn seed_target(
+  ep: &HttpEndpoint,
+  payload_bytes: usize,
+  workload_li: &[WorkloadKind],
+) -> Res<()> {
+  let need_pg = workload_li
+    .iter()
+    .any(|w| matches!(w, WorkloadKind::PgPointRw | WorkloadKind::CompositeBiz));
+  let need_s3 = workload_li
+    .iter()
+    .any(|w| matches!(w, WorkloadKind::S3SmallMidRw | WorkloadKind::CompositeBiz));
+  let need_valkey = workload_li
+    .iter()
+    .any(|w| matches!(w, WorkloadKind::ValkeyKvLua | WorkloadKind::CompositeBiz));
+
   let mut conn = HttpConn::open(ep).await?;
   let _ = write!(
     conn.tx,
@@ -314,38 +361,25 @@ pub(super) async fn seed_target(ep: &HttpEndpoint, payload_bytes: usize) -> Res<
       init_reply.status
     ));
   }
-  let s3_buf = "a".repeat(payload_bytes);
-  for id in 0..SAMPLE_CHECK_LIMIT as u64 {
-    for (method, suffix, body) in [
-      (
-        "POST",
-        format!("/pg/point?id={id}"),
-        format!("{{\"id\":{id},\"val\":\"v_{id}\"}}"),
-      ),
-      ("PUT", format!("/s3/obj/k_{id}"), s3_buf.clone()),
-      (
-        "POST",
-        String::from("/valkey/lua"),
-        format!("{{\"key\":\"wc:vk:{id}\",\"val\":\"v_{id}\",\"op\":\"lua\"}}"),
-      ),
-    ] {
-      conn.tx.clear();
-      let _ = write!(
-        conn.tx,
-        "{method} {}{suffix} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-        ep.base_path,
-        ep.host,
-        ep.port,
-        body.len()
-      );
-      conn.tx.extend_from_slice(body.as_bytes());
-      let rep = conn.exchange().await?;
-      if !(200..300).contains(&rep.status) {
-        let _ = conn.stream.close().await;
-        return Err(format!(
-          "seed {method} {suffix} returned HTTP {}",
-          rep.status
-        ));
+  if init_reply.close {
+    let _ = conn.stream.close().await;
+    conn = HttpConn::open(ep).await?;
+  }
+  let s3_buf = need_s3.then(|| "a".repeat(payload_bytes));
+  if need_pg || need_s3 || need_valkey {
+    for id in 0..SAMPLE_CHECK_LIMIT as u64 {
+      if need_pg {
+        let suffix = format!("/pg/point?id={id}");
+        let body = format!("{{\"id\":{id},\"val\":\"v_{id}\"}}");
+        send_seed_req(&mut conn, ep, "POST", &suffix, body.as_bytes()).await?;
+      }
+      if let Some(buf) = &s3_buf {
+        let suffix = format!("/s3/obj/k_{id}");
+        send_seed_req(&mut conn, ep, "PUT", &suffix, buf.as_bytes()).await?;
+      }
+      if need_valkey {
+        let body = format!("{{\"key\":\"wc:vk:{id}\",\"val\":\"v_{id}\",\"op\":\"lua\"}}");
+        send_seed_req(&mut conn, ep, "POST", "/valkey/lua", body.as_bytes()).await?;
       }
     }
   }

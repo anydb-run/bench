@@ -79,7 +79,11 @@ fn run_one_target(
   target: &TargetSpec,
   work_dir: &WorkDir,
 ) -> Result<Vec<GroupRow>, String> {
-  rt.block_on(Box::pin(seed_target(&target.endpoint, cfg.payload_bytes)))?;
+  rt.block_on(Box::pin(seed_target(
+    &target.endpoint,
+    cfg.payload_bytes,
+    &cfg.workload_li,
+  )))?;
   let mut rows = Vec::new();
   let track_pid = target
     .pid
