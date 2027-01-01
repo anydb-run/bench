@@ -1,0 +1,260 @@
+# Latest GA competitor profiles with strong-durability settings, loopback port
+# bindings, healthchecks, and adaptive CPU quotas (BENCH_CPUS).
+#
+# Profiles:
+#   pg19     - PostgreSQL 19 (postgres:19-alpine)
+#   tidb85   - TiDB v8.5.8 classic cluster (pd + tikv + tidb)
+#   redis88  - Redis 8.8.6 (AOF appendfsync=always, RDB disabled)
+#   valkey92 - Valkey 9.2.2 (AOF appendfsync=always, RDB disabled)
+#   rustfs11 - RustFS 1.1.0 (parameterized via RUSTFS_IMAGE for tag/latest)
+#
+# Start/stop via ./docker/ga_competitor_ctl.sh {up,down,verify-clean} <target>.
+
+name: ${GA_COMPOSE_PROJECT_NAME:-anydb-bench-ga}
+
+services:
+  pg19:
+    profiles:
+      - pg19
+    image: ${PG19_IMAGE:-postgres:19-alpine}
+    container_name: anydb-bench-ga-pg19
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${PG19_PORT:-15432}:5432'
+    environment:
+      POSTGRES_USER: '${PG19_USER:-anydb_bench}'
+      POSTGRES_PASSWORD: '${PG19_PASSWORD:-anydb-bench-local}'
+      POSTGRES_DB: '${PG19_DB:-anydb_bench}'
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pg19_data:/var/lib/postgresql/data
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - synchronous_commit=on
+      - -c
+      - fsync=on
+      - -c
+      - full_page_writes=on
+      - -c
+      - wal_sync_method=fdatasync
+      - -c
+      - max_connections=512
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -U $${POSTGRES_USER:-anydb_bench} -d $${POSTGRES_DB:-anydb_bench} -h 127.0.0.1 -p 5432'
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  pd:
+    profiles:
+      - tidb85
+    image: ${TIDB_PD_IMAGE:-pingcap/pd:v8.5.8}
+    container_name: anydb-bench-ga-pd
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${TIDB_PD_PORT:-12379}:2379'
+    volumes:
+      - tidb85_pd_data:/data
+    command:
+      - --name=pd1
+      - --data-dir=/data/pd1
+      - --client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://pd:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-peer-urls=http://pd:2380
+      - --initial-cluster=pd1=http://pd:2380
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'wget -qO- http://127.0.0.1:2379/pd/api/v1/health >/dev/null 2>&1 || curl -fsS http://127.0.0.1:2379/pd/api/v1/health >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 5s
+
+  tikv:
+    profiles:
+      - tidb85
+    image: ${TIDB_TIKV_IMAGE:-pingcap/tikv:v8.5.8}
+    container_name: anydb-bench-ga-tikv
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    depends_on:
+      pd:
+        condition: service_healthy
+    volumes:
+      - tidb85_tikv_data:/data
+      - ./conf/ga/tikv.toml:/etc/tikv/tikv.toml:ro
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=tikv:20160
+      - --status-addr=0.0.0.0:20180
+      - --data-dir=/data/tikv1
+      - --pd-endpoints=pd:2379
+      - --config=/etc/tikv/tikv.toml
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS http://127.0.0.1:20180/status >/dev/null 2>&1 || wget -qO- http://127.0.0.1:20180/status >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+  tidb:
+    profiles:
+      - tidb85
+    image: ${TIDB_TIDB_IMAGE:-pingcap/tidb:v8.5.8}
+    container_name: anydb-bench-ga-tidb
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    depends_on:
+      pd:
+        condition: service_healthy
+      tikv:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:${TIDB_PORT:-14000}:4000'
+      - '127.0.0.1:${TIDB_STATUS_PORT:-20080}:10080'
+    command:
+      - --store=tikv
+      - --path=pd:2379
+      - -P
+      - '4000'
+      - --host=0.0.0.0
+      - --status=10080
+      - --advertise-address=tidb
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS http://127.0.0.1:10080/status >/dev/null 2>&1 || wget -qO- http://127.0.0.1:10080/status >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+  redis88:
+    profiles:
+      - redis88
+    image: ${REDIS_IMAGE:-redis:8.8.6}
+    container_name: anydb-bench-ga-redis88
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${REDIS_SERVER_PORT:-16380}:${REDIS_SERVER_PORT:-16380}'
+    volumes:
+      - redis88_data:/data
+    command:
+      - redis-server
+      - --bind
+      - 0.0.0.0
+      - --protected-mode
+      - 'no'
+      - --port
+      - '${REDIS_SERVER_PORT:-16380}'
+      - --dir
+      - /data
+      - --io-threads
+      - '${ANYDB_BENCH_CORES:-8}'
+      - --requirepass
+      - '${REDIS_PASSWORD:-anydb-bench-local}'
+      - --save
+      - ''
+      - --appendonly
+      - 'yes'
+      - --appendfsync
+      - 'always'
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'REDISCLI_AUTH=$${REDIS_PASSWORD:-anydb-bench-local} redis-cli -h 127.0.0.1 -p $${REDIS_SERVER_PORT:-16380} ping | grep -q PONG'
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  valkey92:
+    profiles:
+      - valkey92
+    image: ${VALKEY_IMAGE:-valkey/valkey:9.2.2}
+    container_name: anydb-bench-ga-valkey92
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${VALKEY_SERVER_PORT:-16379}:${VALKEY_SERVER_PORT:-16379}'
+    volumes:
+      - valkey92_data:/data
+    command:
+      - valkey-server
+      - --bind
+      - 0.0.0.0
+      - --protected-mode
+      - 'no'
+      - --port
+      - '${VALKEY_SERVER_PORT:-16379}'
+      - --dir
+      - /data
+      - --io-threads
+      - '${ANYDB_BENCH_CORES:-8}'
+      - --requirepass
+      - '${VALKEY_PASSWORD:-anydb-bench-local}'
+      - --save
+      - ''
+      - --appendonly
+      - 'yes'
+      - --appendfsync
+      - 'always'
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'REDISCLI_AUTH=$${VALKEY_PASSWORD:-anydb-bench-local} valkey-cli -h 127.0.0.1 -p $${VALKEY_SERVER_PORT:-16379} ping | grep -q PONG'
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  rustfs11:
+    profiles:
+      - rustfs11
+    image: ${RUSTFS_IMAGE:-rustfs/rustfs:1.1.0}
+    container_name: anydb-bench-ga-rustfs11
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${RUSTFS_PORT:-19000}:9000'
+      - '127.0.0.1:${RUSTFS_CONSOLE_PORT:-19001}:9001'
+    environment:
+      RUSTFS_ACCESS_KEY: '${RUSTFS_ACCESS_KEY:-anydb-bench-local}'
+      RUSTFS_SECRET_KEY: '${RUSTFS_SECRET_KEY:-anydb-bench-local}'
+      RUSTFS_ADDRESS: ':9000'
+      RUSTFS_CONSOLE_ADDRESS: ':9001'
+      RUSTFS_CONSOLE_ENABLE: 'true'
+      RUSTFS_VOLUMES: /data/rustfs0
+    volumes:
+      - rustfs11_data:/data
+    command:
+      - /data/rustfs0
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'curl -fsS http://127.0.0.1:9000/health >/dev/null 2>&1 || wget -qO- http://127.0.0.1:9000/health >/dev/null 2>&1'
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  pg19_data:
+  tidb85_pd_data:
+  tidb85_tikv_data:
+  redis88_data:
+  valkey92_data:
+  rustfs11_data:

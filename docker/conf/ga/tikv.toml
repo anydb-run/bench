@@ -1,0 +1,11 @@
+# Strong-durability TiKV configuration for GA competitor baseline runs.
+# Ensures synchronous Raft log fsync and strict WAL recovery modes.
+
+[raftstore]
+sync-log = true
+
+[rocksdb]
+wal-recovery-mode = 2
+
+[raftdb]
+wal-recovery-mode = 2

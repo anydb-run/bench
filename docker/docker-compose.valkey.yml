@@ -53,3 +53,30 @@ services:
       - '${ANYDB_BENCH_CORES:-8}'
       - --requirepass
       - '${VALKEY_PASSWORD:-anydb-bench}'
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:8.8.6}
+    container_name: anydb-bench-valkey-redis
+    restart: 'no'
+    cpus: '${BENCH_CPUS:-8.0}'
+    ports:
+      - '127.0.0.1:${REDIS_SERVER_PORT:-16380}:${REDIS_SERVER_PORT:-16380}'
+    command:
+      - redis-server
+      - --bind
+      - 0.0.0.0
+      - --protected-mode
+      - 'no'
+      - --port
+      - '${REDIS_SERVER_PORT:-16380}'
+      - --io-threads
+      - '${ANYDB_BENCH_CORES:-8}'
+      - --requirepass
+      - '${VALKEY_PASSWORD:-anydb-bench}'
+      - --save
+      - ''
+      # Strong-durability primary baseline (set VALKEY_APPENDFSYNC=everysec for the async reference tier).
+      - --appendonly
+      - 'yes'
+      - --appendfsync
+      - '${VALKEY_APPENDFSYNC:-always}'
