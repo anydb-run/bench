@@ -189,18 +189,39 @@ record_profile_version() {
   fi
 }
 
-is_safe_cleanup_dir() {
+normalize_cleanup_dir() {
   local dir=$1
-  [ -n "$dir" ] || return 1
+  while [ "$dir" != "/" ] && [ "${dir%/}" != "$dir" ]; do
+    dir=${dir%/}
+  done
+  printf '%s\n' "$dir"
+}
+
+is_safe_cleanup_dir() {
+  local raw=$1
+  [ -n "$raw" ] || return 1
+  local dir
+  dir=$(normalize_cleanup_dir "$raw")
+  # Reject relative paths, duplicate slashes, dot/dot-dot traversal segments, and symlinks.
   case "$dir" in
-    /|/tmp|/var|/var/tmp|/root|/home|"${HOME:-/root}")
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$dir" in
+    *//*|*/../*|*/..|*/./*|*/.)
       return 1
       ;;
   esac
-  # Require at least two path components to avoid deleting top-level directories.
+  [ ! -L "$dir" ] || return 1
   case "$dir" in
-    /*/*) return 0 ;;
-    *) return 1 ;;
+    /tmp/anydb-bench-ga-?*|\
+    /var/tmp/anydb-bench-ga-?*|\
+    /tmp/ev1-results/pj_competitors/?*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
   esac
 }
 
@@ -216,17 +237,25 @@ cleanup_temp_data_dirs() {
     done < <(resolve_profiles "$target")
   fi
 
-  local d
-  for d in "${dirs[@]}"; do
+  local raw_d d
+  for raw_d in "${dirs[@]}"; do
+    d=$(normalize_cleanup_dir "$raw_d")
     if ! is_safe_cleanup_dir "$d"; then
-      echo "ga_competitor_ctl.sh: refusing unsafe cleanup path '$d'" >&2
+      echo "ga_competitor_ctl.sh: refusing unsafe cleanup path '$raw_d'" >&2
+      return 2
+    fi
+    if [ -L "$d" ]; then
+      echo "ga_competitor_ctl.sh: refusing symlink cleanup path '$d'" >&2
       return 2
     fi
     if [ "$DRY_RUN" -eq 1 ]; then
       run_or_print rm -rf "$d"
-    elif [ -e "$d" ]; then
+    elif [ -d "$d" ] && [ ! -L "$d" ]; then
       rm -rf "$d"
       echo "ga_competitor_ctl.sh: removed temp data dir '$d'"
+    elif [ -e "$d" ]; then
+      echo "ga_competitor_ctl.sh: refusing non-directory cleanup path '$d'" >&2
+      return 2
     fi
   done
 }

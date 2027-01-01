@@ -234,11 +234,17 @@ class TestGaCompetitorCtl(unittest.TestCase):
         self.assertIn("rustfs --version", res_all.stdout)
 
     def test_down_and_verify_clean_dry_run(self) -> None:
-        res_down = self._run_ctl("down", "tidb85", "--dry-run", "--data-dir", "/tmp/anydb-bench-ga-test-tidb85")
-        self.assertEqual(res_down.returncode, 0, res_down.stderr)
-        self.assertIn("down -v --remove-orphans", res_down.stdout)
-        self.assertIn("rm -rf /tmp/anydb-bench-ga-test-tidb85", res_down.stdout)
-        self.assertIn("df -h", res_down.stdout)
+        for safe_dir in (
+            "/tmp/anydb-bench-ga-test-tidb85",
+            "/var/tmp/anydb-bench-ga-test-pg19",
+            "/tmp/ev1-results/pj_competitors/pg19",
+        ):
+            with self.subTest(safe_dir=safe_dir):
+                res_down = self._run_ctl("down", "tidb85", "--dry-run", "--data-dir", safe_dir)
+                self.assertEqual(res_down.returncode, 0, res_down.stderr)
+                self.assertIn("down -v --remove-orphans", res_down.stdout)
+                self.assertIn(f"rm -rf {safe_dir}", res_down.stdout)
+                self.assertIn("df -h", res_down.stdout)
 
         res_clean = self._run_ctl("verify-clean", "--dry-run")
         self.assertEqual(res_clean.returncode, 0, res_clean.stderr)
@@ -254,8 +260,36 @@ class TestGaCompetitorCtl(unittest.TestCase):
     def test_rejects_invalid_target_command_and_unsafe_data_dir(self) -> None:
         self.assertNotEqual(self._run_ctl("up", "unknown-db", "--dry-run").returncode, 0)
         self.assertNotEqual(self._run_ctl("bogus-cmd", "--dry-run").returncode, 0)
-        self.assertNotEqual(self._run_ctl("down", "pg19", "--dry-run", "--data-dir", "/tmp").returncode, 0)
-        self.assertNotEqual(self._run_ctl("down", "pg19", "--dry-run", "--data-dir", "/").returncode, 0)
+        unsafe_paths = [
+            "/",
+            "/tmp",
+            "/tmp/",
+            "/usr/local",
+            "~/.cache/bazel",
+            os.path.expanduser("~/.cache/bazel"),
+            "/tmp/../etc",
+            "/tmp/anydb-bench-ga-",
+            "/tmp/anydb-bench-ga-foo/../etc",
+            "relative/anydb-bench-ga-foo",
+        ]
+        for bad_dir in unsafe_paths:
+            with self.subTest(bad_dir=bad_dir):
+                res = self._run_ctl("down", "pg19", "--dry-run", "--data-dir", bad_dir)
+                self.assertNotEqual(res.returncode, 0, f"expected rejection for {bad_dir}")
+
+        with tempfile.TemporaryDirectory() as target_dir:
+            link_path = Path(f"/tmp/anydb-bench-ga-symlink-test-{os.getpid()}")
+            if link_path.exists() or link_path.is_symlink():
+                link_path.unlink()
+            link_path.symlink_to(target_dir)
+            try:
+                for variant in (str(link_path), f"{link_path}/"):
+                    with self.subTest(symlink=variant):
+                        res = self._run_ctl("down", "pg19", "--dry-run", "--data-dir", variant)
+                        self.assertNotEqual(res.returncode, 0, f"expected symlink rejection for {variant}")
+            finally:
+                if link_path.is_symlink():
+                    link_path.unlink()
 
 
 class TestSanitizeBaseline(unittest.TestCase):
@@ -287,6 +321,7 @@ class TestSanitizeBaseline(unittest.TestCase):
                     "doc_ipv4": ["192.0.2.10", "198.51.100.20", "203.0.113.30"],
                     "doc_ipv6": ["::1", "2001:db8::1"],
                     "dsn": "postgres://[REDACTED]@127.0.0.1:15432/bench",
+                    "dsn_both": "postgres://[REDACTED]:[REDACTED]@127.0.0.1:15432/bench",
                     "token": "[REDACTED]",
                 }
             ),
@@ -331,6 +366,7 @@ class TestSanitizeBaseline(unittest.TestCase):
             ("sk.json", json.dumps({"api": sk_sample}), "secret_token"),
             ("kv_pw.json", json.dumps({"password": "my-real-password"}), "kv_secret"),
             ("url_cred.json", json.dumps({"dsn": "postgres://alice:s3cr3t@127.0.0.1:5432/db"}), "url_credential"),
+            ("url_pass_only.json", json.dumps({"dsn": "postgres://[REDACTED]:real_pass@127.0.0.1:5432/db"}), "url_credential"),
             ("bold_ast.md", "# 中文报告\n\n这里有 **加粗** 文本。\n", "md_bold"),
             ("bold_und.md", "# 中文报告\n\n这里有 __加粗__ 文本。\n", "md_bold"),
             ("en_sub_paren.md", "# 报告\n\n## 测试环境 (Test Environment)\n\n正文。\n", "cn_md_english_subtitle"),
@@ -361,6 +397,7 @@ class TestSanitizeBaseline(unittest.TestCase):
                     "ak": ak_sample,
                     "adb": adb_sample,
                     "dsn": "postgres://bob:hunter2@198.51.100.5:5432/app",
+                    "dsn_pass_only": "postgres://[REDACTED]:real_pass@127.0.0.1:5432/app",
                 }
             ),
             encoding="utf-8",
@@ -377,6 +414,7 @@ class TestSanitizeBaseline(unittest.TestCase):
         self.assertNotIn(ak_sample, cleaned)
         self.assertNotIn(adb_sample, cleaned)
         self.assertNotIn("hunter2", cleaned)
+        self.assertNotIn("real_pass", cleaned)
 
 
 if __name__ == "__main__":

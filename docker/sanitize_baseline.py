@@ -138,6 +138,11 @@ class Finding:
     snippet: str
 
 
+def _is_redacted_url_part(val: str) -> bool:
+    low = val.lower()
+    return low == "***" or (low.startswith("[redacted") and low.endswith("]"))
+
+
 def _mask_token(val: str) -> str:
     if len(val) <= 6:
         return "***"
@@ -306,7 +311,10 @@ def scan_text(text: str, path: str = "<memory>", suffix: str | None = None) -> l
 
         for m in _URL_CRED_RE.finditer(line):
             user = m.group(2)
-            if user.lower() != "[redacted]":
+            password = m.group(3)
+            user_ok = _is_redacted_url_part(user)
+            pass_ok = password is None or _is_redacted_url_part(password)
+            if not (user_ok and pass_ok):
                 findings.append(
                     Finding(
                         path=path,
