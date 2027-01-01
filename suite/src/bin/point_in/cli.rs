@@ -4,6 +4,7 @@ use std::env;
 
 use anydb_bench::{
   clickbench::client::ClientCfg,
+  persistence::PersistenceTier,
   target::Target,
   tpcc::config::{DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER, DEFAULT_HOST},
 };
@@ -42,6 +43,7 @@ Options:
       --user <name>         Login user (overrides env/URI/default)
       --password <secret>   Login password (overrides env/URI/default)
       --db <name>           Database name (overrides env/URI/default)
+      --persistence-tier <t>  strong_always (default) or ref_everysec
 ";
 
 /// Parsed CLI action.
@@ -70,6 +72,8 @@ pub(super) struct CliConfig {
   pub(super) unique_idx: bool,
   /// Optional path for the JSON output file.
   pub(super) json_path: Option<String>,
+  /// Declared durability tier enforced before seeding/measuring.
+  pub(super) persistence_tier: PersistenceTier,
 }
 
 /// Parses process arguments into [`CliAction`].
@@ -87,6 +91,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
   let mut user_override = None;
   let mut password_override = None;
   let mut db_override = None;
+  let mut persistence_tier = PersistenceTier::StrongAlways;
 
   let mut idx = 0;
   while idx < raw_li.len() {
@@ -109,6 +114,9 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       "--user" => user_override = Some(take_value(&raw_li, &mut idx, arg)?),
       "--password" => password_override = Some(take_value(&raw_li, &mut idx, arg)?),
       "--db" => db_override = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--persistence-tier" => {
+        persistence_tier = PersistenceTier::parse(&take_value(&raw_li, &mut idx, arg)?)?;
+      }
       _ => return Err(format!("unknown argument: {arg}")),
     }
     idx += 1;
@@ -144,6 +152,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     explicit_txn,
     unique_idx,
     json_path,
+    persistence_tier,
   })))
 }
 

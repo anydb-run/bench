@@ -749,6 +749,7 @@ class TestGate(unittest.TestCase):
             "benchmark": "valkey_tcp",
             "title": "anydb valkey tcp benchmark",
             "git_sha": "deadbeef",
+            "mismatch_cnt": 0,
             "params": {
                 "ops": 10000,
                 "warmup": 500,
@@ -761,6 +762,7 @@ class TestGate(unittest.TestCase):
             },
             "checks": [
                 {"name": "zero_errors", "passed": True, "detail": "0 errors"},
+                {"name": "zero_payload_mismatches", "passed": True, "detail": "mismatch_cnt=0"},
                 {"name": "zero_connection_resets", "passed": True, "detail": "0 resets"},
                 {"name": "rss_no_monotonic_leak", "passed": True, "detail": "bounded"},
             ],
@@ -779,6 +781,7 @@ class TestGate(unittest.TestCase):
                     "p999_us": 260.0,
                     "peak_rss_byte": 67108864,
                     "competitor_qps_ratio": 1.05,
+                    "mismatch_cnt": 0,
                 },
                 {
                     "target": "anydb",
@@ -794,6 +797,7 @@ class TestGate(unittest.TestCase):
                     "p999_us": 810.0,
                     "peak_rss_byte": 71303168,
                     "competitor_qps_ratio": 1.12,
+                    "mismatch_cnt": 0,
                 },
                 {
                     "target": "valkey_9_2_2",
@@ -809,6 +813,7 @@ class TestGate(unittest.TestCase):
                     "p999_us": 300.0,
                     "peak_rss_byte": 50331648,
                     "competitor_qps_ratio": None,
+                    "mismatch_cnt": 0,
                 },
                 {
                     "target": "redis_server",
@@ -824,6 +829,7 @@ class TestGate(unittest.TestCase):
                     "p999_us": 320.0,
                     "peak_rss_byte": 52428800,
                     "competitor_qps_ratio": None,
+                    "mismatch_cnt": 0,
                 },
             ],
         }
@@ -867,11 +873,17 @@ class TestGate(unittest.TestCase):
                 self.assertEqual(out_m["suites"][0]["regressions"][0]["item"], "anydb-EVALSHA-p16-c32")
                 self.assertEqual(out_m["suites"][0]["regressions"][0]["metric"], metric)
 
-        # Failed check exits 1.
+        # Failed check or non-zero mismatch_cnt exits 1.
         bad_chk = copy.deepcopy(base)
         bad_chk["checks"][0]["passed"] = False
         bcp = write_json(self.tmp, "valkey_tcp-chk.json", bad_chk)
         self.assertEqual(run_gate("--baseline", bp, "--current", bcp)[0].returncode, 1)
+
+        bad_mm = copy.deepcopy(base)
+        bad_mm["mismatch_cnt"] = 1
+        bad_mm["group_li"][0]["mismatch_cnt"] = 1
+        mmp = write_json(self.tmp, "valkey_tcp-mm.json", bad_mm)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mmp)[0].returncode, 1)
 
         # Scale mismatches exit 2.
         for field, bad_val in (
@@ -906,6 +918,8 @@ class TestGate(unittest.TestCase):
             "git_sha": "deadbeef",
             "topology_tier": "single_node_wal",
             "persistence_tier": "strong_always",
+            "mismatch_cnt": 0,
+            "zero_tcp_verified": True,
             "params": {
                 "requests": 10000,
                 "warmup": 500,
@@ -934,6 +948,7 @@ class TestGate(unittest.TestCase):
                     "p95_us": 580.0,
                     "p99_us": 810.0,
                     "p999_us": 1350.0,
+                    "trace_status": "collected_bpftrace",
                     "syscall_per_req": 4.2,
                     "ctx_switch_per_req": 0.4,
                     "internal_tcp_connect_cnt": 0,
@@ -1007,21 +1022,37 @@ class TestGate(unittest.TestCase):
                 assert out_hl is not None
                 self.assertGreaterEqual(out_hl["summary"]["failed_hard_limits"], 1)
 
-        # Missing trace counts when trace_syscall=True also fails hard limit; disabled passes.
+        # Missing trace counts, trace_syscall=False, partial_perf_only, or mismatch_cnt>0 all exit 1.
         missing_trace = copy.deepcopy(base)
         missing_trace["group_li"][0]["internal_tcp_connect_cnt"] = None
         mtp = write_json(self.tmp, "wc-missing-trace.json", missing_trace)
         self.assertEqual(run_gate("--baseline", bp, "--current", mtp)[0].returncode, 1)
 
         no_trace = copy.deepcopy(base)
+        no_trace["zero_tcp_verified"] = False
         no_trace["params"]["trace_syscall"] = False
         for grp in no_trace["group_li"]:
+            grp["trace_status"] = "disabled"
             grp["syscall_per_req"] = None
             grp["ctx_switch_per_req"] = None
             grp["internal_tcp_connect_cnt"] = None
             grp["internal_loopback_send_cnt"] = None
         ntp = write_json(self.tmp, "wc-no-trace.json", no_trace)
-        self.assertEqual(run_gate("--baseline", ntp, "--current", ntp)[0].returncode, 0)
+        self.assertEqual(run_gate("--baseline", ntp, "--current", ntp)[0].returncode, 1)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", ntp, "--allow-missing")[0].returncode, 1
+        )
+
+        perf_only = copy.deepcopy(base)
+        perf_only["zero_tcp_verified"] = False
+        perf_only["group_li"][0]["trace_status"] = "partial_perf_only"
+        pop = write_json(self.tmp, "wc-perf-only.json", perf_only)
+        self.assertEqual(run_gate("--baseline", bp, "--current", pop)[0].returncode, 1)
+
+        bad_mm = copy.deepcopy(base)
+        bad_mm["mismatch_cnt"] = 2
+        mmp = write_json(self.tmp, "wc-mismatch.json", bad_mm)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mmp)[0].returncode, 1)
 
         # QPS drop > 10% exits 1.
         drop_qps = copy.deepcopy(base)
@@ -1071,6 +1102,80 @@ class TestGate(unittest.TestCase):
         self.assertEqual(
             run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
         )
+
+    def test_point_in_mt_schema_gate(self) -> None:
+        base = {
+            "benchmark": "point_in_mt",
+            "endpoint": "127.0.0.1:5432",
+            "db": "anydb",
+            "rows": 10000,
+            "ops": 2000,
+            "warmup": 200,
+            "persistence_tier": "strong_always",
+            "checks": [
+                {"name": "zero_errors", "passed": True, "detail": "err_cnt=0"},
+                {"name": "zero_row_mismatches", "passed": True, "detail": "row_mismatch_cnt=0"},
+                {"name": "pg_persistence_verified", "passed": True, "detail": "verified"},
+            ],
+            "results": [
+                {
+                    "mode": "pk",
+                    "concurrency": 8,
+                    "pipeline": 16,
+                    "in_size": 1,
+                    "ops": 2000,
+                    "batches": 125,
+                    "total_rows": 2000,
+                    "rows_per_op": 16.0,
+                    "elapsed_s": 0.1,
+                    "qps": 20000.0,
+                    "mean_us": 400.0,
+                    "p50_us": 380.0,
+                    "p95_us": 520.0,
+                    "p99_us": 650.0,
+                    "p999_us": 900.0,
+                    "max_us": 1400.0,
+                    "err_cnt": 0,
+                    "bad_packet_cnt": 0,
+                    "server_err_cnt": 0,
+                    "row_mismatch_cnt": 0,
+                    "io_err_cnt": 0,
+                }
+            ],
+        }
+        bp = write_json(self.tmp, "point_in_mt-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "point_in_mt")
+
+        for field in ("err_cnt", "row_mismatch_cnt"):
+            with self.subTest(hard_limit=field):
+                bad = copy.deepcopy(base)
+                bad["results"][0][field] = 1
+                ep = write_json(self.tmp, f"pimt-{field}.json", bad)
+                self.assertEqual(run_gate("--baseline", bp, "--current", ep)[0].returncode, 1)
+
+                miss = copy.deepcopy(base)
+                del miss["results"][0][field]
+                mp = write_json(self.tmp, f"pimt-miss-{field}.json", miss)
+                self.assertEqual(run_gate("--baseline", bp, "--current", mp)[0].returncode, 1)
+
+        drop_qps = copy.deepcopy(base)
+        drop_qps["results"][0]["qps"] = 16000.0
+        qp = write_json(self.tmp, "pimt-qps.json", drop_qps)
+        self.assertEqual(run_gate("--baseline", bp, "--current", qp)[0].returncode, 1)
+
+        rise_lat = copy.deepcopy(base)
+        rise_lat["results"][0]["p99_us"] = 900.0
+        lp = write_json(self.tmp, "pimt-p99.json", rise_lat)
+        self.assertEqual(run_gate("--baseline", bp, "--current", lp)[0].returncode, 1)
+
+        bad_tier = copy.deepcopy(base)
+        bad_tier["persistence_tier"] = "ref_everysec"
+        tp = write_json(self.tmp, "pimt-tier.json", bad_tier)
+        self.assertEqual(run_gate("--baseline", bp, "--current", tp)[0].returncode, 2)
 
     def test_bench_sh_gate_forward(self) -> None:
         p = str(BASELINE_DIR / "ycsb-8core.json")

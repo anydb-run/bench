@@ -35,7 +35,9 @@ use std::{
 };
 
 use anydb_bench::{
+  clickbench::client::ClientCfg,
   env_check::EnvInfo,
+  persistence::probe_pg_persistence,
   proc_util::{self, GO_YCSB_PKG},
   ycsb::{
     Invocation, Measurement, Phase, Plan, ProfileRow, RunParam, Sample, Target, WorkDir,
@@ -442,9 +444,36 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
 
   let base = proc_util::report_base(&cli.out);
   let perf_dir = PathBuf::from(format!("{base}.perf"));
+  let pers = if plan.config().primary == Target::AnyDb {
+    let cfg = plan.config();
+    let pg_cfg = ClientCfg {
+      target: Target::AnyDb,
+      host: cfg.host.clone(),
+      port: cfg.anydb_port,
+      db: cfg.anydb_db.clone(),
+      user: cfg.anydb_user.clone(),
+      password: cfg.anydb_password.clone(),
+      timeout_s: 30,
+    };
+    match probe_pg_persistence(&pg_cfg, cli.persistence_tier) {
+      Ok(probe) => {
+        progress(&probe.summary_line());
+        Some(probe)
+      }
+      Err(err) => {
+        server_stop(rt, &server_li).await;
+        return Err(err);
+      }
+    }
+  } else {
+    None
+  };
   let result = run_all(rt, &plan, &work_dir, cli.flame, &perf_dir, &server_pid_li).await;
   server_stop(rt, &server_li).await;
-  let report = result?.with_env(env_info);
+  let mut report = result?.with_env(env_info);
+  if let Some(probe) = pers {
+    report.check("pg_persistence_tier", probe.verified, probe.summary_line());
+  }
   write_report(&base, &report)?;
   progress(&report.summary().one_line());
 

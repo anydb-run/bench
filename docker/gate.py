@@ -40,6 +40,7 @@ SUPPORTED_SCHEMAS = (
     "valkey_tcp",
     "worker_cross",
     "point_in",
+    "point_in_mt",
 )
 
 SCALE_KEYS = {
@@ -78,6 +79,7 @@ SCALE_KEYS = {
         "workload_mix",
     ),
     "point_in": ("rows", "ops", "warmup", "txn_mode", "index_mode"),
+    "point_in_mt": ("rows", "ops", "warmup", "persistence_tier"),
 }
 
 
@@ -192,6 +194,9 @@ def detect_schema(data: Any, path: str) -> str:
 
     if data.get("benchmark") == "point_in" and isinstance(data.get("results"), list):
         return "point_in"
+
+    if data.get("benchmark") == "point_in_mt" and isinstance(data.get("results"), list):
+        return "point_in_mt"
 
     if data.get("benchmark") == "valkey_tcp" and isinstance(data.get("group_li"), list):
         return "valkey_tcp"
@@ -600,10 +605,32 @@ def parse_report(path: str) -> dict[str, Any]:
             )
 
     elif schema == "valkey_tcp":
+        raw_root_mm = data.get("mismatch_cnt")
+        hard_limit_samples.append(
+            {
+                "dimension": "valkey_tcp",
+                "metric": "mismatch_cnt",
+                "value": finite_float(raw_root_mm),
+                "raw_value": raw_root_mm,
+                "unit": "count",
+                "require_present": True,
+            }
+        )
         groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
         for group in groups:
             if not isinstance(group, dict):
                 continue
+            raw_mm = group.get("mismatch_cnt")
+            hard_limit_samples.append(
+                {
+                    "dimension": "valkey_tcp",
+                    "metric": "mismatch_cnt",
+                    "value": finite_float(raw_mm),
+                    "raw_value": raw_mm,
+                    "unit": "count",
+                    "require_present": True,
+                }
+            )
             target = str(group.get("target", ""))
             if target != "anydb":
                 continue
@@ -620,9 +647,36 @@ def parse_report(path: str) -> dict[str, Any]:
             add_metric(item_key, "peak_rss_byte", group.get("peak_rss_byte"), "lower", "byte")
 
     elif schema == "worker_cross":
+        raw_mm = data.get("mismatch_cnt")
+        hard_limit_samples.append(
+            {
+                "dimension": "worker_cross",
+                "metric": "mismatch_cnt",
+                "value": finite_float(raw_mm),
+                "raw_value": raw_mm,
+                "unit": "count",
+                "require_present": True,
+            }
+        )
+        if data.get("zero_tcp_verified") is not True:
+            checks.append(
+                {
+                    "name": "gate_zero_tcp_verified",
+                    "passed": False,
+                    "detail": f"zero_tcp_verified={data.get('zero_tcp_verified')!r}",
+                }
+            )
         groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
         params = data.get("params") if isinstance(data.get("params"), dict) else {}
-        trace_syscall = params.get("trace_syscall") is True
+        if params.get("trace_syscall") is not True:
+            checks.append(
+                {
+                    "name": "gate_trace_syscall_enabled",
+                    "passed": False,
+                    "detail": f"trace_syscall={params.get('trace_syscall')!r}",
+                }
+            )
+        saw_embedded = False
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -646,6 +700,15 @@ def parse_report(path: str) -> dict[str, Any]:
                 "count",
             )
             if grp == "embedded_worker":
+                saw_embedded = True
+                if group.get("trace_status") != "collected_bpftrace":
+                    checks.append(
+                        {
+                            "name": "gate_bpftrace_required",
+                            "passed": False,
+                            "detail": f"trace_status={group.get('trace_status')!r}",
+                        }
+                    )
                 for metric in ("internal_tcp_connect_cnt", "internal_loopback_send_cnt"):
                     raw_val = group.get(metric)
                     val = finite_float(raw_val)
@@ -656,9 +719,17 @@ def parse_report(path: str) -> dict[str, Any]:
                             "value": val,
                             "raw_value": raw_val,
                             "unit": "count",
-                            "require_present": trace_syscall,
+                            "require_present": True,
                         }
                     )
+        if not saw_embedded:
+            checks.append(
+                {
+                    "name": "gate_embedded_worker_present",
+                    "passed": False,
+                    "detail": "missing embedded_worker group",
+                }
+            )
 
     elif schema == "point_in":
         results = data.get("results") if isinstance(data.get("results"), list) else []
@@ -670,6 +741,34 @@ def parse_report(path: str) -> dict[str, Any]:
             add_metric(item_key, "qps", row.get("qps"), "higher", "qps")
             for key in ("mean_us", "p50_us", "p95_us", "p99_us", "p999_us", "max_us"):
                 add_metric(item_key, key, row.get(key), "lower", "us")
+
+    elif schema == "point_in_mt":
+        results = data.get("results") if isinstance(data.get("results"), list) else []
+        for row in results:
+            if not isinstance(row, dict):
+                continue
+            item_key = (
+                f"{row.get('mode', '?')}-"
+                f"c{row.get('concurrency', '?')}-"
+                f"p{row.get('pipeline', '?')}-"
+                f"in{row.get('in_size', '?')}"
+            )
+            items.setdefault(item_key, {})
+            add_metric(item_key, "qps", row.get("qps"), "higher", "ops")
+            for key in ("mean_us", "p50_us", "p95_us", "p99_us", "p999_us", "max_us"):
+                add_metric(item_key, key, row.get(key), "lower", "us")
+            for err_field in ("err_cnt", "row_mismatch_cnt"):
+                raw_val = row.get(err_field)
+                hard_limit_samples.append(
+                    {
+                        "dimension": "point_in_mt",
+                        "metric": err_field,
+                        "value": finite_float(raw_val),
+                        "raw_value": raw_val,
+                        "unit": "count",
+                        "require_present": True,
+                    }
+                )
 
     return {
         "schema": schema,

@@ -48,6 +48,7 @@ pub mod live;
 pub mod mail_smtp;
 pub mod oltp;
 pub mod org;
+pub mod persistence;
 pub mod proc_util;
 pub mod report;
 pub mod s3;

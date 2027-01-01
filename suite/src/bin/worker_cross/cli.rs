@@ -28,6 +28,8 @@ Options:
       --json                     Print JSON instead of Markdown
       --out <base>               Output base path (default target/worker-cross)
       --embedded-url <url>       Group A Worker HTTP endpoint
+      --tenant-id <n>            Group A Worker tenant id (default 1)
+      --module <name>            Group A Worker module name (default worker_cross)
       --external-anydb-url <url> Optional Group B external AnyDB HTTP endpoint
       --pg-ref-url <url>         Optional Group C PostgreSQL reference HTTP endpoint
       --tidb-url <url>           Optional Group C TiDB HTTP endpoint
@@ -36,10 +38,16 @@ Options:
       --redis-url <url>          Optional Group C Redis HTTP endpoint
       --competitor <name=url>    Optional additional Group C named HTTP endpoint
       --deploy-url <url>         Optional admin deploy URL (POST /api/v1/worker/deploy)
+      --admin-token <token>      Optional Bearer token for --deploy-url (or ANYDB_ADMIN_TOKEN)
       --bundle-json <path>       Optional ESM bundle JSON deployed before Group A
       --anydb-pid <pid>          Target anydbd PID for --trace-syscall
-      --trace-syscall            Sample perf stat / bpftrace in steady window
+      --b-pid <pid>              Optional Group B process PID
+      --c-pid <pid>              Optional Group C target PID for CPU/RSS/syscall trace
+      --competitor-pid <name=pid> Per-competitor PID override for CPU/RSS/syscall trace
+      --trace-syscall            Sample bpftrace/perf in steady window (required for zero_tcp_verified)
       --persistence-tier <tier>  strong_always (default) or ref_everysec
+      --c-persistence-tier <t>   Override Group C persistence tier label
+      --group-persistence <k=t>  Override persistence tier per group or competitor name
       --topology-tier <tier>     single_node_wal (default) or three_node_quorum
       --workloads <csv>          pg_point_rw,s3_small_mid_rw,valkey_kv_lua,composite_biz
       --requests <n>             Measured requests per group
@@ -123,6 +131,9 @@ pub(super) struct TargetSpec {
   pub(super) group: GroupKind,
   pub(super) competitor_name: String,
   pub(super) endpoint: HttpEndpoint,
+  pub(super) pid: Option<u32>,
+  pub(super) persistence_tier: &'static str,
+  pub(super) persistence_params: &'static str,
 }
 
 /// Validated CLI configuration.
@@ -131,6 +142,8 @@ pub(super) struct CliCfg {
   pub(super) json: bool,
   pub(super) trace_syscall: bool,
   pub(super) out: String,
+  pub(super) tenant_id: u64,
+  pub(super) module_name: String,
   pub(super) persistence_tier: &'static str,
   pub(super) topology_tier: &'static str,
   pub(super) persistence_params: &'static str,
@@ -142,6 +155,7 @@ pub(super) struct CliCfg {
   pub(super) payload_bytes: usize,
   pub(super) anydb_pid: Option<u32>,
   pub(super) deploy_url: Option<String>,
+  pub(super) admin_token: Option<String>,
   pub(super) bundle_json: Option<String>,
   pub(super) build_profile: Option<String>,
   pub(super) target_li: Vec<TargetSpec>,
@@ -218,16 +232,37 @@ fn parse_csv_usize(text: &str, flag: &str) -> Result<Vec<usize>, String> {
   Ok(out)
 }
 
-fn parse_named_competitor(raw: &str) -> Result<(String, String), String> {
-  let (name, url) = raw
+fn parse_named_pair(raw: &str, flag: &str) -> Result<(String, String), String> {
+  let (name, val) = raw
     .split_once('=')
-    .ok_or_else(|| format!("--competitor '{raw}' must be formatted as name=url"))?;
+    .ok_or_else(|| format!("{flag} '{raw}' must be formatted as name=value"))?;
   let name_clean = name.trim();
-  let url_clean = url.trim();
-  if name_clean.is_empty() || url_clean.is_empty() {
-    return Err(String::from("--competitor name and url must not be empty"));
+  let val_clean = val.trim();
+  if name_clean.is_empty() || val_clean.is_empty() {
+    return Err(format!("{flag} name and value must not be empty"));
   }
-  Ok((name_clean.to_owned(), url_clean.to_owned()))
+  Ok((name_clean.to_owned(), val_clean.to_owned()))
+}
+
+fn parse_tier(raw: &str, flag: &str) -> Result<&'static str, String> {
+  match raw.trim() {
+    "strong_always" => Ok("strong_always"),
+    "ref_everysec" => Ok("ref_everysec"),
+    other => Err(format!(
+      "unsupported {flag} '{other}'; expected strong_always or ref_everysec"
+    )),
+  }
+}
+
+fn params_for_tier(tier: &str) -> &'static str {
+  match tier {
+    "strong_always" => {
+      "pg:fsync=on,synchronous_commit=on;valkey/redis:appendonly=yes,appendfsync=always;rustfs:sync=always"
+    }
+    _ => {
+      "pg:fsync=on,synchronous_commit=local;valkey/redis:appendonly=yes,appendfsync=everysec;rustfs:sync=everysec"
+    }
+  }
 }
 
 /// Parses CLI options into [`CliCfg`], or `None` when help is requested.
@@ -236,11 +271,16 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let (mut smoke, mut json, mut trace_syscall) = (false, false, false);
   let mut out = String::from(DEFAULT_OUT);
   let mut embedded_url = format!("http://{DEFAULT_HOST}:{DEFAULT_EMBEDDED_PORT}");
+  let (mut tenant_id, mut module_name) = (1_u64, String::from("worker_cross"));
   let mut external_anydb_url = None;
   let mut comp_raw_li: Vec<(String, String)> = Vec::new();
-  let (mut deploy_url, mut bundle_json, mut build_profile) = (None, None, None);
-  let mut anydb_pid = None;
-  let (mut persistence_tier, mut topology_tier) = ("strong_always", "single_node_wal");
+  let mut comp_pid_li: Vec<(String, u32)> = Vec::new();
+  let mut group_pers_li: Vec<(String, &'static str)> = Vec::new();
+  let (mut deploy_url, mut admin_token, mut bundle_json, mut build_profile) =
+    (None, None, None, None);
+  let (mut anydb_pid, mut b_pid, mut c_pid) = (None, None, None);
+  let (mut persistence_tier, mut c_persistence_tier, mut topology_tier) =
+    ("strong_always", None, "single_node_wal");
   let (mut requests, mut warmup, mut payload_bytes) = (None, None, 4096_usize);
   let (mut concurrency_li, mut workload_li) = (None, None);
 
@@ -258,14 +298,31 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       "--trace-syscall" => trace_syscall = true,
       "--out" => out = val()?,
       "--embedded-url" => embedded_url = val()?,
+      "--tenant-id" => {
+        tenant_id = val()?
+          .trim()
+          .parse::<u64>()
+          .map_err(|e| format!("--tenant-id: {e}"))?;
+        if tenant_id == 0 {
+          return Err(String::from("--tenant-id must be positive"));
+        }
+      }
+      "--module" => {
+        let m = val()?.trim().to_owned();
+        if m.is_empty() || m.contains('/') {
+          return Err(String::from("--module must be non-empty without '/'"));
+        }
+        module_name = m;
+      }
       "--external-anydb-url" => external_anydb_url = Some(val()?),
       "--pg-ref-url" => comp_raw_li.push((String::from("pg_ref"), val()?)),
       "--tidb-url" => comp_raw_li.push((String::from("tidb"), val()?)),
       "--rustfs-url" => comp_raw_li.push((String::from("rustfs"), val()?)),
       "--valkey-url" => comp_raw_li.push((String::from("valkey"), val()?)),
       "--redis-url" => comp_raw_li.push((String::from("redis"), val()?)),
-      "--competitor" => comp_raw_li.push(parse_named_competitor(&val()?)?),
+      "--competitor" => comp_raw_li.push(parse_named_pair(&val()?, "--competitor")?),
       "--deploy-url" => deploy_url = Some(val()?),
+      "--admin-token" => admin_token = Some(val()?),
       "--bundle-json" => bundle_json = Some(val()?),
       "--build-profile" => build_profile = Some(val()?),
       "--anydb-pid" => {
@@ -276,16 +333,36 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
             .map_err(|e| format!("--anydb-pid: {e}"))?,
         );
       }
-      "--persistence-tier" => {
-        persistence_tier = match val()?.trim() {
-          "strong_always" => "strong_always",
-          "ref_everysec" => "ref_everysec",
-          other => {
-            return Err(format!(
-              "unsupported --persistence-tier '{other}'; expected strong_always or ref_everysec"
-            ));
-          }
-        };
+      "--b-pid" => {
+        b_pid = Some(
+          val()?
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| format!("--b-pid: {e}"))?,
+        );
+      }
+      "--c-pid" => {
+        c_pid = Some(
+          val()?
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| format!("--c-pid: {e}"))?,
+        );
+      }
+      "--competitor-pid" => {
+        let (k, v) = parse_named_pair(&val()?, "--competitor-pid")?;
+        let pid = v
+          .parse::<u32>()
+          .map_err(|e| format!("--competitor-pid: {e}"))?;
+        comp_pid_li.push((k, pid));
+      }
+      "--persistence-tier" => persistence_tier = parse_tier(&val()?, "--persistence-tier")?,
+      "--c-persistence-tier" => {
+        c_persistence_tier = Some(parse_tier(&val()?, "--c-persistence-tier")?);
+      }
+      "--group-persistence" => {
+        let (k, v) = parse_named_pair(&val()?, "--group-persistence")?;
+        group_pers_li.push((k, parse_tier(&v, "--group-persistence")?));
       }
       "--topology-tier" => {
         topology_tier = match val()?.trim() {
@@ -325,34 +402,66 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     ));
   }
 
+  let tier_for = |group: GroupKind, comp: &str| -> &'static str {
+    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == comp) {
+      return *t;
+    }
+    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == group.name()) {
+      return *t;
+    }
+    if group == GroupKind::ExternalTcpCompetitor
+      && let Some(t) = c_persistence_tier
+    {
+      return t;
+    }
+    persistence_tier
+  };
+
+  let mut embedded_ep = parse_http_url(&embedded_url)?;
+  if !embedded_ep.base_path.starts_with("/w/") {
+    let sub = embedded_ep.base_path.trim_end_matches('/');
+    embedded_ep.base_path = format!("/w/{tenant_id}/{module_name}{sub}");
+  }
+  let emb_tier = tier_for(GroupKind::EmbeddedWorker, "anydb_worker");
   let mut target_li = vec![TargetSpec {
     group: GroupKind::EmbeddedWorker,
     competitor_name: String::from("anydb_worker"),
-    endpoint: parse_http_url(&embedded_url)?,
+    endpoint: embedded_ep,
+    pid: anydb_pid,
+    persistence_tier: emb_tier,
+    persistence_params: params_for_tier(emb_tier),
   }];
   if let Some(url) = external_anydb_url {
+    let b_tier = tier_for(GroupKind::ExternalTcpAnydb, "anydb_tcp");
     target_li.push(TargetSpec {
       group: GroupKind::ExternalTcpAnydb,
       competitor_name: String::from("anydb_tcp"),
       endpoint: parse_http_url(&url)?,
+      pid: b_pid.or(anydb_pid),
+      persistence_tier: b_tier,
+      persistence_params: params_for_tier(b_tier),
     });
   }
   for (name, url) in comp_raw_li {
+    let cp = comp_pid_li
+      .iter()
+      .rfind(|(k, _)| k == &name)
+      .map(|(_, p)| *p)
+      .or(c_pid);
+    let c_tier = tier_for(GroupKind::ExternalTcpCompetitor, &name);
     target_li.push(TargetSpec {
       group: GroupKind::ExternalTcpCompetitor,
       competitor_name: name,
       endpoint: parse_http_url(&url)?,
+      pid: cp,
+      persistence_tier: c_tier,
+      persistence_params: params_for_tier(c_tier),
     });
   }
 
-  let persistence_params = match persistence_tier {
-    "strong_always" => {
-      "pg:fsync=on,synchronous_commit=on;valkey/redis:appendonly=yes,appendfsync=always;rustfs:sync=always"
-    }
-    _ => {
-      "pg:fsync=on,synchronous_commit=local;valkey/redis:appendonly=yes,appendfsync=everysec;rustfs:sync=everysec"
-    }
-  };
+  let admin_token =
+    admin_token.or_else(|| env::var("ANYDB_ADMIN_TOKEN").ok().filter(|s| !s.is_empty()));
+  let persistence_params = params_for_tier(persistence_tier);
   let workload_mix = if workload_li.len() == WorkloadKind::ALL.len() {
     String::from("all")
   } else {
@@ -367,6 +476,8 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     json,
     trace_syscall,
     out,
+    tenant_id,
+    module_name,
     persistence_tier,
     topology_tier,
     persistence_params,
@@ -378,6 +489,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     payload_bytes,
     anydb_pid,
     deploy_url,
+    admin_token,
     bundle_json,
     build_profile,
     target_li,

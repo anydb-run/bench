@@ -4,6 +4,7 @@ use std::{env, path::PathBuf};
 
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig},
+  persistence::PersistenceTier,
   tpch::{DEFAULT_GO_TPC_SRC, TpchConfig, parse_query_li as parse_tpch_query_li},
 };
 
@@ -31,7 +32,9 @@ Options:
       --go-tpc <path>                go-tpc binary (default bin/go-tpc)
       --tpch-sf <n>                  TPC-H scale factor (default 1)
       --tpch-warm-reps <n>           Warm executions per TPC-H query (default 3)
-      --tpch-no-check                Disable the SF1 answer check
+      --skip-check                   Skip the SF1 answer check (marks output check unverified)
+      --tpch-no-check                Alias for --skip-check
+      --persistence-tier <t>         strong_always (default) or ref_everysec
       --tpch-keep-data               Do not drop the TPC-H tables
       --tpch-reuse-data              Reuse existing TPC-H tables without prepare
       --tpch-tidb-baseline <path>    Reuse TiDB timings from a paired TPC-H JSON report
@@ -82,6 +85,10 @@ pub(super) struct Cli {
   pub(super) work_dir: Option<PathBuf>,
   /// Optional explicit build profile recorded in report metadata.
   pub(super) build_profile: Option<String>,
+  /// Whether `--skip-check` / `--tpch-no-check` was explicitly passed.
+  pub(super) skip_check: bool,
+  /// Declared durability tier enforced on PG/AnyDB-PG before running.
+  pub(super) persistence_tier: PersistenceTier,
   /// Whether the TPC-H section runs.
   pub(super) run_tpch: bool,
   /// Whether the ClickBench section runs.
@@ -113,6 +120,8 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     out: String::from(DEFAULT_OUT),
     work_dir: None,
     build_profile: None,
+    skip_check: false,
+    persistence_tier: PersistenceTier::StrongAlways,
     run_tpch: !raw_li.iter().any(|arg| arg == "--skip-tpch"),
     run_clickbench: !raw_li.iter().any(|arg| arg == "--skip-clickbench"),
     tpch: if smoke {
@@ -126,7 +135,11 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       ClickBenchConfig::full()
     },
   };
-  if raw_li.iter().any(|arg| arg == "--tpch-no-check") {
+  if raw_li
+    .iter()
+    .any(|arg| arg == "--skip-check" || arg == "--tpch-no-check")
+  {
+    cli.skip_check = true;
     cli.tpch.check_output = false;
   }
   if raw_li.iter().any(|arg| arg == "--tpch-keep-data") {
@@ -152,6 +165,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       | "--skip-tpch"
       | "--skip-clickbench"
       | "--build-go-tpc"
+      | "--skip-check"
       | "--tpch-no-check"
       | "--tpch-keep-data"
       | "--tpch-reuse-data"
@@ -160,6 +174,9 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
       "--out" => cli.out = take_value(&raw_li, &mut idx, arg)?,
       "--work-dir" => cli.work_dir = Some(PathBuf::from(take_value(&raw_li, &mut idx, arg)?)),
       "--build-profile" => cli.build_profile = Some(take_value(&raw_li, &mut idx, arg)?),
+      "--persistence-tier" => {
+        cli.persistence_tier = PersistenceTier::parse(&take_value(&raw_li, &mut idx, arg)?)?;
+      }
       "--go-tpc" => cli.tpch.go_tpc = PathBuf::from(take_value(&raw_li, &mut idx, arg)?),
       "--tpch-sf" => cli.tpch.scale_factor = parse_u32(&take_value(&raw_li, &mut idx, arg)?, arg)?,
       "--tpch-warm-reps" => {

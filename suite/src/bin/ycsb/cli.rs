@@ -2,9 +2,12 @@
 
 use std::{env, path::PathBuf};
 
-use anydb_bench::ycsb::{
-  Target, Workload, YcsbConfig,
-  plan::{DEFAULT_GO_YCSB, DEFAULT_GO_YCSB_SRC},
+use anydb_bench::{
+  persistence::PersistenceTier,
+  ycsb::{
+    Target, Workload, YcsbConfig,
+    plan::{DEFAULT_GO_YCSB, DEFAULT_GO_YCSB_SRC},
+  },
 };
 
 /// Usage message printed on `-h` / `--help`.
@@ -56,6 +59,7 @@ Options:
       --anydb-mariadb-pid <pid>  Existing MariaDB anydbd PID for --flamegraph
       --tidb-pid <pid>       Existing tidb-server PID for --flamegraph
       --flamegraph <mode>    off, anydbd, tidb, or both (default off)
+      --persistence-tier <t> strong_always (default) or ref_everysec
 ";
 
 /// Server selected by `--flamegraph`.
@@ -145,6 +149,8 @@ pub(super) struct Cli {
   pub(super) server_pid_li: Vec<(Target, u32)>,
   /// Profiling selection.
   pub(super) flame: FlameMode,
+  /// Declared durability tier enforced on PG/AnyDB-PG before running.
+  pub(super) persistence_tier: PersistenceTier,
 }
 
 /// Parses the command line, returning early for `--help` or `--build-go-ycsb`.
@@ -164,6 +170,7 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
     server_cmd_li: Vec::new(),
     server_pid_li: Vec::new(),
     flame: FlameMode::Off,
+    persistence_tier: PersistenceTier::StrongAlways,
     config: if smoke {
       YcsbConfig::smoke()
     } else {
@@ -268,6 +275,9 @@ pub(super) fn parse_cli() -> Result<CliAction, String> {
         let text = take_value(&raw_li, &mut idx, arg)?;
         cli.flame = FlameMode::parse(&text)
           .ok_or_else(|| format!("{arg}: expected off, anydbd, tidb or both, got {text}"))?;
+      }
+      "--persistence-tier" => {
+        cli.persistence_tier = PersistenceTier::parse(&take_value(&raw_li, &mut idx, arg)?)?;
       }
       _ => {
         return Err(format!(

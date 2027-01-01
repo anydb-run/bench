@@ -24,17 +24,20 @@ use std::{
 use anydb_bench::{env_check::EnvInfo, proc_util, report::float_value, work_dir::WorkDir};
 use cli::{CliCfg, GroupKind, TargetSpec, USAGE, WorkloadKind, err_s, parse_cli, parse_http_url};
 use hio::{Runtime, RuntimeBuilder};
-use http::{HttpRunOut, div_f, post_json, run_http_case};
+use http::{HttpRunOut, build_default_deploy_json, div_f, post_json, run_http_case, seed_target};
 use ihash::{HashMap, HashMapExt};
 use sonic_rs::{Array, Object, Value, to_string_pretty};
 use trace::{
-  TraceMetrics, check_exclusive_window, read_pid_cpu_ticks, read_pid_rss_byte, start_trace,
-  stop_trace,
+  TraceMetrics, check_exclusive_window, detect_target_pid, read_pid_cpu_ticks, read_pid_rss_byte,
+  start_trace, stop_trace,
 };
 
 struct GroupRow {
   group: GroupKind,
   competitor_name: String,
+  persistence_tier: &'static str,
+  persistence_params: &'static str,
+  tracked_pid: Option<u32>,
   workload: WorkloadKind,
   concurrency: usize,
   out: HttpRunOut,
@@ -49,6 +52,8 @@ struct DecompRow {
   concurrency: usize,
   lhs_group: &'static str,
   rhs_group: &'static str,
+  lhs_persistence_tier: &'static str,
+  rhs_persistence_tier: &'static str,
   competitor_name: String,
   qps_ratio: f64,
   p50_diff_us: f64,
@@ -74,15 +79,11 @@ fn run_one_target(
   target: &TargetSpec,
   work_dir: &WorkDir,
 ) -> Result<Vec<GroupRow>, String> {
+  rt.block_on(Box::pin(seed_target(&target.endpoint, cfg.payload_bytes)))?;
   let mut rows = Vec::new();
-  let track_pid = if matches!(
-    target.group,
-    GroupKind::EmbeddedWorker | GroupKind::ExternalTcpAnydb
-  ) {
-    cfg.anydb_pid
-  } else {
-    None
-  };
+  let track_pid = target
+    .pid
+    .or_else(|| detect_target_pid(target.endpoint.port, &target.competitor_name));
   for &workload in &cfg.workload_li {
     for &conc in &cfg.concurrency_li {
       let handle = match (cfg.trace_syscall, track_pid) {
@@ -101,7 +102,7 @@ fn run_one_target(
           let reqs = http_res.as_ref().map_or(0, |r| r.req_cnt);
           rt.block_on(Box::pin(stop_trace(rt, h, reqs)))
         }
-        (true, None) => TraceMetrics::unavailable("--anydb-pid not provided"),
+        (true, None) => TraceMetrics::unavailable("target pid not provided or detected"),
         (false, _) => TraceMetrics::disabled(),
       };
       let out = http_res?;
@@ -114,6 +115,9 @@ fn run_one_target(
       rows.push(GroupRow {
         group: target.group,
         competitor_name: target.competitor_name.clone(),
+        persistence_tier: target.persistence_tier,
+        persistence_params: target.persistence_params,
+        tracked_pid: track_pid,
         workload,
         concurrency: conc,
         out,
@@ -151,6 +155,8 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
           concurrency: conc,
           lhs_group: ar.group.name(),
           rhs_group: br.group.name(),
+          lhs_persistence_tier: ar.persistence_tier,
+          rhs_persistence_tier: br.persistence_tier,
           competitor_name: br.competitor_name.clone(),
           qps_ratio: div_f(ar.out.qps, br.out.qps),
           p50_diff_us: ar.out.p50_us - br.out.p50_us,
@@ -174,6 +180,8 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
             concurrency: conc,
             lhs_group: br.group.name(),
             rhs_group: cr.group.name(),
+            lhs_persistence_tier: br.persistence_tier,
+            rhs_persistence_tier: cr.persistence_tier,
             competitor_name: cr.competitor_name.clone(),
             qps_ratio: div_f(br.out.qps, cr.out.qps),
             p50_diff_us: br.out.p50_us - cr.out.p50_us,
@@ -196,6 +204,8 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
             concurrency: conc,
             lhs_group: ar.group.name(),
             rhs_group: cr.group.name(),
+            lhs_persistence_tier: ar.persistence_tier,
+            rhs_persistence_tier: cr.persistence_tier,
             competitor_name: cr.competitor_name.clone(),
             qps_ratio: div_f(ar.out.qps, cr.out.qps),
             p50_diff_us: ar.out.p50_us - cr.out.p50_us,
@@ -216,7 +226,7 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
 type DigestKey = (u8, usize, u64);
 type DigestVal = (u16, [u8; 32]);
 
-fn check_consistency(rows: &[GroupRow]) -> (bool, String) {
+fn check_consistency(rows: &[GroupRow]) -> (bool, u64, String) {
   let err_tot: u64 = rows.iter().map(|r| r.out.err_cnt).sum();
   if err_tot > 0 {
     let first_err = rows
@@ -225,38 +235,52 @@ fn check_consistency(rows: &[GroupRow]) -> (bool, String) {
       .unwrap_or("none");
     return (
       false,
+      err_tot,
       format!("http errors recorded: {err_tot} (first={first_err})"),
     );
   }
   let mut ref_map: HashMap<DigestKey, DigestVal> = HashMap::new();
   let mut checked = 0_usize;
+  let mut mismatch_cnt = 0_u64;
+  let mut first_mismatch = None;
   for r in rows {
     for &(seed, status, digest) in &r.out.digest_li {
       let key = (r.workload.id(), r.concurrency, seed);
       if let Some(&(exp_status, exp_dig)) = ref_map.get(&key) {
         checked += 1;
         if status != exp_status || digest != exp_dig {
-          return (
-            false,
-            format!(
+          mismatch_cnt += 1;
+          if first_mismatch.is_none() {
+            first_mismatch = Some(format!(
               "mismatch on {} c{} seed={seed}: {}({}) != {}({exp_status})",
               r.workload.name(),
               r.concurrency,
               r.competitor_name,
               status,
               r.group.name()
-            ),
-          );
+            ));
+          }
         }
       } else {
         ref_map.insert(key, (status, digest));
       }
     }
   }
-  (
-    true,
-    format!("0 http errors; {checked} cross-group response digests verified"),
-  )
+  if let Some(detail) = first_mismatch {
+    (false, mismatch_cnt, detail)
+  } else {
+    (
+      true,
+      0,
+      format!("0 http errors; {checked} cross-group response digests verified"),
+    )
+  }
+}
+
+struct EvalMeta {
+  mismatch_cnt: u64,
+  zero_tcp_verified: bool,
+  checks: Vec<(&'static str, bool, String)>,
 }
 
 fn eval_checks(
@@ -265,7 +289,7 @@ fn eval_checks(
   serial_ok: bool,
   serial_detail: &str,
   env_info: &EnvInfo,
-) -> Vec<(&'static str, bool, String)> {
+) -> EvalMeta {
   let expected = cfg.target_li.len() * cfg.workload_li.len() * cfg.concurrency_li.len();
   let serial_clean = serial_ok && env_info.high_cpu_proc_li.is_empty();
   let serial_msg = if env_info.high_cpu_proc_li.is_empty() {
@@ -276,9 +300,9 @@ fn eval_checks(
       env_info.high_cpu_proc_li.join(", ")
     )
   };
-  let (cons_ok, cons_detail) = check_consistency(rows);
+  let (cons_ok, mismatch_cnt, cons_detail) = check_consistency(rows);
   let (zero_tcp_ok, zero_tcp_detail) = if !cfg.trace_syscall {
-    (true, String::from("not_sampled (--trace-syscall disabled)"))
+    (false, String::from("unverified (--trace-syscall disabled)"))
   } else {
     let embedded: Vec<&GroupRow> = rows
       .iter()
@@ -286,7 +310,9 @@ fn eval_checks(
       .collect();
     let all_collected = !embedded.is_empty()
       && embedded.iter().all(|r| {
-        r.trace.internal_tcp_connect_cnt == Some(0) && r.trace.internal_loopback_send_cnt == Some(0)
+        r.trace.trace_status == "collected_bpftrace"
+          && r.trace.internal_tcp_connect_cnt == Some(0)
+          && r.trace.internal_loopback_send_cnt == Some(0)
       });
     let detail = embedded.first().map_or_else(
       || String::from("no embedded_worker rows"),
@@ -301,16 +327,20 @@ fn eval_checks(
     );
     (all_collected, detail)
   };
-  vec![
-    (
-      "worker_cross_matrix_complete",
-      rows.len() == expected && !rows.is_empty(),
-      format!("{} of {expected} groups", rows.len()),
-    ),
-    ("exclusive_serial_window", serial_clean, serial_msg),
-    ("result_consistency_ok", cons_ok, cons_detail),
-    ("zero_internal_tcp", zero_tcp_ok, zero_tcp_detail),
-  ]
+  EvalMeta {
+    mismatch_cnt,
+    zero_tcp_verified: zero_tcp_ok,
+    checks: vec![
+      (
+        "worker_cross_matrix_complete",
+        rows.len() == expected && !rows.is_empty(),
+        format!("{} of {expected} groups", rows.len()),
+      ),
+      ("exclusive_serial_window", serial_clean, serial_msg),
+      ("result_consistency_ok", cons_ok, cons_detail),
+      ("zero_internal_tcp", zero_tcp_ok, zero_tcp_detail),
+    ],
+  }
 }
 
 fn render_json(
@@ -318,7 +348,7 @@ fn render_json(
   git_sha: &str,
   rows: &[GroupRow],
   decomps: &[DecompRow],
-  checks: &[(&str, bool, String)],
+  meta: &EvalMeta,
 ) -> Result<String, String> {
   let mut root = Object::new();
   let ts = SystemTime::now()
@@ -332,6 +362,8 @@ fn render_json(
   root.insert("topology_tier", cfg.topology_tier);
   root.insert("persistence_tier", cfg.persistence_tier);
   root.insert("persistence_params", cfg.persistence_params);
+  root.insert("mismatch_cnt", meta.mismatch_cnt);
+  root.insert("zero_tcp_verified", meta.zero_tcp_verified);
 
   let mut params = Object::new();
   params.insert("requests", cfg.requests as u64);
@@ -345,10 +377,12 @@ fn render_json(
   params.insert("persistence_tier", cfg.persistence_tier);
   params.insert("workload_mix", cfg.workload_mix.as_str());
   params.insert("trace_syscall", cfg.trace_syscall);
+  params.insert("tenant_id", cfg.tenant_id);
+  params.insert("module", cfg.module_name.as_str());
   root.insert("params", params);
 
   let mut chk_arr = Array::new();
-  for (name, passed, detail) in checks {
+  for (name, passed, detail) in &meta.checks {
     let mut c = Object::new();
     c.insert("name", *name);
     c.insert("passed", *passed);
@@ -363,8 +397,9 @@ fn render_json(
     o.insert("group", r.group.name());
     o.insert("competitor_name", r.competitor_name.as_str());
     o.insert("topology_tier", cfg.topology_tier);
-    o.insert("persistence_tier", cfg.persistence_tier);
-    o.insert("persistence_params", cfg.persistence_params);
+    o.insert("persistence_tier", r.persistence_tier);
+    o.insert("persistence_params", r.persistence_params);
+    o.insert("tracked_pid", opt_u64(r.tracked_pid.map(u64::from)));
     o.insert("workload", r.workload.name());
     o.insert("concurrency", r.concurrency as u64);
     o.insert("req_cnt", r.out.req_cnt as u64);
@@ -402,6 +437,8 @@ fn render_json(
     o.insert("persistence_tier", cfg.persistence_tier);
     o.insert("lhs_group", d.lhs_group);
     o.insert("rhs_group", d.rhs_group);
+    o.insert("lhs_persistence_tier", d.lhs_persistence_tier);
+    o.insert("rhs_persistence_tier", d.rhs_persistence_tier);
     o.insert("competitor_name", d.competitor_name.as_str());
     o.insert("qps_ratio", float_value(d.qps_ratio));
     o.insert("p50_diff_us", float_value(d.p50_diff_us));
@@ -528,13 +565,26 @@ fn real_main() -> Result<(), String> {
   }
   env_info.ensure_ready().map_err(err_s)?;
 
-  if let (Some(url), Some(bundle_path)) = (cfg.deploy_url.as_deref(), cfg.bundle_json.as_deref()) {
+  if let Some(url) = cfg.deploy_url.as_deref() {
     let ep = parse_http_url(url)?;
-    let bundle = fs::read(bundle_path).map_err(|e| format!("read bundle {bundle_path}: {e}"))?;
-    let status = rt.block_on(Box::pin(post_json(&ep, &bundle)))?;
+    let (bundle, label) = match cfg.bundle_json.as_deref() {
+      Some(path) => (
+        fs::read(path).map_err(|e| format!("read bundle {path}: {e}"))?,
+        path.to_owned(),
+      ),
+      None => (
+        build_default_deploy_json(cfg.tenant_id, &cfg.module_name),
+        String::from("builtin:docker/worker_cross/worker.js"),
+      ),
+    };
+    let status = rt.block_on(Box::pin(post_json(
+      &ep,
+      cfg.admin_token.as_deref(),
+      &bundle,
+    )))?;
     proc_util::progress(
       Some("worker_cross"),
-      &format!("deployed bundle {bundle_path} status={status}"),
+      &format!("deployed bundle {label} status={status}"),
     );
   }
 
@@ -544,9 +594,9 @@ fn real_main() -> Result<(), String> {
   }
   let _ = work_dir.finish();
   let decomps = build_decomposition(&cfg, &rows);
-  let checks = eval_checks(&cfg, &rows, serial_ok, &serial_detail, &env_info);
-  let json = render_json(&cfg, &git_sha, &rows, &decomps, &checks)?;
-  let mut md = render_markdown(&cfg, &git_sha, &rows, &decomps, &checks);
+  let meta = eval_checks(&cfg, &rows, serial_ok, &serial_detail, &env_info);
+  let json = render_json(&cfg, &git_sha, &rows, &decomps, &meta)?;
+  let mut md = render_markdown(&cfg, &git_sha, &rows, &decomps, &meta.checks);
   let _ = writeln!(md);
   env_info.write_markdown(&mut md);
 
@@ -569,7 +619,7 @@ fn real_main() -> Result<(), String> {
     stdout.write_all(md.as_bytes()).map_err(err_s)?;
   }
   stdout.flush().map_err(err_s)?;
-  if checks.iter().any(|(_, passed, _)| !passed) {
+  if meta.checks.iter().any(|(_, passed, _)| !passed) {
     return Err(String::from("worker_cross benchmark assertions failed"));
   }
   Ok(())

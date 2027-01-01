@@ -130,7 +130,7 @@ pub fn measure_q1(config: &TpchConfig, target: Target, count: u32) -> Result<Q1P
   };
   let mut client = Client::connect(&cfg)?;
   let mut total_s = 0.0;
-  let mut passed = true;
+  let mut passed = config.verifies_output();
   let mut detail = String::new();
   for rep in 0..count {
     let started = Instant::now();
@@ -146,18 +146,16 @@ pub fn measure_q1(config: &TpchConfig, target: Target, count: u32) -> Result<Q1P
     }
   }
   client.close();
-  if passed {
-    detail = if config.verifies_output() {
-      format!(
-        "{}: {count} run(s) matched q1.out with 108-day filter",
-        target.name()
-      )
-    } else {
-      format!(
-        "{}: {count} run(s) measured, result check skipped",
-        target.name()
-      )
-    };
+  if !config.verifies_output() {
+    detail = format!(
+      "{}: {count} run(s) measured, result check skipped (unverified)",
+      target.name()
+    );
+  } else if passed {
+    detail = format!(
+      "{}: {count} run(s) matched q1.out with 108-day filter",
+      target.name()
+    );
   }
   Ok(Q1PhaseSample {
     avg_s: total_s / f64::from(count),

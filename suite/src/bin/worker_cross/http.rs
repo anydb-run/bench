@@ -21,6 +21,45 @@ type WorkerOut = (usize, Instant, Instant, Hist, Errs, Vec<DigestSample>);
 
 const RNG_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 const SAMPLE_CHECK_LIMIT: usize = 32;
+const WORKER_JS: &str = include_str!("../../../../docker/worker_cross/worker.js");
+
+fn b64_encode(raw: &[u8]) -> String {
+  const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
+  for chunk in raw.chunks(3) {
+    let triple = (u32::from(chunk[0]) << 16)
+      | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+      | u32::from(*chunk.get(2).unwrap_or(&0));
+    out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+    out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+    out.push(if chunk.len() > 1 {
+      TABLE[((triple >> 6) & 0x3f) as usize] as char
+    } else {
+      '='
+    });
+    out.push(if chunk.len() > 2 {
+      TABLE[(triple & 0x3f) as usize] as char
+    } else {
+      '='
+    });
+  }
+  out
+}
+
+/// Builds the default deploy JSON manifest embedding `docker/worker_cross/worker.js`.
+pub(super) fn build_default_deploy_json(tenant_id: u64, module: &str) -> Vec<u8> {
+  let b64 = b64_encode(WORKER_JS.as_bytes());
+  format!(
+    "{{\"manifest\":{{\"schema_ver\":1,\"tenant_id\":{tenant_id},\"name\":\"{module}\",\"entry\":\"index.js\",\
+     \"chunk_li\":[{{\"path\":\"index.js\",\"kind\":\"esm\",\"size\":{},\"crc32c\":0,\"encoding\":\"identity\"}}],\
+     \"binding_li\":[{{\"binding\":\"DB\",\"db_name\":\"anydb\",\"read_only\":false}}],\
+     \"bucket_li\":[{{\"binding\":\"BUCKET\",\"prefix\":\"wc\",\"read_only\":false}}],\
+     \"valkey_li\":[{{\"binding\":\"VALKEY\",\"db\":0,\"prefix\":\"wc:\",\"read_only\":false,\"allow_script\":true}}],\
+     \"compat_date\":\"2026-01-01\"}},\"chunk_li\":[{{\"path\":\"index.js\",\"data_b64\":\"{b64}\"}}]}}",
+    WORKER_JS.len()
+  )
+  .into_bytes()
+}
 
 /// Aggregated HTTP execution metrics for one `(target, workload, concurrency)` run.
 pub(super) struct HttpRunOut {
@@ -232,7 +271,7 @@ impl HttpConn {
 }
 
 /// Posts a JSON bundle manifest to the admin deploy endpoint before Group A runs.
-pub(super) async fn post_json(ep: &HttpEndpoint, body: &[u8]) -> Res<u16> {
+pub(super) async fn post_json(ep: &HttpEndpoint, bearer: Option<&str>, body: &[u8]) -> Res<u16> {
   let mut conn = HttpConn::open(ep).await?;
   let path = if ep.base_path.is_empty() {
     "/"
@@ -241,11 +280,15 @@ pub(super) async fn post_json(ep: &HttpEndpoint, body: &[u8]) -> Res<u16> {
   };
   let _ = write!(
     conn.tx,
-    "POST {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+    "POST {path} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
     ep.host,
     ep.port,
     body.len()
   );
+  if let Some(tok) = bearer {
+    let _ = write!(conn.tx, "Authorization: Bearer {tok}\r\n");
+  }
+  conn.tx.extend_from_slice(b"Connection: close\r\n\r\n");
   conn.tx.extend_from_slice(body);
   let reply = conn.exchange().await?;
   let _ = conn.stream.close().await;
@@ -253,6 +296,61 @@ pub(super) async fn post_json(ep: &HttpEndpoint, body: &[u8]) -> Res<u16> {
     return Err(format!("deploy POST {path} returned HTTP {}", reply.status));
   }
   Ok(reply.status)
+}
+
+/// Initializes schema and deterministic sample keys `0..SAMPLE_CHECK_LIMIT` on `ep`.
+pub(super) async fn seed_target(ep: &HttpEndpoint, payload_bytes: usize) -> Res<()> {
+  let mut conn = HttpConn::open(ep).await?;
+  let _ = write!(
+    conn.tx,
+    "POST {}/init HTTP/1.1\r\nHost: {}:{}\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n",
+    ep.base_path, ep.host, ep.port
+  );
+  let init_reply = conn.exchange().await?;
+  if init_reply.status >= 500 {
+    let _ = conn.stream.close().await;
+    return Err(format!(
+      "seed POST /init returned HTTP {}",
+      init_reply.status
+    ));
+  }
+  let s3_buf = "a".repeat(payload_bytes);
+  for id in 0..SAMPLE_CHECK_LIMIT as u64 {
+    for (method, suffix, body) in [
+      (
+        "POST",
+        format!("/pg/point?id={id}"),
+        format!("{{\"id\":{id},\"val\":\"v_{id}\"}}"),
+      ),
+      ("PUT", format!("/s3/obj/k_{id}"), s3_buf.clone()),
+      (
+        "POST",
+        String::from("/valkey/lua"),
+        format!("{{\"key\":\"wc:vk:{id}\",\"val\":\"v_{id}\",\"op\":\"lua\"}}"),
+      ),
+    ] {
+      conn.tx.clear();
+      let _ = write!(
+        conn.tx,
+        "{method} {}{suffix} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+        ep.base_path,
+        ep.host,
+        ep.port,
+        body.len()
+      );
+      conn.tx.extend_from_slice(body.as_bytes());
+      let rep = conn.exchange().await?;
+      if !(200..300).contains(&rep.status) {
+        let _ = conn.stream.close().await;
+        return Err(format!(
+          "seed {method} {suffix} returned HTTP {}",
+          rep.status
+        ));
+      }
+    }
+  }
+  let _ = conn.stream.close().await;
+  Ok(())
 }
 
 fn encode_workload_req(
@@ -264,12 +362,12 @@ fn encode_workload_req(
 ) {
   tx.clear();
   let write_op = op_idx % 2 == 1;
-  let key_id = op_idx % 10_000;
+  let key_id = op_idx;
   let mut body = String::new();
   let (method, suffix) = match workload {
     WorkloadKind::PgPointRw => {
       if write_op {
-        let _ = write!(body, "{{\"id\":{key_id},\"val\":\"v_{op_idx}\"}}");
+        let _ = write!(body, "{{\"id\":{key_id},\"val\":\"v_{key_id}\"}}");
         ("POST", format!("/pg/point?id={key_id}"))
       } else {
         ("GET", format!("/pg/point?id={key_id}"))
@@ -285,16 +383,19 @@ fn encode_workload_req(
     }
     WorkloadKind::ValkeyKvLua => {
       if write_op {
-        let _ = write!(body, "{{\"key\":\"vk:{key_id}\",\"op\":\"lua\"}}");
+        let _ = write!(
+          body,
+          "{{\"key\":\"wc:vk:{key_id}\",\"val\":\"v_{key_id}\",\"op\":\"lua\"}}"
+        );
         ("POST", String::from("/valkey/lua"))
       } else {
-        ("GET", format!("/valkey/kv?key=vk:{key_id}"))
+        ("GET", format!("/valkey/kv?key=wc:vk:{key_id}"))
       }
     }
     WorkloadKind::CompositeBiz => {
       let _ = write!(
         body,
-        "{{\"session\":\"s_{key_id}\",\"account\":{key_id},\"obj\":\"o_{key_id}\"}}"
+        "{{\"session\":\"wc:s_{key_id}\",\"account\":{key_id},\"obj\":\"o_{key_id}\",\"val\":\"v_{key_id}\"}}"
       );
       ("POST", String::from("/composite"))
     }
@@ -335,7 +436,7 @@ async fn http_worker(
       let seed = if idx < SAMPLE_CHECK_LIMIT && !is_warm && wid == 0 {
         idx as u64
       } else {
-        next_rng(&mut rng)
+        SAMPLE_CHECK_LIMIT as u64 + (next_rng(&mut rng) % 10_000)
       };
       encode_workload_req(&mut conn.tx, &ep, workload, seed, &s3_buf);
       let t0 = Instant::now();

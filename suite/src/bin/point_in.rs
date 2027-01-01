@@ -14,7 +14,13 @@ use std::{
   time::Instant,
 };
 
-use anydb_bench::{clickbench::client::PgClient, hist::Hist, proc_util, report::float_value};
+use anydb_bench::{
+  clickbench::client::PgClient,
+  hist::Hist,
+  persistence::{PgPersistenceProbe, probe_pg_persistence},
+  proc_util,
+  report::float_value,
+};
 use cli::{CliAction, CliConfig, USAGE, parse_cli};
 use itoa::Buffer;
 use sonic_rs::{Array, Object, to_string_pretty};
@@ -242,7 +248,11 @@ fn measure_loop(
 }
 
 /// Renders the structured JSON report matching `sonic_rs` conventions.
-fn render_json(cfg: &CliConfig, report_li: &[SizeReport]) -> Result<String, String> {
+fn render_json(
+  cfg: &CliConfig,
+  pers: &PgPersistenceProbe,
+  report_li: &[SizeReport],
+) -> Result<String, String> {
   let mut root = Object::new();
   let endpoint = format!("{}:{}", cfg.pg.host, cfg.pg.port);
   root.insert("benchmark", "point_in");
@@ -251,6 +261,8 @@ fn render_json(cfg: &CliConfig, report_li: &[SizeReport]) -> Result<String, Stri
   root.insert("rows", cfg.rows as u64);
   root.insert("ops", cfg.ops as u64);
   root.insert("warmup", cfg.warmup as u64);
+  root.insert("persistence_tier", pers.tier.as_str());
+  root.insert("persistence", pers.to_value());
   root.insert(
     "txn_mode",
     if cfg.explicit_txn {
@@ -290,7 +302,11 @@ fn render_json(cfg: &CliConfig, report_li: &[SizeReport]) -> Result<String, Stri
 }
 
 /// Prints a compact summary table to stdout without using `println!`.
-fn write_table(cfg: &CliConfig, report_li: &[SizeReport]) -> Result<(), String> {
+fn write_table(
+  cfg: &CliConfig,
+  pers: &PgPersistenceProbe,
+  report_li: &[SizeReport],
+) -> Result<(), String> {
   let mut out = BufWriter::new(io::stdout().lock());
   let txn = if cfg.explicit_txn {
     "explicit"
@@ -304,8 +320,18 @@ fn write_table(cfg: &CliConfig, report_li: &[SizeReport]) -> Result<(), String> 
   };
   writeln!(
     out,
-    "point_in endpoint={}:{} db={} rows={} ops={} warmup={} txn={} index={}",
-    cfg.pg.host, cfg.pg.port, cfg.pg.db, cfg.rows, cfg.ops, cfg.warmup, txn, index
+    "point_in endpoint={}:{} db={} rows={} ops={} warmup={} txn={} index={} persistence_tier={} fsync={} synchronous_commit={}",
+    cfg.pg.host,
+    cfg.pg.port,
+    cfg.pg.db,
+    cfg.rows,
+    cfg.ops,
+    cfg.warmup,
+    txn,
+    index,
+    pers.tier.as_str(),
+    pers.fsync,
+    pers.synchronous_commit
   )
   .map_err(|err| format!("stdout: {err}"))?;
   writeln!(
@@ -344,6 +370,8 @@ fn real_main() -> Result<(), String> {
     }
     CliAction::Run(cfg) => *cfg,
   };
+  let pers = probe_pg_persistence(&cfg.pg, cfg.persistence_tier)?;
+  proc_util::progress(Some("point_in"), &pers.summary_line());
   let mut client = PgClient::connect(&cfg.pg).map_err(|err| err.to_string())?;
   let res = (|| -> Result<Vec<SizeReport>, String> {
     seed_table(&mut client, cfg.rows, cfg.unique_idx)?;
@@ -356,9 +384,9 @@ fn real_main() -> Result<(), String> {
   })();
   client.close();
   let report_li = res?;
-  write_table(&cfg, &report_li)?;
+  write_table(&cfg, &pers, &report_li)?;
   if let Some(path) = cfg.json_path.as_deref() {
-    let json = render_json(&cfg, &report_li)?;
+    let json = render_json(&cfg, &pers, &report_li)?;
     proc_util::write_file(path, json.as_bytes())?;
     proc_util::progress(Some("point_in"), &format!("wrote {path}"));
   }

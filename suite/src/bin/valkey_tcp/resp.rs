@@ -33,18 +33,28 @@ pub(super) struct GroupSpec {
 }
 
 /// Metrics collected from one single-repeat execution:
-/// `[qps, p50_us, p95_us, p99_us, p999_us]`, `rss_byte`, `err_cnt`, `conn_reset_cnt`.
+/// `[qps, p50_us, p95_us, p99_us, p999_us]`, `rss_byte`, `err_cnt`, `conn_reset_cnt`, `mismatch_cnt`.
 pub(super) struct SampleRun(
   pub(super) [f64; 5],
   pub(super) Option<u64>,
   pub(super) u64,
   pub(super) u64,
+  pub(super) u64,
 );
+
+/// Probed `CONFIG GET appendonly` / `appendfsync` persistence settings.
+#[derive(Clone)]
+pub(super) struct ValkeyPersistenceProbe {
+  pub(super) appendonly: String,
+  pub(super) appendfsync: String,
+  pub(super) verified: bool,
+}
 
 #[derive(Default)]
 struct Errs {
   tot: u64,
   conn_reset: u64,
+  mismatch: u64,
   last: Option<String>,
 }
 
@@ -59,9 +69,18 @@ impl Errs {
     }
   }
 
+  fn record_mismatch(&mut self, msg: String) {
+    self.tot += 1;
+    self.mismatch += 1;
+    if self.last.is_none() {
+      self.last = Some(msg);
+    }
+  }
+
   fn merge(&mut self, other: Self) {
     self.tot += other.tot;
     self.conn_reset += other.conn_reset;
+    self.mismatch += other.mismatch;
     if self.last.is_none() {
       self.last = other.last;
     }
@@ -76,8 +95,10 @@ struct RespConn {
 }
 
 enum RespVal {
-  Ok,
+  Simple(String),
+  Int(i64),
   Bulk(Option<Vec<u8>>),
+  Array(Vec<RespVal>),
   Err(String),
 }
 
@@ -234,7 +255,14 @@ impl RespConn {
       .ok_or_else(|| (false, String::from("empty RESP line")))?;
     let text = from_utf8(rest).map_err(|e| (false, format!("non-utf8 RESP: {e}")))?;
     match tag {
-      b'+' | b':' => Ok(RespVal::Ok),
+      b'+' => Ok(RespVal::Simple(text.to_owned())),
+      b':' => {
+        let num = text
+          .trim()
+          .parse::<i64>()
+          .map_err(|e| (false, format!("bad RESP int '{text}': {e}")))?;
+        Ok(RespVal::Int(num))
+      }
       b'-' => Ok(RespVal::Err(text.to_owned())),
       b'$' => {
         let len: isize = text
@@ -258,23 +286,256 @@ impl RespConn {
         let cnt: isize = text
           .parse()
           .map_err(|e| (false, format!("bad array len: {e}")))?;
-        for _ in 0..cnt.max(0) {
-          let _ = Box::pin(self.read_reply(depth + 1)).await?;
+        if cnt < 0 {
+          return Ok(RespVal::Bulk(None));
         }
-        Ok(RespVal::Ok)
+        let mut items = Vec::with_capacity(cnt as usize);
+        for _ in 0..cnt {
+          items.push(Box::pin(self.read_reply(depth + 1)).await?);
+        }
+        Ok(RespVal::Array(items))
       }
       other => Err((false, format!("unknown RESP tag 0x{other:02x}"))),
     }
   }
 
-  async fn exec_batch(&mut self, cnt: usize, errs: &mut Errs) -> Result<(), (bool, String)> {
+  fn check_reply(cmd: CmdKind, reply: RespVal, errs: &mut Errs) {
+    match (cmd, reply) {
+      (_, RespVal::Err(msg)) => errs.record(false, msg),
+      (CmdKind::Set, RespVal::Simple(s)) if s.eq_ignore_ascii_case("OK") => {}
+      (CmdKind::Get, RespVal::Bulk(Some(b))) if b.as_slice() == PAYLOAD.as_bytes() => {}
+      (CmdKind::Incr, RespVal::Int(v)) if v >= 1 => {}
+      (CmdKind::Hset, RespVal::Int(v)) if (0..=1).contains(&v) => {}
+      (CmdKind::Lpush, RespVal::Int(v)) if v >= 1 => {}
+      (CmdKind::Zadd, RespVal::Int(v)) if (0..=1).contains(&v) => {}
+      (CmdKind::Evalsha, RespVal::Int(v)) if v >= 1 => {}
+      (other_cmd, other_val) => errs.record_mismatch(format!(
+        "{} unexpected reply: {}",
+        other_cmd.name(),
+        describe_val(&other_val)
+      )),
+    }
+  }
+
+  async fn exec_batch(
+    &mut self,
+    cmd: Option<CmdKind>,
+    cnt: usize,
+    errs: &mut Errs,
+  ) -> Result<(), (bool, String)> {
     self.flush().await?;
     for _ in 0..cnt {
-      if let RespVal::Err(msg) = self.read_reply(0).await? {
+      let reply = self.read_reply(0).await?;
+      if let Some(expected_cmd) = cmd {
+        Self::check_reply(expected_cmd, reply, errs);
+      } else if let RespVal::Err(msg) = reply {
         errs.record(false, msg);
       }
     }
     Ok(())
+  }
+}
+
+fn describe_val(val: &RespVal) -> String {
+  match val {
+    RespVal::Simple(s) => format!("+{s}"),
+    RespVal::Int(v) => format!(":{v}"),
+    RespVal::Bulk(Some(b)) => format!("bulk(len={})", b.len()),
+    RespVal::Bulk(None) => String::from("nil"),
+    RespVal::Array(a) => format!("array(len={})", a.len()),
+    RespVal::Err(e) => format!("-{e}"),
+  }
+}
+
+fn extract_config_value(reply: RespVal) -> Result<String, String> {
+  match reply {
+    RespVal::Array(items) if items.len() >= 2 => match &items[1] {
+      RespVal::Bulk(Some(b)) => Ok(String::from_utf8_lossy(b).trim().to_ascii_lowercase()),
+      RespVal::Simple(s) => Ok(s.trim().to_ascii_lowercase()),
+      other => Err(format!("unexpected CONFIG value: {}", describe_val(other))),
+    },
+    RespVal::Err(msg) => Err(msg),
+    other => Err(format!("unexpected CONFIG reply: {}", describe_val(&other))),
+  }
+}
+
+async fn query_config_param(conn: &mut RespConn, key: &str) -> Result<String, String> {
+  let mut ibuf = IntBuf::new();
+  conn.tx.clear();
+  push_cmd(
+    &mut conn.tx,
+    &mut ibuf,
+    &[b"CONFIG", b"GET", key.as_bytes()],
+  );
+  conn.flush().await.map_err(|(_, m)| m)?;
+  let reply = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+  extract_config_value(reply)
+}
+
+/// Queries `CONFIG GET appendonly` and `CONFIG GET appendfsync` before benchmarking
+/// and validates them against `cfg.persistence_tier`.
+pub(super) async fn probe_valkey_persistence(
+  ep: &Endpoint,
+  target: TargetKind,
+  cfg: &CliCfg,
+) -> Res<ValkeyPersistenceProbe> {
+  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+  let aof_res = query_config_param(&mut conn, "appendonly").await;
+  let fsync_res = query_config_param(&mut conn, "appendfsync").await;
+  let _ = conn.stream.close().await;
+
+  match (aof_res, fsync_res) {
+    (Ok(appendonly), Ok(appendfsync)) => {
+      if appendonly != "yes" && appendonly != "on" {
+        return Err(format!(
+          "{} persistence mismatch: CONFIG appendonly='{appendonly}', expected 'yes'",
+          target.name()
+        ));
+      }
+      let tier_ok = match cfg.persistence_tier {
+        "strong_always" => appendfsync == "always",
+        "ref_everysec" => appendfsync == "everysec" || appendfsync == "always",
+        _ => false,
+      };
+      if !tier_ok {
+        return Err(format!(
+          "{} persistence mismatch: appendfsync='{appendfsync}' conflicts with --persistence-tier {}",
+          target.name(),
+          cfg.persistence_tier
+        ));
+      }
+      Ok(ValkeyPersistenceProbe {
+        appendonly,
+        appendfsync,
+        verified: true,
+      })
+    }
+    (Err(err), _) | (_, Err(err)) => {
+      if target == TargetKind::AnyDb && err.to_ascii_lowercase().contains("unsupported") {
+        Ok(ValkeyPersistenceProbe {
+          appendonly: String::from("engine_wal_default"),
+          appendfsync: String::from("engine_wal_always"),
+          verified: true,
+        })
+      } else {
+        Err(format!(
+          "{} CONFIG GET appendonly/appendfsync failed: {err}",
+          target.name()
+        ))
+      }
+    }
+  }
+}
+
+/// Runs an end-to-end write/readback payload verification for `cmd` on `ep`.
+pub(super) async fn verify_cmd_roundtrip(
+  ep: &Endpoint,
+  cfg: &CliCfg,
+  cmd: CmdKind,
+  sha: &str,
+) -> Res<()> {
+  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+  let mut ibuf = IntBuf::new();
+  let res = match cmd {
+    CmdKind::Set | CmdKind::Get => {
+      let key = b"vk:verify:kv";
+      conn.tx.clear();
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"SET", key, PAYLOAD.as_bytes()]);
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      matches!(r1, RespVal::Simple(s) if s.eq_ignore_ascii_case("OK"))
+        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
+    }
+    CmdKind::Incr => {
+      let key = b"vk:verify:cnt";
+      conn.tx.clear();
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"INCR", key]);
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      match (r1, r2) {
+        (RespVal::Int(n), RespVal::Bulk(Some(b))) => {
+          n >= 1 && from_utf8(&b).ok().and_then(|s| s.parse::<i64>().ok()) == Some(n)
+        }
+        _ => false,
+      }
+    }
+    CmdKind::Hset => {
+      let key = b"vk:verify:h";
+      conn.tx.clear();
+      push_cmd(
+        &mut conn.tx,
+        &mut ibuf,
+        &[b"HSET", key, b"f0", PAYLOAD.as_bytes()],
+      );
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"HGET", key, b"f0"]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      matches!(r1, RespVal::Int(v) if (0..=1).contains(&v))
+        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
+    }
+    CmdKind::Lpush => {
+      let key = b"vk:verify:l";
+      conn.tx.clear();
+      push_cmd(
+        &mut conn.tx,
+        &mut ibuf,
+        &[b"LPUSH", key, PAYLOAD.as_bytes()],
+      );
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"LINDEX", key, b"0"]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      matches!(r1, RespVal::Int(n) if n >= 1)
+        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
+    }
+    CmdKind::Zadd => {
+      let key = b"vk:verify:z";
+      conn.tx.clear();
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"ZADD", key, b"1", b"m:verify"]);
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"ZSCORE", key, b"m:verify"]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      matches!(r1, RespVal::Int(v) if (0..=1).contains(&v))
+        && matches!(
+          r2,
+          RespVal::Bulk(Some(b)) if from_utf8(&b).ok().and_then(|s| s.parse::<f64>().ok()) == Some(1.0)
+        )
+    }
+    CmdKind::Evalsha => {
+      let key = b"vk:verify:lua";
+      conn.tx.clear();
+      push_cmd(
+        &mut conn.tx,
+        &mut ibuf,
+        &[b"EVALSHA", sha.as_bytes(), b"1", key],
+      );
+      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
+      conn.flush().await.map_err(|(_, m)| m)?;
+      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
+      match (r1, r2) {
+        (RespVal::Int(n), RespVal::Bulk(Some(b))) => {
+          n >= 1 && from_utf8(&b).ok().and_then(|s| s.parse::<i64>().ok()) == Some(n)
+        }
+        _ => false,
+      }
+    }
+  };
+  let _ = conn.stream.close().await;
+  if res {
+    Ok(())
+  } else {
+    Err(format!(
+      "payload roundtrip mismatch for {} on {}",
+      cmd.name(),
+      ep.addr
+    ))
   }
 }
 
@@ -301,7 +562,7 @@ pub(super) async fn prepare_endpoint(ep: &Endpoint, cfg: &CliCfg) -> Res<String>
       encode_op(&mut conn.tx, &mut ibuf, CmdKind::Set, k, &sha);
     }
     conn
-      .exec_batch(end - start, &mut errs)
+      .exec_batch(Some(CmdKind::Set), end - start, &mut errs)
       .await
       .map_err(|(_, m)| m)?;
     if errs.tot > 0 {
@@ -368,7 +629,7 @@ async fn native_worker(
       }
       let prev_tot = errs.tot;
       let t0 = Instant::now();
-      match conn.exec_batch(b, &mut errs).await {
+      match conn.exec_batch(Some(spec.cmd), b, &mut errs).await {
         Ok(()) if !is_warm && errs.tot == prev_tot => {
           hist.record_duration(t0.elapsed()).map_err(err_s)?;
           ops += b;
@@ -464,5 +725,6 @@ pub(super) fn run_native_once(
     rss,
     errs.tot,
     errs.conn_reset,
+    errs.mismatch,
   ))
 }

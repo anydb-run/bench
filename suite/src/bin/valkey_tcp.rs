@@ -27,13 +27,14 @@ use cli::{
 use hio::{Runtime, RuntimeBuilder};
 use ihash::{HashMap, HashMapExt};
 use resp::{
-  GroupSpec, SampleRun, div_f, median_f64, prepare_endpoint, query_server_rss, run_native_once,
+  GroupSpec, SampleRun, ValkeyPersistenceProbe, div_f, median_f64, prepare_endpoint,
+  probe_valkey_persistence, query_server_rss, run_native_once, verify_cmd_roundtrip,
 };
 use sonic_rs::{
   Array, JsonContainerTrait, JsonValueTrait, Object, Value, from_str, to_string_pretty,
 };
 
-type MatrixOut = (Vec<GroupRow>, Vec<u64>);
+type MatrixOut = (Vec<GroupRow>, Vec<u64>, ValkeyPersistenceProbe);
 
 struct GroupRow {
   spec: GroupSpec,
@@ -43,6 +44,9 @@ struct GroupRow {
   redis_qps_ratio: Option<f64>,
   err_cnt: u64,
   conn_reset_cnt: u64,
+  mismatch_cnt: u64,
+  appendonly: String,
+  appendfsync: String,
 }
 
 async fn run_memtier_once(
@@ -150,6 +154,18 @@ async fn run_memtier_once(
       * 1000.0
   };
   let rss = query_server_rss(ep, cfg.auth.as_deref()).await;
+  let mismatch = match verify_cmd_roundtrip(ep, cfg, spec.cmd, &sha).await {
+    Ok(()) => 0,
+    Err(msg) => {
+      proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
+      1
+    }
+  };
+  let err_cnt = stats
+    .get("Errors")
+    .and_then(JsonValueTrait::as_u64)
+    .unwrap_or(0)
+    .saturating_add(mismatch);
   Ok(SampleRun(
     [
       qps,
@@ -159,15 +175,17 @@ async fn run_memtier_once(
       p("p99.90", "p99.9"),
     ],
     rss,
-    stats
-      .get("Errors")
-      .and_then(JsonValueTrait::as_u64)
-      .unwrap_or(0),
+    err_cnt,
     0,
+    mismatch,
   ))
 }
 
-fn aggregate_repeats(spec: GroupSpec, runs: &[SampleRun]) -> GroupRow {
+fn aggregate_repeats(
+  spec: GroupSpec,
+  runs: &[SampleRun],
+  pers: &ValkeyPersistenceProbe,
+) -> GroupRow {
   let mut metrics = [0.0_f64; 5];
   for (idx, slot) in metrics.iter_mut().enumerate() {
     let mut vals: Vec<f64> = runs.iter().map(|r| r.0[idx]).collect();
@@ -181,6 +199,9 @@ fn aggregate_repeats(spec: GroupSpec, runs: &[SampleRun]) -> GroupRow {
     redis_qps_ratio: None,
     err_cnt: runs.iter().map(|r| r.2).sum(),
     conn_reset_cnt: runs.iter().map(|r| r.3).sum(),
+    mismatch_cnt: runs.iter().map(|r| r.4).sum(),
+    appendonly: pers.appendonly.clone(),
+    appendfsync: pers.appendfsync.clone(),
   }
 }
 
@@ -237,9 +258,17 @@ fn eval_checks(
   group_li: &[GroupRow],
   expected_cnt: usize,
   rss_trace: &[u64],
+  pers_probes: &[(&'static str, ValkeyPersistenceProbe)],
 ) -> Vec<(&'static str, bool, String)> {
   let err_tot: u64 = group_li.iter().map(|g| g.err_cnt).sum();
   let reset_tot: u64 = group_li.iter().map(|g| g.conn_reset_cnt).sum();
+  let mismatch_tot: u64 = group_li.iter().map(|g| g.mismatch_cnt).sum();
+  let pers_ok = !pers_probes.is_empty() && pers_probes.iter().all(|(_, p)| p.verified);
+  let pers_detail = pers_probes
+    .iter()
+    .map(|(t, p)| format!("{t}:aof={},fsync={}", p.appendonly, p.appendfsync))
+    .collect::<Vec<_>>()
+    .join("; ");
   let leak = rss_trace.len() >= 3
     && rss_trace.windows(2).all(|w| w[1] > w[0])
     && rss_trace.last().copied().unwrap_or(0) > rss_trace[0].saturating_mul(2);
@@ -251,10 +280,16 @@ fn eval_checks(
     ),
     ("zero_errors", err_tot == 0, format!("err_cnt={err_tot}")),
     (
+      "zero_payload_mismatches",
+      mismatch_tot == 0,
+      format!("mismatch_cnt={mismatch_tot}"),
+    ),
+    (
       "zero_connection_resets",
       reset_tot == 0,
       format!("conn_reset_cnt={reset_tot}"),
     ),
+    ("valkey_persistence_verified", pers_ok, pers_detail),
     (
       "rss_no_monotonic_leak",
       !leak,
@@ -279,6 +314,8 @@ fn render_json(
   root.insert("title", "anydb valkey tcp benchmark");
   root.insert("git_sha", git_sha);
   root.insert("generated_unix_s", ts);
+  let mismatch_tot: u64 = group_li.iter().map(|g| g.mismatch_cnt).sum();
+  root.insert("mismatch_cnt", mismatch_tot);
   root.insert(
     "driver",
     if cfg.native_resp {
@@ -352,6 +389,9 @@ fn render_json(
     );
     o.insert("err_cnt", g.err_cnt);
     o.insert("conn_reset_cnt", g.conn_reset_cnt);
+    o.insert("mismatch_cnt", g.mismatch_cnt);
+    o.insert("appendonly", g.appendonly.as_str());
+    o.insert("appendfsync", g.appendfsync.as_str());
     grp_arr.push(o.into_value());
   }
   root.insert("group_li", grp_arr);
@@ -454,15 +494,19 @@ fn run_target_matrix(
   memtier: Option<&Path>,
   work_dir: &WorkDir,
 ) -> Result<MatrixOut, String> {
+  let rt = RuntimeBuilder::new().build().map_err(err_s)?;
+  let pers = rt.block_on(Box::pin(probe_valkey_persistence(ep, target, cfg)))?;
+  proc_util::progress(
+    Some("valkey_tcp"),
+    &format!(
+      "{} persistence verified: appendonly={} appendfsync={}",
+      target.name(),
+      pers.appendonly,
+      pers.appendfsync
+    ),
+  );
   let (mut rows, mut rss_trace) = (Vec::new(), Vec::new());
-  let sha = if cfg.native_resp {
-    RuntimeBuilder::new()
-      .build()
-      .map_err(err_s)?
-      .block_on(Box::pin(prepare_endpoint(ep, cfg)))?
-  } else {
-    String::new()
-  };
+  let sha = rt.block_on(Box::pin(prepare_endpoint(ep, cfg)))?;
   for &cmd in &cfg.cmd_li {
     for &pipeline in &cfg.pipeline_li {
       for &sessions in &cfg.sessions_li {
@@ -474,25 +518,32 @@ fn run_target_matrix(
         };
         let mut runs = Vec::with_capacity(cfg.repeats);
         for _ in 0..cfg.repeats {
-          let sample = if cfg.native_resp {
+          let mut sample = if cfg.native_resp {
             run_native_once(ep, cfg, spec, &sha)?
           } else {
             let bin = memtier.ok_or("missing memtier_benchmark")?;
-            let rt = RuntimeBuilder::new().build().map_err(err_s)?;
-            rt.block_on(Box::pin(run_memtier_once(
-              &rt, bin, ep, cfg, spec, work_dir,
+            let mem_rt = RuntimeBuilder::new().build().map_err(err_s)?;
+            mem_rt.block_on(Box::pin(run_memtier_once(
+              &mem_rt, bin, ep, cfg, spec, work_dir,
             )))?
           };
+          if cfg.native_resp {
+            if let Err(msg) = rt.block_on(Box::pin(verify_cmd_roundtrip(ep, cfg, cmd, &sha))) {
+              proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
+              sample.2 = sample.2.saturating_add(1);
+              sample.4 = sample.4.saturating_add(1);
+            }
+          }
           if let Some(rss) = sample.1 {
             rss_trace.push(rss);
           }
           runs.push(sample);
         }
-        rows.push(aggregate_repeats(spec, &runs));
+        rows.push(aggregate_repeats(spec, &runs, &pers));
       }
     }
   }
-  Ok((rows, rss_trace))
+  Ok((rows, rss_trace, pers))
 }
 
 fn real_main() -> Result<(), String> {
@@ -544,13 +595,14 @@ fn real_main() -> Result<(), String> {
   }
   env_info.ensure_ready().map_err(err_s)?;
 
-  let (mut group_li, anydb_rss) = run_target_matrix(
+  let (mut group_li, anydb_rss, anydb_pers) = run_target_matrix(
     &cfg,
     TargetKind::AnyDb,
     &anydb_ep,
     memtier.as_deref(),
     &work_dir,
   )?;
+  let mut pers_probes = vec![(TargetKind::AnyDb.name(), anydb_pers)];
   let per_target = cfg.cmd_li.len() * cfg.pipeline_li.len() * cfg.sessions_li.len();
   let mut expected_cnt = per_target;
   for (target, maybe_ep) in [
@@ -559,7 +611,8 @@ fn real_main() -> Result<(), String> {
   ] {
     let Some(ep) = maybe_ep else { continue };
     expected_cnt += per_target;
-    let (rows, _) = run_target_matrix(&cfg, target, ep, memtier.as_deref(), &work_dir)?;
+    let (rows, _, pers) = run_target_matrix(&cfg, target, ep, memtier.as_deref(), &work_dir)?;
+    pers_probes.push((target.name(), pers));
     let mut qmap = HashMap::new();
     for r in &rows {
       qmap.insert(
@@ -587,7 +640,7 @@ fn real_main() -> Result<(), String> {
     group_li.extend(rows);
   }
   let _ = work_dir.finish();
-  let checks = eval_checks(&group_li, expected_cnt, &anydb_rss);
+  let checks = eval_checks(&group_li, expected_cnt, &anydb_rss, &pers_probes);
   let delta_li = match cfg.meter_prev.as_deref() {
     Some(p) if cfg.metering => load_meter_delta(p, &group_li)?,
     _ => Vec::new(),

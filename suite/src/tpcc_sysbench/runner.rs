@@ -5,7 +5,15 @@ use std::{
   io::{self, Write},
 };
 
-use anydb_bench::{env_check::EnvInfo, sysbench::SysPlan, tpcc::TpccPlan, work_dir::WorkDir};
+use anydb_bench::{
+  clickbench::client::ClientCfg,
+  env_check::EnvInfo,
+  persistence::{PgPersistenceProbe, probe_pg_persistence},
+  sysbench::SysPlan,
+  target::Target,
+  tpcc::TpccPlan,
+  work_dir::WorkDir,
+};
 use hio::{Runtime, RuntimeBuilder};
 
 use super::{
@@ -119,14 +127,52 @@ async fn run_cli(rt: &Runtime, cli: Cli) -> Result<(), String> {
     return Err(err);
   }
 
+  let pg_cfg = if let Some(plan) = tpcc_plan.as_ref() {
+    let c = plan.config();
+    (c.primary == Target::AnyDb).then(|| ClientCfg {
+      target: Target::AnyDb,
+      host: c.host.clone(),
+      port: c.anydb_port,
+      db: c.anydb_db.clone(),
+      user: c.anydb_user.clone(),
+      password: c.anydb_password.clone(),
+      timeout_s: 30,
+    })
+  } else if let Some(plan) = sys_plan.as_ref() {
+    let c = plan.config();
+    (c.primary == Target::AnyDb).then(|| ClientCfg {
+      target: Target::AnyDb,
+      host: c.host.clone(),
+      port: c.anydb_port,
+      db: c.anydb_db.clone(),
+      user: c.anydb_user.clone(),
+      password: c.anydb_password.clone(),
+      timeout_s: 30,
+    })
+  } else {
+    None
+  };
+  let pers = match pg_cfg {
+    Some(cfg) => match probe_pg_persistence(&cfg, cli.persistence_tier) {
+      Ok(probe) => {
+        progress(&probe.summary_line());
+        Some(probe)
+      }
+      Err(err) => {
+        server_stop(rt, &server_li).await;
+        return Err(err);
+      }
+    },
+    None => None,
+  };
+
   let base = report_base(&cli.out);
   let result = run_compare(
     rt,
     tpcc_plan.as_ref(),
     sys_plan.as_ref(),
     &work_dir,
-    &base,
-    &env_info,
+    (&base, &env_info, pers.as_ref()),
   )
   .await;
   server_stop(rt, &server_li).await;
@@ -154,23 +200,29 @@ async fn run_compare(
   tpcc_plan: Option<&TpccPlan>,
   sys_plan: Option<&SysPlan>,
   work_dir: &WorkDir,
-  base: &str,
-  env_info: &EnvInfo,
+  meta: (&str, &EnvInfo, Option<&PgPersistenceProbe>),
 ) -> Result<bool, String> {
+  let (base, env_info, pers) = meta;
   let mut failed = false;
   if let Some(plan) = tpcc_plan {
-    let report = run_tpcc(rt, plan, work_dir)
+    let mut report = run_tpcc(rt, plan, work_dir)
       .await?
       .with_env(env_info.clone());
+    if let Some(probe) = pers {
+      report.check("pg_persistence_tier", probe.verified, probe.summary_line());
+    }
     let json = report.to_json().map_err(|err| err.to_string())?;
     write_report_pair(base, "tpcc", &json, &report.to_markdown())?;
     write_stdout(&report.to_markdown())?;
     failed |= !report.passed();
   }
   if let Some(plan) = sys_plan {
-    let report = run_sysbench(rt, plan, work_dir)
+    let mut report = run_sysbench(rt, plan, work_dir)
       .await?
       .with_env(env_info.clone());
+    if let Some(probe) = pers {
+      report.check("pg_persistence_tier", probe.verified, probe.summary_line());
+    }
     let json = report.to_json().map_err(|err| err.to_string())?;
     write_report_pair(base, "sysbench", &json, &report.to_markdown())?;
     write_stdout(&report.to_markdown())?;

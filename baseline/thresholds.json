@@ -99,6 +99,15 @@
         "throughput_ops": 0.0
       }
     },
+    "point_in_mt": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0,
+        "throughput_ops": 0.0
+      }
+    },
     "valkey_tcp": {
       "max_throughput_drop_pct": 10.0,
       "max_latency_rise_pct": 20.0,
@@ -125,9 +134,17 @@
       "wake_p99": 1000.0,
       "remote_wake_p99": 1000.0
     },
+    "point_in_mt": {
+      "err_cnt": 0.0,
+      "row_mismatch_cnt": 0.0
+    },
+    "valkey_tcp": {
+      "mismatch_cnt": 0.0
+    },
     "worker_cross": {
       "internal_tcp_connect_cnt": 0.0,
-      "internal_loopback_send_cnt": 0.0
+      "internal_loopback_send_cnt": 0.0,
+      "mismatch_cnt": 0.0
     }
   }
 }

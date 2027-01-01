@@ -20,40 +20,95 @@ use super::http::div_f;
 #[cfg(target_os = "linux")]
 const TRACE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `bpftrace` program inspecting internal loopback/port connect and send syscalls.
-/// Excludes external HTTP accept sockets by tracking only FDs opened via internal
-/// loopback/service port `connect(2)` calls (ports 5432, 9010, 6379 or loopback).
+/// `bpftrace` program inspecting internal loopback/AF_UNIX/service-port connect and
+/// send syscalls (`sendto`, `sendmsg`, `writev`, `write`, IPv4/IPv6 loopback, `AF_UNIX`,
+/// and `io_uring_enter`). External HTTP accept sockets are excluded by tracking only
+/// FDs opened via internal loopback, `AF_UNIX`, or DB/S3/Valkey port connects.
 #[cfg(target_os = "linux")]
-const BPFTRACE_PROG: &str = "\
+const BPFTRACE_PROG_BASE: &str = "\
 tracepoint:syscalls:sys_enter_connect {
-  $sa = (struct sockaddr_in *)args->uservaddr;
-  if ($sa->sin_family == 2) {
-    $port = (($sa->sin_port & 0xff) << 8) | ($sa->sin_port >> 8);
-    $ip0 = (uint32)($sa->sin_addr.s_addr & 0xff);
-    if ($port == 5432 || $port == 9010 || $port == 6379 || $ip0 == 127) {
+  if (args->uservaddr != 0) {
+    $ua = uptr(args->uservaddr);
+    $fam = (uint64)(*(uint16 *)$ua);
+    if ($fam == (uint64)1) {
       @int_conn = count();
       @int_fd[tid] = args->fd;
+    } else if ($fam == (uint64)2) {
+      $p0 = (uint64)(*(uint8 *)($ua + 2));
+      $p1 = (uint64)(*(uint8 *)($ua + 3));
+      $port = ($p0 << 8) | $p1;
+      $ip0 = (uint64)(*(uint8 *)($ua + 4));
+      if ($ip0 == (uint64)127 || $port == 5432 || $port == 9010 || $port == 6379 || $port == 3306 || $port == 1521 || $port == 2379) {
+        @int_conn = count();
+        @int_fd[tid] = args->fd;
+      }
+    } else if ($fam == (uint64)10) {
+      $p0 = (uint64)(*(uint8 *)($ua + 2));
+      $p1 = (uint64)(*(uint8 *)($ua + 3));
+      $port = ($p0 << 8) | $p1;
+      $w0 = (uint64)(*(uint32 *)($ua + 8));
+      $w1 = (uint64)(*(uint32 *)($ua + 12));
+      $w2 = (uint64)(*(uint32 *)($ua + 16));
+      $w3 = (uint64)(*(uint32 *)($ua + 20));
+      $v6_lo = ($w0 == (uint64)0 && $w1 == (uint64)0 && $w2 == (uint64)0 && $w3 == (uint64)0x01000000);
+      $v4m_lo = ($w0 == (uint64)0 && $w1 == (uint64)0 && $w2 == (uint64)0xffff0000 && (uint64)(*(uint8 *)($ua + 20)) == (uint64)127);
+      if ($v6_lo || $v4m_lo || $port == 5432 || $port == 9010 || $port == 6379 || $port == 3306 || $port == 1521 || $port == 2379) {
+        @int_conn = count();
+        @int_fd[tid] = args->fd;
+      }
     }
   }
-  @sys = count();
 }
 tracepoint:syscalls:sys_exit_connect /@int_fd[tid]/ {
   $fd = @int_fd[tid];
-  delete(@int_fd[tid]);
-  if (args->ret >= 0 || args->ret == -115) {
-    @tracked[pid, $fd] = 1;
-  }
+  let $_d = delete(@int_fd[tid]);
+  @tracked[pid, $fd] = 1;
 }
 tracepoint:syscalls:sys_enter_sendto {
   if (@tracked[pid, args->fd]) { @int_send = count(); }
-  @sys = count();
+}
+tracepoint:syscalls:sys_enter_sendmsg {
+  if (@tracked[pid, args->fd]) { @int_send = count(); }
+}
+tracepoint:syscalls:sys_enter_writev {
+  if (@tracked[pid, args->fd]) { @int_send = count(); }
+}
+tracepoint:syscalls:sys_enter_write {
+  if (@tracked[pid, args->fd]) { @int_send = count(); }
 }
 tracepoint:syscalls:sys_enter_close /@tracked[pid, args->fd]/ {
-  delete(@tracked[pid, args->fd]);
+  let $_c = delete(@tracked[pid, args->fd]);
 }
 tracepoint:syscalls:sys_enter_* { @sys = count(); }
 tracepoint:sched:sched_switch { @ctx = count(); }
 ";
+
+#[cfg(target_os = "linux")]
+const BPFTRACE_IO_URING_SUBMIT: &str = "
+tracepoint:io_uring:io_uring_submit_req {
+  if (args->opcode == 16) {
+    @int_conn = count();
+    @uring_conn[args->ctx] = 1;
+  } else if (@uring_conn[args->ctx] && (args->opcode == 2 || args->opcode == 5 || args->opcode == 9 || args->opcode == 23 || args->opcode == 26 || args->opcode == 47 || args->opcode == 48)) {
+    @int_send = count();
+  }
+}
+";
+
+#[cfg(target_os = "linux")]
+fn bpftrace_program() -> String {
+  let has_uring_tp = [
+    "/sys/kernel/tracing/events/io_uring/io_uring_submit_req/format",
+    "/sys/kernel/debug/tracing/events/io_uring/io_uring_submit_req/format",
+  ]
+  .iter()
+  .any(|p| Path::new(p).is_file());
+  if has_uring_tp {
+    format!("{BPFTRACE_PROG_BASE}{BPFTRACE_IO_URING_SUBMIT}")
+  } else {
+    String::from(BPFTRACE_PROG_BASE)
+  }
+}
 
 /// Optional syscall, context-switch, and loopback TCP audit metrics.
 #[derive(Clone, Default)]
@@ -143,14 +198,83 @@ fn find_in_path(bin: &str) -> bool {
     .any(|p| p.is_file())
 }
 
+#[cfg(target_os = "linux")]
+fn find_listen_inode(path: &str, port: u16) -> Option<String> {
+  let raw = fs::read_to_string(path).ok()?;
+  for line in raw.lines().skip(1) {
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 10 || cols[3] != "0A" {
+      continue;
+    }
+    let Some((_, hex_port)) = cols[1].rsplit_once(':') else {
+      continue;
+    };
+    if u16::from_str_radix(hex_port, 16).ok() == Some(port) {
+      return Some(format!("socket:[{}]", cols[9]));
+    }
+  }
+  None
+}
+
+/// Probes `/proc` for a listening socket PID on `port` or matching `competitor` binary name.
+#[cfg(target_os = "linux")]
+pub(super) fn detect_target_pid(port: u16, competitor: &str) -> Option<u32> {
+  let inode =
+    find_listen_inode("/proc/net/tcp", port).or_else(|| find_listen_inode("/proc/net/tcp6", port));
+  let proc_entries = fs::read_dir("/proc").ok()?;
+  let mut pids = Vec::new();
+  for entry in proc_entries.flatten() {
+    if let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() {
+      pids.push(pid);
+    }
+  }
+  if let Some(target_link) = inode {
+    for &pid in &pids {
+      let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+        continue;
+      };
+      for fd in fds.flatten() {
+        if let Ok(link) = fs::read_link(fd.path())
+          && link.to_string_lossy() == target_link
+        {
+          return Some(pid);
+        }
+      }
+    }
+  }
+  let hint = match competitor {
+    "anydb_worker" | "anydb_tcp" => "anydbd",
+    "pg_ref" => "postgres",
+    "tidb" => "tidb-server",
+    "rustfs" => "rustfs",
+    "valkey" => "valkey-server",
+    "redis" => "redis-server",
+    other => other,
+  };
+  for pid in pids {
+    if let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm"))
+      && comm.trim() == hint
+    {
+      return Some(pid);
+    }
+  }
+  None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn detect_target_pid(_port: u16, _competitor: &str) -> Option<u32> {
+  None
+}
+
 /// Starts `bpftrace` (preferred) or `perf stat` attached to `target_pid`.
 #[cfg(target_os = "linux")]
 pub(super) fn start_trace(rt: &Runtime, target_pid: u32, work_dir: &WorkDir) -> TraceHandle {
   if find_in_path("bpftrace") {
     let out_path = work_dir.file("bpftrace.out");
+    let prog = bpftrace_program();
     let script = format!(
       "exec bpftrace -p {target_pid} -e {} > {} 2>&1",
-      shell_quote(BPFTRACE_PROG),
+      shell_quote(&prog),
       shell_quote(&out_path.to_string_lossy())
     );
     let args = [String::from("-c"), script];

@@ -25,6 +25,7 @@ use std::{
 use anydb_bench::{
   clickbench::{self, ClickBenchConfig, Client, ClientCfg},
   env_check::EnvInfo,
+  persistence::probe_pg_persistence,
   proc_util::{self, GO_TPC_PKG, ProcOutcome},
   report::geomean_positive,
   target::Target,
@@ -143,9 +144,7 @@ fn record_q1_sample(
   let q1_sample = measure_q1(config, target, q1_count)
     .map_err(|err| format!("tpch q1 {}: {err}", target.name()))?;
   progress(&format!("tpch q1 {}", q1_sample.detail));
-  if config.verifies_output() {
-    q1_check_li.push((target, phase, q1_sample.passed, q1_sample.detail.clone()));
-  }
+  q1_check_li.push((target, phase, q1_sample.passed, q1_sample.detail.clone()));
   measurement
     .insert_op(TpchOp {
       query_index: 1,
@@ -313,18 +312,22 @@ async fn run_tpch(rt: &Runtime, plan: &TpchPlan, work_dir: &WorkDir) -> Result<T
     .map_err(|err| err.to_string())?;
   report.finish();
   let checked = config.verifies_output();
+  let q1_ok = !config.includes_q1()
+    || (!q1_check_li.is_empty() && q1_check_li.iter().all(|(_, _, ok, _)| *ok));
+  let verified_ok = checked && output_checked && failure_li.is_empty() && q1_ok;
   report.check_output(
-    !checked || (output_checked && failure_li.is_empty()),
+    verified_ok,
     if checked {
       format!(
-        "go-tpc Q2-Q22 failure lines: {}; Q1 verified independently when selected",
-        failure_li.len()
+        "go-tpc Q2-Q22 failure lines: {}; Q1 checks={}",
+        failure_li.len(),
+        q1_check_li.len()
       )
     } else {
-      String::from("SF1 answer check skipped")
+      String::from("SF1 answer check skipped (--skip-check); unverified")
     },
   );
-  if checked && config.includes_q1() {
+  if config.includes_q1() {
     let q1_failure_li: Vec<String> = q1_check_li
       .iter()
       .filter(|(_, _, passed, _)| !passed)
@@ -441,6 +444,19 @@ fn real_main() -> Result<(), String> {
   if cli.needs_live_tidb() {
     validate_endpoint(&cli.tpch.host, cli.tpch.tidb_port)?;
   }
+  if cli.run_tpch && !cli.skip_check && cli.tpch.scale_factor != 1 {
+    return Err(format!(
+      "--tpch-sf {} cannot verify SF1 answers; pass --skip-check to run unverified",
+      cli.tpch.scale_factor
+    ));
+  }
+  let pg_cfg = if cli.run_tpch {
+    pg_client_cfg(&cli.tpch)
+  } else {
+    cli.clickbench.client_cfg(Target::AnyDb)
+  };
+  let pers = probe_pg_persistence(&pg_cfg, cli.persistence_tier)?;
+  progress(&pers.summary_line());
   let mut work_dir = match cli.work_dir {
     Some(path) => WorkDir::at(path).map_err(|err| err.to_string())?,
     None => WorkDir::create(&env::temp_dir(), "analytic").map_err(|err| err.to_string())?,
@@ -455,11 +471,14 @@ fn real_main() -> Result<(), String> {
     if result.is_err() {
       rt.block_on(Box::pin(cleanup_tpch(&rt, &plan, &work_dir)));
     }
-    report_li.push(Report::Tpch(result?.with_env(env_info.clone())));
+    let mut rep = result?.with_env(env_info.clone());
+    rep.check("pg_persistence_tier", pers.verified, pers.summary_line());
+    report_li.push(Report::Tpch(rep));
   }
   if cli.run_clickbench {
-    let report = run_clickbench(&cli.clickbench)?;
-    report_li.push(Report::ClickBench(report.with_env(env_info.clone())));
+    let mut rep = run_clickbench(&cli.clickbench)?.with_env(env_info.clone());
+    rep.check("pg_persistence_tier", pers.verified, pers.summary_line());
+    report_li.push(Report::ClickBench(rep));
   }
   let mut stdout = BufWriter::new(io::stdout().lock());
   let mut json_li = Vec::with_capacity(report_li.len());

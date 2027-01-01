@@ -4,6 +4,7 @@ use core::fmt::Display;
 use std::{env, path::PathBuf, str::FromStr};
 
 use anydb_bench::{
+  persistence::PersistenceTier,
   sysbench::{SysConfig, SysWorkload},
   target::Target,
   tpcc::{DEFAULT_GO_TPC_SRC, TpccConfig},
@@ -61,6 +62,7 @@ Options:
       --anydbd-cmd <cmd>     Spawn and stop anydbd around the run
       --anydb-mariadb-cmd <cmd>  Spawn and stop the MariaDB anydbd listener
       --tidb-cmd <cmd>       Spawn and stop tidb-server around the run
+      --persistence-tier <t> strong_always (default) or ref_everysec
 ";
 
 /// One server command supplied by the operator.
@@ -111,6 +113,8 @@ pub(crate) struct Cli {
   pub(crate) sys_workload_li: Vec<SysWorkload>,
   /// Server commands to start and stop.
   pub(crate) server_cmd_li: Vec<ServerCmd>,
+  /// Declared durability tier enforced on PG/AnyDB-PG before running.
+  pub(crate) persistence_tier: PersistenceTier,
 }
 
 /// Parses the command line, returning early for `--help` and build actions.
@@ -140,6 +144,7 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
     },
     sys_workload_li: SysWorkload::LIST.to_vec(),
     server_cmd_li: Vec::new(),
+    persistence_tier: PersistenceTier::StrongAlways,
   };
   let mut idx = 0;
   while idx < raw_li.len() {
@@ -298,6 +303,9 @@ pub(crate) fn parse_cli() -> Result<CliAction, String> {
         target: Target::TiDb,
         cmd: take_value(&raw_li, &mut idx, arg)?,
       }),
+      "--persistence-tier" => {
+        cli.persistence_tier = PersistenceTier::parse(&take_value(&raw_li, &mut idx, arg)?)?;
+      }
       other => return Err(format!("unknown argument {other}")),
     }
     idx += 1;

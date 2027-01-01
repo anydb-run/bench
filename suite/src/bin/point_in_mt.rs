@@ -1,12 +1,14 @@
 //! High-concurrency and pipelined PG v3 point-lookup benchmark runner.
 //! Multi-core `hio` pools, `Bind`+`Execute`xK+`Sync` pipelines, `= ANY($1)` vs mixed `IN`, covering vs heap fetch.
 
+#[path = "point_in_mt/cli.rs"]
+mod cli;
+
 use core::{
   fmt::{Display, Write as _},
   str::from_utf8,
 };
 use std::{
-  env,
   io::{self, BufWriter, Write},
   mem,
   net::{SocketAddr, ToSocketAddrs},
@@ -19,14 +21,14 @@ use std::{
 use anydb_bench::{
   clickbench::client::{ClientCfg, PgClient, proto},
   hist::Hist,
+  persistence::{PgPersistenceProbe, probe_pg_persistence},
   proc_util,
   report::float_value,
-  target::Target,
-  tpcc::config::{DEFAULT_ANYDB_DB, DEFAULT_ANYDB_PASSWORD, DEFAULT_ANYDB_USER, DEFAULT_HOST},
 };
 use anydb_pg_proto::{
   BeMessage, ClientExchange, MAX_FRAME_LEN, PROTOCOL_VERSION_3, SCRAM_SHA_256, md5_password,
 };
+use cli::{Cfg, Mode, Spec, USAGE, parse_cli};
 use hio::{
   buf::{ReadRentExt, WriteRentExt},
   current_net_core,
@@ -44,48 +46,6 @@ const COVER_IDX: &str = "idx_point_in_mt_u_cov";
 const RNG_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 const INT8_OID: u32 = 20;
 const INT8_ARR_OID: u32 = 1016;
-const USAGE: &str =
-  "Usage: point_in_mt [--endpoint host:port] [--db DB] [--user USER] [--json PATH]
-  [--concurrency 1,8,32] [--pipeline 1,16] [--ops 1000] [--warmup 100] [--rows 10000]
-  [--in-sizes 1,4,16,64,256,1024,1025] [--mode pk|any_arr|mixed_in|covering|heap_fetch|all]\n";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-  Pk,
-  AnyArr,
-  MixedIn,
-  Covering,
-  HeapFetch,
-}
-
-impl Mode {
-  const fn name(self) -> &'static str {
-    match self {
-      Self::Pk => "pk",
-      Self::AnyArr => "any_arr",
-      Self::MixedIn => "mixed_in",
-      Self::Covering => "covering",
-      Self::HeapFetch => "heap_fetch",
-    }
-  }
-}
-
-/// Case parameters: `(mode, concurrency, pipeline, in_size)`.
-#[derive(Clone, Copy)]
-struct Spec(Mode, usize, usize, usize);
-
-#[derive(Clone)]
-struct Cfg {
-  pg: ClientCfg,
-  conc: Vec<usize>,
-  pipe: Vec<usize>,
-  ops: usize,
-  warmup: usize,
-  rows: usize,
-  in_li: Vec<usize>,
-  modes: Vec<Mode>,
-  json: Option<String>,
-}
 
 #[derive(Default)]
 struct Errs {
@@ -568,15 +528,41 @@ fn run_case(addr: SocketAddr, cfg: &Cfg, spec: Spec) -> Res<CaseOut> {
   Ok(CaseOut(spec, ops, batches, rows, start, end, hist, errs))
 }
 
-fn render_json(cfg: &Cfg, report_li: &[CaseOut]) -> Res<String> {
+fn render_json(cfg: &Cfg, pers: &PgPersistenceProbe, report_li: &[CaseOut]) -> Res<String> {
   let mut root = Object::new();
   let ep = format!("{}:{}", cfg.pg.host, cfg.pg.port);
+  let err_tot: u64 = report_li.iter().map(|r| r.7.tot).sum();
+  let mismatch_tot: u64 = report_li.iter().map(|r| r.7.row).sum();
   root.insert("benchmark", "point_in_mt");
   root.insert("endpoint", ep.as_str());
   root.insert("db", cfg.pg.db.as_str());
   root.insert("rows", cfg.rows as u64);
   root.insert("ops", cfg.ops as u64);
   root.insert("warmup", cfg.warmup as u64);
+  root.insert("persistence_tier", pers.tier.as_str());
+  root.insert("persistence", pers.to_value());
+
+  let mut checks = Array::new();
+  for (name, passed, detail) in [
+    ("zero_errors", err_tot == 0, format!("err_cnt={err_tot}")),
+    (
+      "zero_row_mismatches",
+      mismatch_tot == 0,
+      format!("row_mismatch_cnt={mismatch_tot}"),
+    ),
+    (
+      "pg_persistence_verified",
+      pers.verified,
+      pers.summary_line(),
+    ),
+  ] {
+    let mut c = Object::new();
+    c.insert("name", name);
+    c.insert("passed", passed);
+    c.insert("detail", detail.as_str());
+    checks.push(c.into_value());
+  }
+  root.insert("checks", checks.into_value());
   let mut items = Array::new();
   for r in report_li {
     let (mut o, l) = (Object::new(), r.6.summary());
@@ -612,127 +598,13 @@ fn render_json(cfg: &Cfg, report_li: &[CaseOut]) -> Res<String> {
   to_string_pretty(&root.into_value()).map_err(|e| format!("json: {e}"))
 }
 
-fn parse_cli() -> Res<Option<Cfg>> {
-  let mut args = env::args().skip(1);
-  let (mut ep, mut db, mut user, mut json) = (String::new(), None, None, None);
-  let (mut conc, mut pipe) = (vec![1, 8, 32], vec![1, 16]);
-  let (mut ops, mut warmup, mut rows) = (1_000_usize, 100_usize, 10_000_usize);
-  let (mut in_li, mut modes) = (vec![1, 4, 16, 64, 256, 1024, 1025], vec![Mode::Pk]);
-  while let Some(arg) = args.next() {
-    let mut val = || args.next().ok_or_else(|| format!("missing {arg}"));
-    let num = |s: String| s.trim().parse().map_err(|e| format!("{arg}: {e}"));
-    match arg.as_str() {
-      "-h" | "--help" => return Ok(None),
-      "--endpoint" => ep = val()?,
-      "--db" => db = Some(val()?),
-      "--user" => user = Some(val()?),
-      "--concurrency" => conc = parse_csv(&val()?, &arg, 1024)?,
-      "--pipeline" => pipe = parse_csv(&val()?, &arg, 4096)?,
-      "--ops" => ops = num(val()?)?,
-      "--warmup" => warmup = num(val()?)?,
-      "--rows" => rows = num(val()?)?,
-      "--in-sizes" => in_li = parse_csv(&val()?, &arg, 32_767)?,
-      "--mode" => modes = parse_modes(&val()?)?,
-      "--json" => json = Some(val()?),
-      _ => return Err(format!("unknown argument: {arg}")),
-    }
-  }
-  if rows == 0 || ops == 0 {
-    return Err(String::from("--rows and --ops must be positive"));
-  }
-  let pg = resolve_endpoint(&ep, user, db)?;
-  Ok(Some(Cfg {
-    pg,
-    conc,
-    pipe,
-    ops,
-    warmup,
-    rows,
-    in_li,
-    modes,
-    json,
-  }))
-}
-
-fn resolve_endpoint(raw: &str, user_o: Option<String>, db_o: Option<String>) -> Res<ClientCfg> {
-  let env_or = |k: &str, d: &str| env::var(k).unwrap_or_else(|_| d.into());
-  let s = raw.trim();
-  let s = s
-    .strip_prefix("postgres://")
-    .or_else(|| s.strip_prefix("postgresql://"))
-    .unwrap_or(s);
-  let (hp_part, db_p) = s.split_once('/').unwrap_or((s, ""));
-  let db_u = (!db_p.trim().is_empty()).then(|| db_p.trim().into());
-  let db = db_o
-    .or(db_u)
-    .unwrap_or_else(|| env_or("ANYDB_BENCH_DB", DEFAULT_ANYDB_DB));
-  let user = user_o.unwrap_or_else(|| env_or("ANYDB_BENCH_USER", DEFAULT_ANYDB_USER));
-  let pw_e = env::var("ANYDB_BENCH_PASSWORD").or_else(|_| env::var("ANYDB_PASSWORD"));
-  let password = pw_e.unwrap_or_else(|_| DEFAULT_ANYDB_PASSWORD.into());
-  let hp = hp_part.rsplit_once('@').map_or(hp_part, |(_, r)| r);
-  let (h, p) = match hp.strip_prefix('[') {
-    Some(r) => r
-      .split_once(']')
-      .map(|(a, b)| (a, b.strip_prefix(':')))
-      .ok_or("invalid IPv6")?,
-    None => hp
-      .rsplit_once(':')
-      .map_or((hp, None), |(a, b)| (a, Some(b))),
-  };
-  let host = if h.is_empty() { DEFAULT_HOST } else { h }.to_owned();
-  let port = match p {
-    Some(v) => v.parse().map_err(|_| String::from("bad port"))?,
-    None => Target::AnyDb.port(),
-  };
-  if host.is_empty() || user.is_empty() || db.is_empty() {
-    return Err(String::from("empty host/user/db"));
-  }
-  Ok(ClientCfg {
-    target: Target::AnyDb,
-    host,
-    port,
-    db,
-    user,
-    password,
-    timeout_s: 30,
-  })
-}
-
-fn parse_csv(text: &str, flag: &str, max_val: usize) -> Res<Vec<usize>> {
-  let out: Vec<usize> = text
-    .split(',')
-    .map(|p| p.trim().parse().map_err(|e| format!("{flag}: {e}")))
-    .collect::<Result<_, _>>()?;
-  if out.is_empty() || out.iter().any(|&v| v == 0 || v > max_val) {
-    return Err(format!("{flag}: 1..={max_val}"));
-  }
-  Ok(out)
-}
-
-fn parse_modes(s: &str) -> Res<Vec<Mode>> {
-  use Mode::*;
-  let mut out = Vec::new();
-  for p in s.split(',') {
-    match p.trim() {
-      "all" => out.extend([Pk, AnyArr, MixedIn, Covering, HeapFetch]),
-      "pk" => out.push(Pk),
-      "any_arr" => out.push(AnyArr),
-      "mixed_in" => out.push(MixedIn),
-      "covering" => out.push(Covering),
-      "heap_fetch" => out.push(HeapFetch),
-      other => return Err(format!("unknown mode {other:?}")),
-    }
-  }
-  (!out.is_empty())
-    .then_some(out)
-    .ok_or_else(|| String::from("empty --mode"))
-}
-
 fn real_main() -> Res<()> {
   let Some(cfg) = parse_cli()? else {
     io::stdout().write_all(USAGE.as_bytes()).map_err(err_s)?;
     return Ok(());
   };
+  let pers = probe_pg_persistence(&cfg.pg, cfg.persistence_tier)?;
+  proc_util::progress(Some("point_in_mt"), &pers.summary_line());
   let mut it = (cfg.pg.host.as_str(), cfg.pg.port)
     .to_socket_addrs()
     .map_err(err_s)?;
@@ -751,7 +623,7 @@ fn real_main() -> Res<()> {
       }
     }
   }
-  let json = render_json(&cfg, &report_li)?;
+  let json = render_json(&cfg, &pers, &report_li)?;
   if let Some(p) = cfg.json.as_deref() {
     proc_util::write_file(p, json.as_bytes())?;
     proc_util::progress(Some("point_in_mt"), &format!("wrote {p}"));
