@@ -4,37 +4,27 @@
 //! cancel audit and the cleanup inventory, and renders it as JSON, Markdown
 //! and the shared [`BenchReport`] every benchmark binary prints.
 
+mod json;
+
 use std::{
   fmt::Write,
   time::{SystemTime, UNIX_EPOCH},
 };
 
-use sonic_rs::{Array, Object, Value, to_string_pretty};
+use sonic_rs::to_string_pretty;
 
 use crate::{
   error::Result,
-  report::{
-    AblationSpec, BenchReport, check_value_li, float_value, opt_float_value, safe_ratio,
-    write_check_li,
-  },
+  proc_util,
+  report::{AblationSpec, BenchReport, write_check_li},
   s3::{
     DIM,
     client::is_success,
     config::{AccessDist, RoundPhase, S3BenchConfig, WorkloadMix},
     telemetry::{BottleneckKind, ResourceDelta, SaturationCheck},
-    tier_amp::{
-      ServerWriteAmpDelta, TierAmpSample, insert_tier_json, push_tier_bench_metrics,
-      write_tier_markdown,
-    },
+    tier_amp::{ServerWriteAmpDelta, TierAmpSample, push_tier_bench_metrics, write_tier_markdown},
   },
 };
-
-/// Inserts `key => value` pairs into one JSON object.
-macro_rules! insert_fields {
-  ($obj:expr, $($key:literal => $value:expr),+ $(,)?) => {
-    $( $obj.insert($key, $value); )+
-  };
-}
 
 /// Writes one formatted line into the Markdown buffer.
 macro_rules! write_line {
@@ -252,6 +242,8 @@ pub struct CleanupInventory {
   pub bucket_deleted: bool,
   /// Whether only this run's isolated bucket was released.
   pub clean: bool,
+  /// Cleanup failure captured without discarding measured benchmark results.
+  pub cleanup_err: Option<String>,
 }
 
 /// Complete report of one mixed-object benchmark run.
@@ -515,10 +507,17 @@ impl S3BenchReport {
         self.ablation.window_byte
       ),
     );
-    report.check(
-      "s3_cleanup_clean",
-      self.cleanup.clean,
-      format!(
+    let cleanup_detail = match &self.cleanup.cleanup_err {
+      Some(err) => format!(
+        "bucket {} listed {} deleted {} remaining {} bucket_deleted {} err {}",
+        self.cleanup.bucket,
+        self.cleanup.listed_obj_cnt,
+        self.cleanup.deleted_obj_cnt,
+        self.cleanup.remaining_obj_cnt,
+        self.cleanup.bucket_deleted,
+        err
+      ),
+      None => format!(
         "bucket {} listed {} deleted {} remaining {} bucket_deleted {}",
         self.cleanup.bucket,
         self.cleanup.listed_obj_cnt,
@@ -526,7 +525,8 @@ impl S3BenchReport {
         self.cleanup.remaining_obj_cnt,
         self.cleanup.bucket_deleted
       ),
-    );
+    };
+    report.check("s3_cleanup_clean", self.cleanup.clean, cleanup_detail);
     report
   }
 
@@ -537,36 +537,6 @@ impl S3BenchReport {
   /// Returns a serialization failure.
   pub fn to_json(&self) -> Result<String> {
     Ok(to_string_pretty(&self.to_value())?)
-  }
-
-  /// Builds the JSON value of this report.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "title" => "anydb s3 mixed-object benchmark", "mode" => self.mode.as_str(),
-      "live" => self.live, "generated_unix_s" => self.generated_unix_s,
-      "bucket" => self.bucket.as_str(), "obj_cnt" => self.obj_cnt as u64,
-      "seeded_obj_cnt" => self.seeded_obj_cnt as u64, "round_cnt" => self.round_cnt as u64,
-      "round_secs" => self.round_secs, "stream_window_bytes" => self.stream_window_bytes as u64,
-      "expected_group_cnt" => self.expected_group_cnt as u64,
-      "ryow_passed" => self.ryow_passed, "ryow_checked_cnt" => self.ryow_checked_cnt as u64,
-      "ryow_detail" => self.ryow_detail.as_str(),
-      "seed_rss_delta_byte" => self.seed_rss_delta_byte.map_or_else(Value::new_null, Value::new_i64),
-      "rss_byte_per_obj" => opt_float_value(self.rss_byte_per_obj),
-    );
-    let mut group_li = Array::new();
-    for group in &self.group_li {
-      group_li.push(group.to_value());
-    }
-    obj.insert("group_li", group_li);
-    insert_tier_json(&mut obj, &self.tier_amp_li, self.server_write_amp.as_ref());
-    obj.insert("memory_ablation", self.ablation.to_value());
-    obj.insert("cancel", self.cancel.to_value());
-    obj.insert("cleanup", self.cleanup.to_value());
-    let bench = self.to_bench_report();
-    obj.insert("checks", check_value_li(&bench.check_li));
-    obj.into_value()
   }
 
   /// Renders the report as a Markdown document.
@@ -655,6 +625,9 @@ impl S3BenchReport {
       self.cleanup.deleted_obj_cnt, self.cleanup.remaining_obj_cnt,
       self.cleanup.bucket_deleted, self.cleanup.clean
     );
+    if let Some(err) = &self.cleanup.cleanup_err {
+      write_line!(out; "- cleanup_err: `{err}`");
+    }
     let _ = writeln!(out);
     let bench = self.to_bench_report();
     write_check_li(&mut out, &bench.check_li);
@@ -662,122 +635,19 @@ impl S3BenchReport {
   }
 }
 
-impl GroupSummary {
-  /// Builds the JSON object of one group.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "size_byte" => self.key.size_byte as u64, "dist" => self.key.dist.name(),
-      "mix" => self.key.mix.name(), "concurrency" => self.key.concurrency as u64,
-      "phase_cold" => self.cold.to_value(), "phase_warm" => self.warm.to_value(),
-      "median_throughput_byte_s" => float_value(self.median_throughput_byte_s),
-      "fluctuation_pct" => float_value(self.fluctuation_pct),
-      "cold_vs_warm_ratio" => float_value(self.cold_vs_warm_ratio),
-      "bottleneck" => self.bottleneck.name(), "warm_round_cnt" => self.warm_round_cnt as u64,
-    );
-    let mut throughput_li = Array::new();
-    for value in &self.warm_throughput_li {
-      throughput_li.push(float_value(*value));
-    }
-    obj.insert("warm_throughput_li", throughput_li);
-    obj.into_value()
-  }
-}
-
-impl RoundSample {
-  /// Builds the JSON object of one round.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "phase" => self.phase.name(), "round_idx" => self.round_idx as u64,
-      "op_cnt" => self.op_cnt, "err_cnt" => self.err_cnt,
-      "socket_error_cnt" => self.socket_error_cnt, "byte_cnt" => self.byte_cnt,
-      "elapsed_s" => float_value(self.elapsed_s),
-      "throughput_byte_s" => opt_float_value((self.op_cnt > 0).then_some(self.throughput_byte_s)),
-      "p50_us" => float_value(self.p50_us), "p95_us" => float_value(self.p95_us),
-      "p99_us" => float_value(self.p99_us),
-      "first_byte_p50_us" => float_value(self.first_byte_p50_us),
-      "first_byte_p99_us" => float_value(self.first_byte_p99_us),
-      "cpu_util" => float_value(self.saturation.cpu_util),
-      "saturation_error_cnt" => self.saturation.socket_error_cnt,
-      "valid" => self.saturation.valid, "bottleneck" => self.bottleneck.name(),
-      "net_byte" => self.resource.net_byte(), "disk_byte" => self.resource.disk_byte(),
-      "rss_byte" => float_value(self.resource.rss_byte as f64),
-      "heap_peak_byte" => self.resource.heap_peak_byte as u64,
-    );
-    obj.into_value()
-  }
-}
-
-impl MemoryModelAblation {
-  /// Builds the JSON object of the ablation.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "client_cnt" => self.client_cnt as u64, "obj_byte" => self.obj_byte as u64,
-      "window_byte" => self.window_byte as u64,
-      "buffered_peak_byte" => self.buffered_peak_byte as u64,
-      "streamed_peak_byte" => self.streamed_peak_byte as u64,
-      "buffered_time_ns" => self.buffered_time_ns, "streamed_time_ns" => self.streamed_time_ns,
-      "buffered_status" => u64::from(self.buffered_status),
-      "streamed_status" => u64::from(self.streamed_status),
-      "peak_ratio" => float_value(safe_ratio(
-        self.streamed_peak_byte as f64,
-        self.buffered_peak_byte as f64,
-      )),
-    );
-    obj.into_value()
-  }
-}
-
-impl CancelAudit {
-  /// Builds the JSON object of the audit.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "executed" => self.executed, "key" => self.key.as_str(),
-      "range_status" => u64::from(self.range_status),
-      "range_prefix_ok" => self.range_prefix_ok,
-      "range_terminal_chunk_absent" => self.range_terminal_chunk_absent,
-      "range_decoded_byte" => self.range_decoded_byte,
-    );
-    match &self.range_content_range {
-      Some(range) => {
-        obj.insert("range_content_range", range.as_str());
-      }
-      None => {
-        obj.insert("range_content_range", Value::new_null());
-      }
-    }
-    insert_fields!(
-      obj,
-      "put_status" => u64::from(self.put_status), "put_absent_ok" => self.put_absent_ok,
-      "reread_status" => u64::from(self.reread_status), "reread_ok" => self.reread_ok,
-      "passed" => self.passed,
-    );
-    obj.into_value()
-  }
-}
-
-impl CleanupInventory {
-  /// Builds the JSON object of the inventory.
-  fn to_value(&self) -> Value {
-    let mut obj = Object::new();
-    insert_fields!(
-      obj,
-      "bucket" => self.bucket.as_str(),
-      "seeded_obj_cnt" => self.seeded_obj_cnt as u64,
-      "listed_obj_cnt" => self.listed_obj_cnt as u64,
-      "deleted_obj_cnt" => self.deleted_obj_cnt as u64,
-      "remaining_obj_cnt" => self.remaining_obj_cnt as u64,
-      "bucket_deleted" => self.bucket_deleted, "clean" => self.clean,
-    );
-    obj.into_value()
-  }
+/// Writes `json` and `markdown` reports to `<stem>-s3.json` and `<stem>-s3.md`.
+///
+/// # Errors
+///
+/// Returns an I/O failure when creating parent directories or writing either
+/// output file fails.
+pub fn persist_files(out: &str, json: &str, markdown: &str) -> Result<(String, String)> {
+  let stem = proc_util::report_base(out);
+  let json_path = format!("{stem}-s3.json");
+  let md_path = format!("{stem}-s3.md");
+  proc_util::write_file_io(&json_path, json.as_bytes())?;
+  proc_util::write_file_io(&md_path, markdown.as_bytes())?;
+  Ok((json_path, md_path))
 }
 
 /// Formats one finite float with three decimals, or `n/a` when absent.

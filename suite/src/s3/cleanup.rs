@@ -15,47 +15,98 @@ use crate::{
 };
 
 /// Releases only the isolated bucket of this run and verifies the inventory.
+///
+/// Failures during cleanup are captured on [`CleanupInventory::cleanup_err`]
+/// instead of aborting `run_with_opt`, so measured matrix and audit results can
+/// still be persisted before failing the run assertions.
 pub(super) async fn cleanup_bucket(
   config: &S3BenchConfig,
   bucket: &str,
   seeded_obj_cnt: usize,
-) -> Result<CleanupInventory> {
-  let mut client = client_of(config, bucket)?;
-  let listed = list_all_keys(&mut client, seeded_obj_cnt).await?;
-  if !is_success(listed.status) {
-    return Err(Error::Wire(format!(
-      "cleanup list failed with status {}",
-      listed.status
-    )));
-  }
-  let listed_obj_cnt = listed.key_li.len();
-  let deleted_obj_cnt = delete_keys(config, bucket, &listed.key_li).await?;
-  let remaining = list_all_keys(&mut client, seeded_obj_cnt).await?;
-  if !is_success(remaining.status) {
-    return Err(Error::Wire(format!(
-      "cleanup verify list failed with status {}",
-      remaining.status
-    )));
-  }
-  let remaining_obj_cnt = remaining.key_li.len();
-  if deleted_obj_cnt != listed_obj_cnt || remaining_obj_cnt != 0 {
-    return Err(Error::Wire(format!(
-      "cleanup incomplete: listed {listed_obj_cnt} deleted {deleted_obj_cnt} remaining {remaining_obj_cnt}"
-    )));
-  }
-  let deleted = client.delete_bucket().await?;
-  let after_delete = list_all_keys(&mut client, 0).await?;
-  let bucket_deleted = is_success(deleted.status) && after_delete.status == 404;
-  let clean = bucket_deleted && listed_obj_cnt == seeded_obj_cnt;
-  Ok(CleanupInventory {
+) -> CleanupInventory {
+  let mut inv = CleanupInventory {
     bucket: bucket.to_owned(),
     seeded_obj_cnt,
-    listed_obj_cnt,
-    deleted_obj_cnt,
-    remaining_obj_cnt,
-    bucket_deleted,
-    clean,
-  })
+    ..CleanupInventory::default()
+  };
+  let mut client = match client_of(config, bucket) {
+    Ok(client) => client,
+    Err(err) => return inv_err(inv, err.to_string()),
+  };
+  let listed = match list_all_keys(&mut client, seeded_obj_cnt).await {
+    Ok(listed) => listed,
+    Err(err) => return inv_err(inv, err.to_string()),
+  };
+  if !is_success(listed.status) {
+    return inv_err(
+      inv,
+      format!("cleanup list failed with status {}", listed.status),
+    );
+  }
+  inv.listed_obj_cnt = listed.key_li.len();
+  inv.deleted_obj_cnt = match delete_keys(config, bucket, &listed.key_li).await {
+    Ok(deleted) => deleted,
+    Err(err) => {
+      inv.remaining_obj_cnt = inv.listed_obj_cnt;
+      return inv_err(inv, err.to_string());
+    }
+  };
+  let remaining = match list_all_keys(&mut client, seeded_obj_cnt).await {
+    Ok(remaining) => remaining,
+    Err(err) => {
+      inv.remaining_obj_cnt = inv.listed_obj_cnt.saturating_sub(inv.deleted_obj_cnt);
+      return inv_err(inv, err.to_string());
+    }
+  };
+  if !is_success(remaining.status) {
+    inv.remaining_obj_cnt = inv.listed_obj_cnt.saturating_sub(inv.deleted_obj_cnt);
+    return inv_err(
+      inv,
+      format!(
+        "cleanup verify list failed with status {}",
+        remaining.status
+      ),
+    );
+  }
+  inv.remaining_obj_cnt = remaining.key_li.len();
+  if inv.deleted_obj_cnt != inv.listed_obj_cnt || inv.remaining_obj_cnt != 0 {
+    return inv_err(
+      inv,
+      format!(
+        "cleanup incomplete: listed {} deleted {} remaining {}",
+        inv.listed_obj_cnt, inv.deleted_obj_cnt, inv.remaining_obj_cnt
+      ),
+    );
+  }
+  let deleted = match client.delete_bucket().await {
+    Ok(record) => record,
+    Err(err) => return inv_err(inv, err.to_string()),
+  };
+  let after_delete = match list_all_keys(&mut client, 0).await {
+    Ok(listed) => listed,
+    Err(err) => return inv_err(inv, err.to_string()),
+  };
+  inv.bucket_deleted = is_success(deleted.status) && after_delete.status == 404;
+  inv.clean = inv.bucket_deleted && inv.listed_obj_cnt == seeded_obj_cnt;
+  if !inv.bucket_deleted {
+    inv.cleanup_err = Some(format!(
+      "cleanup delete_bucket status={} verify_status={}",
+      deleted.status, after_delete.status
+    ));
+  } else if inv.listed_obj_cnt != seeded_obj_cnt {
+    inv.cleanup_err = Some(format!(
+      "cleanup listed {} objects, expected {seeded_obj_cnt}",
+      inv.listed_obj_cnt
+    ));
+  }
+  inv
+}
+
+/// Marks `inv` unclean and records the failure reason.
+fn inv_err(mut inv: CleanupInventory, message: String) -> CleanupInventory {
+  inv.clean = false;
+  inv.cleanup_err = Some(message);
+  inv
 }
 
 /// Deletes every listed key across worker shards of one client bucket.

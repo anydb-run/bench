@@ -168,7 +168,7 @@ pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3Be
   };
   let ablation = memory_ablation(config, &bucket).await?;
   let cleanup = if config.cleanup {
-    cleanup_bucket(config, &bucket, seeded_obj_cnt).await?
+    cleanup_bucket(config, &bucket, seeded_obj_cnt).await
   } else {
     retained_inventory(&bucket, seeded_obj_cnt)
   };

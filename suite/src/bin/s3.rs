@@ -30,12 +30,7 @@ fn progress(message: &str) {
 
 /// Writes the JSON and Markdown reports next to `out`.
 fn persist(out: &str, json: &str, markdown: &str) -> Result<(String, String), String> {
-  let stem = proc_util::report_base(out);
-  let json_path = format!("{stem}-s3.json");
-  let md_path = format!("{stem}-s3.md");
-  proc_util::write_file(&json_path, json.as_bytes())?;
-  proc_util::write_file(&md_path, markdown.as_bytes())?;
-  Ok((json_path, md_path))
+  s3::report::persist_files(out, json, markdown).map_err(|err| err.to_string())
 }
 
 fn real_main() -> Result<(), String> {
@@ -85,6 +80,9 @@ fn real_main() -> Result<(), String> {
     report.cancel.is_ok(),
     report.cleanup.clean
   ));
+  if let Some(err) = &report.cleanup.cleanup_err {
+    progress(&format!("WARN cleanup failed: {err}"));
+  }
   let json = report.to_json().map_err(|err| err.to_string())?;
   let mut markdown = report.to_markdown();
   env_info.write_markdown(&mut markdown);
@@ -100,6 +98,9 @@ fn real_main() -> Result<(), String> {
   }
   stdout.flush().map_err(|err| format!("stdout: {err}"))?;
   if !report.passed() {
+    if let Some(err) = &report.cleanup.cleanup_err {
+      return Err(format!("s3 benchmark assertions failed (cleanup: {err})"));
+    }
     return Err(String::from("s3 benchmark assertions failed"));
   }
   Ok(())

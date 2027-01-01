@@ -12,7 +12,7 @@ use crate::{
   error::{Error, Result},
   s3::{
     client::OpRecord,
-    sigv4::{StreamDigest, verify_payload_chunk_pattern},
+    sigv4::{StreamDigest, uri_encode, verify_payload_chunk_pattern},
     tier_amp::PayloadPattern,
   },
 };
@@ -23,8 +23,6 @@ const READ_BUF_BYTE: usize = 64 * 1024;
 const MAX_HEAD_BYTE: usize = 16 * 1024;
 /// Largest accepted undecoded chunk stream.
 const MAX_RAW_CHUNK_BYTE: usize = 128 * 1024 * 1024;
-/// Uppercase hex digits of query encoding.
-const HEX_DIGIT: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Per-request read configuration of [`finish_exchange`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -490,17 +488,7 @@ fn find_sub(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// Percent-encodes one query parameter value.
 pub(super) fn encode_query_value(raw: &str) -> String {
-  let mut out = String::with_capacity(raw.len());
-  for &byte in raw.as_bytes() {
-    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-      out.push(byte as char);
-    } else {
-      out.push('%');
-      out.push(HEX_DIGIT[(byte >> 4) as usize] as char);
-      out.push(HEX_DIGIT[(byte & 0x0f) as usize] as char);
-    }
-  }
-  out
+  uri_encode(raw, true)
 }
 
 /// Value of the first `<tag>...</tag>` of `xml`.

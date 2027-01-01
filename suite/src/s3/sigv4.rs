@@ -27,6 +27,8 @@ const SECS_PER_DAY: i64 = 86_400;
 const EXPECTED_CHUNK_BYTE: usize = 4_096;
 /// Lowercase hex digits, as SigV4 signatures and payload hashes require.
 const HEX_DIGIT: &[u8; 16] = b"0123456789abcdef";
+/// Uppercase hex digits, as RFC 3986 / SigV4 percent-encoding requires.
+const URI_HEX_DIGIT: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Inputs of one SigV4 header signature.
 #[derive(Debug, Clone, Copy)]
@@ -211,8 +213,9 @@ pub fn canonical_query(raw_query: &str) -> String {
   out
 }
 
-/// Percent-encodes `raw` with the SigV4 unreserved set.
-fn uri_encode(raw: &str, encode_slash: bool) -> String {
+/// Percent-encodes `raw` with the SigV4 unreserved set and uppercase hex digits.
+#[must_use]
+pub fn uri_encode(raw: &str, encode_slash: bool) -> String {
   let mut out = String::with_capacity(raw.len());
   for &byte in raw.as_bytes() {
     let keep = byte.is_ascii_alphanumeric()
@@ -222,8 +225,8 @@ fn uri_encode(raw: &str, encode_slash: bool) -> String {
       out.push(byte as char);
     } else {
       out.push('%');
-      out.push(HEX_DIGIT[(byte >> 4) as usize] as char);
-      out.push(HEX_DIGIT[(byte & 0x0f) as usize] as char);
+      out.push(URI_HEX_DIGIT[(byte >> 4) as usize] as char);
+      out.push(URI_HEX_DIGIT[(byte & 0x0f) as usize] as char);
     }
   }
   out

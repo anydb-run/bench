@@ -25,7 +25,7 @@ use crate::{
   s3::{
     STREAM_CHUNK_BYTE,
     sigv4::{
-      SignInput, UNSIGNED_PAYLOAD, expected_digest_pattern, fill_payload_chunk,
+      SignInput, UNSIGNED_PAYLOAD, canonical_query, expected_digest_pattern, fill_payload_chunk,
       fill_payload_chunk_pattern, sha256_hex, sign_headers,
     },
     tier_amp::PayloadPattern,
@@ -271,7 +271,7 @@ impl S3Client {
     let path = self.bucket_path();
     let query = match continuation {
       Some(token) => format!(
-        "list-type=2&continuation-token={}",
+        "continuation-token={}&list-type=2",
         encode_query_value(token)
       ),
       None => String::from("list-type=2"),
@@ -634,25 +634,30 @@ impl S3Client {
     extra_li: &[(&str, &str)],
     payload_sha: &str,
   ) -> Vec<u8> {
+    let wire_query = if query.contains('=') {
+      canonical_query(query)
+    } else {
+      query.to_owned()
+    };
     let signed = sign_headers(&SignInput {
       method,
       host: &self.host,
       path,
-      query,
+      query: &wire_query,
       access_key: &self.access_key,
       secret: self.secret_key.as_bytes(),
       region: &self.region,
       now_secs: transport::unix_secs_now(),
       payload_sha256: payload_sha,
     });
-    let q = if query.is_empty() { "" } else { "?" };
+    let q = if wire_query.is_empty() { "" } else { "?" };
     let conn = if self.keep_alive {
       "keep-alive"
     } else {
       "close"
     };
     let mut out = format!(
-      "{method} {path}{q}{query} HTTP/1.1\r\nHost: {}\r\nx-amz-date: {}\r\nx-amz-content-sha256: {}\r\nAuthorization: {}\r\n",
+      "{method} {path}{q}{wire_query} HTTP/1.1\r\nHost: {}\r\nx-amz-date: {}\r\nx-amz-content-sha256: {}\r\nAuthorization: {}\r\n",
       self.host, signed.amz_date, signed.content_sha256, signed.authorization
     );
     for (name, value) in extra_li {

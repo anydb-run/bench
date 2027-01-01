@@ -39,9 +39,10 @@ pub use report::{
 };
 pub use run::{run, run_in_runtime, run_in_runtime_with_opt, run_with_opt};
 pub use sigv4::{
-  SignInput, SignedHeaders, StreamDigest, UNSIGNED_PAYLOAD, expected_digest,
-  expected_digest_pattern, fill_payload_chunk, fill_payload_chunk_pattern, format_amz_date,
-  hex_encode, sign_headers, verify_payload_chunk, verify_payload_chunk_pattern,
+  SignInput, SignedHeaders, StreamDigest, UNSIGNED_PAYLOAD, canonical_query, canonical_uri,
+  expected_digest, expected_digest_pattern, fill_payload_chunk, fill_payload_chunk_pattern,
+  format_amz_date, hex_encode, sign_headers, uri_encode, verify_payload_chunk,
+  verify_payload_chunk_pattern,
 };
 pub use telemetry::{
   BottleneckKind, ResourceDelta, ResourceSnapshot, SaturationCheck, classify_bottleneck, snapshot,
