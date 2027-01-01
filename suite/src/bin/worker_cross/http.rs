@@ -16,14 +16,8 @@ use ihash::hash256;
 use super::cli::{CliCfg, HttpEndpoint, TargetSpec, WorkloadKind, err_s};
 
 type Res<T> = Result<T, String>;
-type WorkerOut = (
-  usize,
-  Instant,
-  Instant,
-  Hist,
-  Errs,
-  Vec<(u64, u16, [u8; 32])>,
-);
+pub(super) type DigestSample = (u64, u16, [u8; 32]);
+type WorkerOut = (usize, Instant, Instant, Hist, Errs, Vec<DigestSample>);
 
 const RNG_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 const SAMPLE_CHECK_LIMIT: usize = 32;
@@ -39,7 +33,7 @@ pub(super) struct HttpRunOut {
   pub(super) p999_us: f64,
   pub(super) err_cnt: u64,
   pub(super) last_err: Option<String>,
-  pub(super) digest_li: Vec<(u64, u16, [u8; 32])>,
+  pub(super) digest_li: Vec<DigestSample>,
 }
 
 #[derive(Default)]

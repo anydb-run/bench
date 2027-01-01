@@ -213,6 +213,9 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
   out
 }
 
+type DigestKey = (u8, usize, u64);
+type DigestVal = (u16, [u8; 32]);
+
 fn check_consistency(rows: &[GroupRow]) -> (bool, String) {
   let err_tot: u64 = rows.iter().map(|r| r.out.err_cnt).sum();
   if err_tot > 0 {
@@ -225,7 +228,7 @@ fn check_consistency(rows: &[GroupRow]) -> (bool, String) {
       format!("http errors recorded: {err_tot} (first={first_err})"),
     );
   }
-  let mut ref_map: HashMap<(u8, usize, u64), (u16, [u8; 32])> = HashMap::new();
+  let mut ref_map: HashMap<DigestKey, DigestVal> = HashMap::new();
   let mut checked = 0_usize;
   for r in rows {
     for &(seed, status, digest) in &r.out.digest_li {

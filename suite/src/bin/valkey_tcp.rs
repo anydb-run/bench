@@ -33,6 +33,8 @@ use sonic_rs::{
   Array, JsonContainerTrait, JsonValueTrait, Object, Value, from_str, to_string_pretty,
 };
 
+type MatrixOut = (Vec<GroupRow>, Vec<u64>);
+
 struct GroupRow {
   spec: GroupSpec,
   metrics: [f64; 5],
@@ -451,7 +453,7 @@ fn run_target_matrix(
   ep: &Endpoint,
   memtier: Option<&Path>,
   work_dir: &WorkDir,
-) -> Result<(Vec<GroupRow>, Vec<u64>), String> {
+) -> Result<MatrixOut, String> {
   let (mut rows, mut rss_trace) = (Vec::new(), Vec::new());
   let sha = if cfg.native_resp {
     RuntimeBuilder::new()
