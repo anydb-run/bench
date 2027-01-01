@@ -153,7 +153,6 @@ pub(super) struct CliCfg {
   pub(super) warmup: usize,
   pub(super) concurrency_li: Vec<usize>,
   pub(super) payload_bytes: usize,
-  pub(super) anydb_pid: Option<u32>,
   pub(super) deploy_url: Option<String>,
   pub(super) admin_token: Option<String>,
   pub(super) bundle_json: Option<String>,
@@ -403,11 +402,11 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   }
 
   let tier_for = |group: GroupKind, comp: &str| -> &'static str {
-    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == comp) {
-      return *t;
+    if let Some((_, &t)) = group_pers_li.iter().rfind(|(k, _)| k == comp) {
+      return t;
     }
-    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == group.name()) {
-      return *t;
+    if let Some((_, &t)) = group_pers_li.iter().rfind(|(k, _)| k == group.name()) {
+      return t;
     }
     if group == GroupKind::ExternalTcpCompetitor
       && let Some(t) = c_persistence_tier
@@ -487,7 +486,6 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     warmup,
     concurrency_li,
     payload_bytes,
-    anydb_pid,
     deploy_url,
     admin_token,
     bundle_json,

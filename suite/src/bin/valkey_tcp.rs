@@ -527,12 +527,12 @@ fn run_target_matrix(
               &mem_rt, bin, ep, cfg, spec, work_dir,
             )))?
           };
-          if cfg.native_resp {
-            if let Err(msg) = rt.block_on(Box::pin(verify_cmd_roundtrip(ep, cfg, cmd, &sha))) {
-              proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
-              sample.2 = sample.2.saturating_add(1);
-              sample.4 = sample.4.saturating_add(1);
-            }
+          if cfg.native_resp
+            && let Err(msg) = rt.block_on(Box::pin(verify_cmd_roundtrip(ep, cfg, cmd, &sha)))
+          {
+            proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
+            sample.2 = sample.2.saturating_add(1);
+            sample.4 = sample.4.saturating_add(1);
           }
           if let Some(rss) = sample.1 {
             rss_trace.push(rss);
