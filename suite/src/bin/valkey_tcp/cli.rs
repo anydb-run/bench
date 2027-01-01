@@ -35,7 +35,11 @@ Options:
       --valkey-meter-prev <path> Optional prior valkey-meter JSON path
       --native-resp              Use native hio async TCP RESP2 pipeline driver
       --memtier-bin <path>       Path to memtier_benchmark binary
-      --auth <secret>            Optional AUTH password (or VALKEY_PASSWORD env)
+      --auth <cred>              Fallback AUTH (<pass>, :<pass>, or <resource_id>:<token>)
+      --anydb-auth <cred>        AnyDB Valkey AUTH (<resource_id>:<token>, or ANYDB_VALKEY_AUTH)
+      --competitor-auth <cred>   Competitor AUTH password (or VALKEY_COMPETITOR_AUTH)
+      --valkey-auth <cred>       Override AUTH for --valkey-addr (or VALKEY_PASSWORD)
+      --redis-auth <cred>        Override AUTH for --redis-addr (or REDIS_PASSWORD)
       --ops <n>                  Measured operations per group
       --warmup <n>               Warm-up operations per group
       --sessions <csv>           Session list (default 8,32,64)
@@ -125,6 +129,31 @@ pub(super) struct Endpoint {
   pub(super) addr: SocketAddr,
 }
 
+/// Parsed Redis/Valkey `AUTH` credential.
+#[derive(Clone)]
+pub(super) enum AuthSpec {
+  /// Single-argument `AUTH <password>` (used by `valkey-server` / `redis-server`).
+  Single(String),
+  /// Two-argument `AUTH <resource_id_or_user> <token_or_password>` (required by AnyDB Valkey).
+  Pair { user: String, pass: String },
+}
+
+impl AuthSpec {
+  /// Formats the credential for `memtier_benchmark -a` (`<user>:<pass>` or `:<pass>`).
+  pub(super) fn to_memtier_arg(&self) -> String {
+    match self {
+      Self::Single(pass) => {
+        if pass.contains(':') {
+          format!(":{pass}")
+        } else {
+          pass.clone()
+        }
+      }
+      Self::Pair { user, pass } => format!("{user}:{pass}"),
+    }
+  }
+}
+
 /// Validated CLI configuration.
 #[derive(Clone)]
 pub(super) struct CliCfg {
@@ -135,7 +164,9 @@ pub(super) struct CliCfg {
   pub(super) anydb_addr: String,
   pub(super) valkey_addr: Option<String>,
   pub(super) redis_addr: Option<String>,
-  pub(super) auth: Option<String>,
+  pub(super) auth_anydb: Option<AuthSpec>,
+  pub(super) auth_valkey: Option<AuthSpec>,
+  pub(super) auth_redis: Option<AuthSpec>,
   pub(super) memtier_bin: Option<PathBuf>,
   pub(super) meter_prev: Option<String>,
   pub(super) build_profile: Option<String>,
@@ -148,6 +179,17 @@ pub(super) struct CliCfg {
   pub(super) cmd_li: Vec<CmdKind>,
   pub(super) keys: usize,
   pub(super) repeats: usize,
+}
+
+impl CliCfg {
+  /// Returns the credential configured for `target`, if any.
+  pub(super) fn auth_for(&self, target: TargetKind) -> Option<&AuthSpec> {
+    match target {
+      TargetKind::AnyDb => self.auth_anydb.as_ref(),
+      TargetKind::Valkey => self.auth_valkey.as_ref(),
+      TargetKind::Redis => self.auth_redis.as_ref(),
+    }
+  }
 }
 
 /// Formats any displayable error into `String`.
@@ -207,6 +249,37 @@ pub(super) fn resolve_memtier(explicit: Option<PathBuf>) -> Option<PathBuf> {
     .find(|p| p.is_file())
 }
 
+fn parse_auth_spec(raw: &str, flag: &str) -> Result<AuthSpec, String> {
+  if let Some(pass) = raw.strip_prefix(':') {
+    if pass.is_empty() {
+      return Err(format!("{flag}: password after ':' must not be empty"));
+    }
+    return Ok(AuthSpec::Single(pass.to_owned()));
+  }
+  if let Some((user, pass)) = raw.split_once(':') {
+    if user.is_empty() || pass.is_empty() {
+      return Err(format!(
+        "{flag}: expected <resource_id>:<token> with non-empty user and token"
+      ));
+    }
+    return Ok(AuthSpec::Pair {
+      user: user.to_owned(),
+      pass: pass.to_owned(),
+    });
+  }
+  if raw.is_empty() {
+    return Err(format!("{flag}: credential must not be empty"));
+  }
+  Ok(AuthSpec::Single(raw.to_owned()))
+}
+
+fn env_auth(name: &str) -> Result<Option<AuthSpec>, String> {
+  match env::var(name) {
+    Ok(v) if !v.is_empty() => parse_auth_spec(&v, name).map(Some),
+    _ => Ok(None),
+  }
+}
+
 fn parse_csv_usize(text: &str, flag: &str) -> Result<Vec<usize>, String> {
   let out: Vec<usize> = text
     .split(',')
@@ -226,7 +299,9 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     String::from(DEFAULT_OUT),
     format!("{DEFAULT_HOST}:{DEFAULT_PORT}"),
   );
-  let (mut valkey_addr, mut redis_addr, mut auth) = (None, None, None);
+  let (mut valkey_addr, mut redis_addr) = (None, None);
+  let (mut shared_auth, mut anydb_auth, mut comp_auth, mut valkey_auth, mut redis_auth) =
+    (None, None, None, None, None);
   let (mut memtier_bin, mut meter_prev, mut build_profile) = (None, None, None);
   let (mut persistence_tier, mut topology_tier) = ("strong_always", "single_node_wal");
   let (mut ops, mut warmup, mut keys, mut repeats) = (None, None, None, None);
@@ -249,7 +324,11 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       "--anydb-addr" => anydb_addr = val()?,
       "--valkey-addr" => valkey_addr = Some(val()?),
       "--redis-addr" => redis_addr = Some(val()?),
-      "--auth" => auth = Some(val()?),
+      "--auth" => shared_auth = Some(parse_auth_spec(&val()?, "--auth")?),
+      "--anydb-auth" => anydb_auth = Some(parse_auth_spec(&val()?, "--anydb-auth")?),
+      "--competitor-auth" => comp_auth = Some(parse_auth_spec(&val()?, "--competitor-auth")?),
+      "--valkey-auth" => valkey_auth = Some(parse_auth_spec(&val()?, "--valkey-auth")?),
+      "--redis-auth" => redis_auth = Some(parse_auth_spec(&val()?, "--redis-auth")?),
       "--memtier-bin" => memtier_bin = Some(PathBuf::from(val()?)),
       "--valkey-meter-prev" => meter_prev = Some(val()?),
       "--build-profile" => build_profile = Some(val()?),
@@ -292,12 +371,34 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       _ => return Err(format!("unknown argument: {arg}")),
     }
   }
-  let auth = auth.or_else(|| {
-    env::var("ANYDB_VALKEY_PASSWORD")
-      .or_else(|_| env::var("VALKEY_PASSWORD"))
-      .ok()
-      .filter(|s| !s.is_empty())
-  });
+  let anydb_pair_env = match (
+    env::var("ANYDB_VALKEY_RESOURCE"),
+    env::var("ANYDB_VALKEY_TOKEN"),
+  ) {
+    (Ok(user), Ok(pass)) if !user.is_empty() && !pass.is_empty() => {
+      Some(AuthSpec::Pair { user, pass })
+    }
+    _ => None,
+  };
+  let auth_anydb = anydb_auth
+    .or(env_auth("ANYDB_VALKEY_AUTH")?)
+    .or(anydb_pair_env)
+    .or_else(|| shared_auth.clone())
+    .or(env_auth("ANYDB_VALKEY_PASSWORD")?)
+    .or(env_auth("VALKEY_PASSWORD")?);
+  let auth_valkey = valkey_auth
+    .or_else(|| comp_auth.clone())
+    .or_else(|| shared_auth.clone())
+    .or(env_auth("VALKEY_AUTH")?)
+    .or(env_auth("VALKEY_COMPETITOR_AUTH")?)
+    .or(env_auth("VALKEY_PASSWORD")?);
+  let auth_redis = redis_auth
+    .or(comp_auth)
+    .or(shared_auth)
+    .or(env_auth("REDIS_AUTH")?)
+    .or(env_auth("VALKEY_COMPETITOR_AUTH")?)
+    .or(env_auth("REDIS_PASSWORD")?)
+    .or(env_auth("VALKEY_PASSWORD")?);
   let cfg = CliCfg {
     json,
     native_resp,
@@ -306,7 +407,9 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     anydb_addr,
     valkey_addr,
     redis_addr,
-    auth,
+    auth_anydb,
+    auth_valkey,
+    auth_redis,
     memtier_bin,
     meter_prev,
     build_profile,

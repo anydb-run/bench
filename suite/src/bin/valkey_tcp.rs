@@ -49,20 +49,31 @@ struct GroupRow {
   appendfsync: String,
 }
 
+struct MemtierEnv<'a> {
+  rt: &'a Runtime,
+  bin: &'a Path,
+  work_dir: &'a WorkDir,
+}
+
 async fn run_memtier_once(
-  rt: &Runtime,
-  bin: &Path,
+  env: &MemtierEnv<'_>,
   ep: &Endpoint,
   cfg: &CliCfg,
   spec: GroupSpec,
-  work_dir: &WorkDir,
+  sha: &str,
 ) -> Result<SampleRun, String> {
   let avail = available_parallelism().map(usize::from).unwrap_or(1);
   let threads = spec.sessions.min(avail).max(1);
   let clients = (spec.sessions / threads).max(1);
   let reqs = (cfg.ops / (threads * clients)).max(1);
-  let (json_path, log_path) = (work_dir.file("memtier.json"), work_dir.file("memtier.log"));
-  let sha = prepare_endpoint(ep, cfg).await?;
+  let (json_path, log_path) = (
+    env.work_dir.file("memtier.json"),
+    env.work_dir.file("memtier.log"),
+  );
+  let key_prefix = match spec.cmd {
+    CmdKind::Set | CmdKind::Get => "--key-prefix=vk:",
+    _ => "--key-prefix=",
+  };
   let mut arg_li = vec![
     String::from("-s"),
     ep.host.clone(),
@@ -79,21 +90,22 @@ async fn run_memtier_once(
     reqs.to_string(),
     String::from("--key-minimum=0"),
     format!("--key-maximum={}", cfg.keys.saturating_sub(1)),
-    String::from("--key-prefix=vk:"),
+    String::from(key_prefix),
     String::from("--key-pattern=R:R"),
     String::from("--print-percentiles=50,95,99,99.9"),
     String::from("--hide-histogram"),
     format!("--json-out-file={}", json_path.display()),
   ];
-  if let Some(auth) = cfg.auth.as_deref() {
+  let auth = cfg.auth_for(spec.target);
+  if let Some(cred) = auth {
     arg_li.push(String::from("-a"));
-    arg_li.push(auth.to_owned());
+    arg_li.push(cred.to_memtier_arg());
   }
   match spec.cmd {
     CmdKind::Set => arg_li.extend(["--ratio=1:0", "--data-size=64"].map(String::from)),
     CmdKind::Get => arg_li.extend(["--ratio=0:1", "--data-size=64"].map(String::from)),
     CmdKind::Incr => {
-      arg_li.extend(["--command=INCR vk:__key__", "--command-key-pattern=R"].map(String::from));
+      arg_li.extend(["--command=INCR vk:cnt:__key__", "--command-key-pattern=R"].map(String::from));
     }
     CmdKind::Hset => arg_li.extend(
       [
@@ -123,7 +135,7 @@ async fn run_memtier_once(
       arg_li.push(String::from("--command-key-pattern=R"));
     }
   }
-  let outcome = proc_util::run_capture(rt, bin, &arg_li, &log_path, &[], false).await?;
+  let outcome = proc_util::run_capture(env.rt, env.bin, &arg_li, &log_path, &[], false).await?;
   if !outcome.clean() {
     return Err(format!(
       "memtier {} {}: {}",
@@ -153,8 +165,8 @@ async fn run_memtier_once(
       .unwrap_or(0.0)
       * 1000.0
   };
-  let rss = query_server_rss(ep, cfg.auth.as_deref()).await;
-  let mismatch = match verify_cmd_roundtrip(ep, cfg, spec.cmd, &sha).await {
+  let rss = query_server_rss(ep, auth).await;
+  let mismatch = match verify_cmd_roundtrip(ep, auth, spec.cmd, sha).await {
     Ok(()) => 0,
     Err(msg) => {
       proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
@@ -506,7 +518,8 @@ fn run_target_matrix(
     ),
   );
   let (mut rows, mut rss_trace) = (Vec::new(), Vec::new());
-  let sha = rt.block_on(Box::pin(prepare_endpoint(ep, cfg)))?;
+  let auth = cfg.auth_for(target);
+  let sha = rt.block_on(Box::pin(prepare_endpoint(ep, auth, cfg.keys)))?;
   for &cmd in &cfg.cmd_li {
     for &pipeline in &cfg.pipeline_li {
       for &sessions in &cfg.sessions_li {
@@ -522,13 +535,15 @@ fn run_target_matrix(
             run_native_once(ep, cfg, spec, &sha)?
           } else {
             let bin = memtier.ok_or("missing memtier_benchmark")?;
-            let mem_rt = RuntimeBuilder::new().build().map_err(err_s)?;
-            mem_rt.block_on(Box::pin(run_memtier_once(
-              &mem_rt, bin, ep, cfg, spec, work_dir,
-            )))?
+            let mem_env = MemtierEnv {
+              rt: &rt,
+              bin,
+              work_dir,
+            };
+            rt.block_on(Box::pin(run_memtier_once(&mem_env, ep, cfg, spec, &sha)))?
           };
           if cfg.native_resp
-            && let Err(msg) = rt.block_on(Box::pin(verify_cmd_roundtrip(ep, cfg, cmd, &sha)))
+            && let Err(msg) = rt.block_on(Box::pin(verify_cmd_roundtrip(ep, auth, cmd, &sha)))
           {
             proc_util::progress(Some("valkey_tcp"), &format!("WARN {msg}"));
             sample.2 = sample.2.saturating_add(1);

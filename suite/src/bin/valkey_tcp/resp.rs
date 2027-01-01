@@ -14,7 +14,7 @@ use hio::{
 };
 use itoa::Buffer as IntBuf;
 
-use super::cli::{CliCfg, CmdKind, Endpoint, TargetKind, err_s};
+use super::cli::{AuthSpec, CliCfg, CmdKind, Endpoint, TargetKind, err_s};
 
 type Res<T> = Result<T, String>;
 type WorkerOut = (usize, Instant, Instant, Hist, Errs);
@@ -182,7 +182,7 @@ fn encode_op(out: &mut Vec<u8>, ibuf: &mut IntBuf, cmd: CmdKind, key_id: usize, 
 }
 
 impl RespConn {
-  async fn open(addr: SocketAddr, auth: Option<&str>) -> Res<Self> {
+  async fn open(addr: SocketAddr, auth: Option<&AuthSpec>) -> Res<Self> {
     let stream = TcpStream::connect(current_net_core(), addr)
       .await
       .map_err(|e| format!("connect {addr}: {e}"))?;
@@ -194,8 +194,20 @@ impl RespConn {
       rx_pos: 0,
     };
     let mut ibuf = IntBuf::new();
-    if let Some(pass) = auth {
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"AUTH", pass.as_bytes()]);
+    match auth {
+      Some(AuthSpec::Single(pass)) => {
+        push_cmd(&mut conn.tx, &mut ibuf, &[b"AUTH", pass.as_bytes()]);
+      }
+      Some(AuthSpec::Pair { user, pass }) => {
+        push_cmd(
+          &mut conn.tx,
+          &mut ibuf,
+          &[b"AUTH", user.as_bytes(), pass.as_bytes()],
+        );
+      }
+      None => {}
+    }
+    if auth.is_some() {
       conn.flush().await.map_err(|(_, m)| m)?;
       if let RespVal::Err(e) = conn.read_reply(0).await.map_err(|(_, m)| m)? {
         return Err(format!("AUTH failed: {e}"));
@@ -379,7 +391,7 @@ pub(super) async fn probe_valkey_persistence(
   target: TargetKind,
   cfg: &CliCfg,
 ) -> Res<ValkeyPersistenceProbe> {
-  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+  let mut conn = RespConn::open(ep.addr, cfg.auth_for(target)).await?;
   let aof_res = query_config_param(&mut conn, "appendonly").await;
   let fsync_res = query_config_param(&mut conn, "appendfsync").await;
   let _ = conn.stream.close().await;
@@ -430,11 +442,11 @@ pub(super) async fn probe_valkey_persistence(
 /// Runs an end-to-end write/readback payload verification for `cmd` on `ep`.
 pub(super) async fn verify_cmd_roundtrip(
   ep: &Endpoint,
-  cfg: &CliCfg,
+  auth: Option<&AuthSpec>,
   cmd: CmdKind,
   sha: &str,
 ) -> Res<()> {
-  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+  let mut conn = RespConn::open(ep.addr, auth).await?;
   let mut ibuf = IntBuf::new();
   let res = match cmd {
     CmdKind::Set | CmdKind::Get => {
@@ -539,9 +551,13 @@ pub(super) async fn verify_cmd_roundtrip(
   }
 }
 
-/// Loads the benchmark Lua script and seeds `cfg.keys` keys on `ep`.
-pub(super) async fn prepare_endpoint(ep: &Endpoint, cfg: &CliCfg) -> Res<String> {
-  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+/// Loads the benchmark Lua script and seeds `keys` keys on `ep`.
+pub(super) async fn prepare_endpoint(
+  ep: &Endpoint,
+  auth: Option<&AuthSpec>,
+  keys: usize,
+) -> Res<String> {
+  let mut conn = RespConn::open(ep.addr, auth).await?;
   let mut ibuf = IntBuf::new();
   push_cmd(
     &mut conn.tx,
@@ -555,8 +571,8 @@ pub(super) async fn prepare_endpoint(ep: &Endpoint, cfg: &CliCfg) -> Res<String>
     _ => return Err(String::from("SCRIPT LOAD unexpected reply")),
   };
   let mut errs = Errs::default();
-  for start in (0..cfg.keys).step_by(256) {
-    let end = (start + 256).min(cfg.keys);
+  for start in (0..keys).step_by(256) {
+    let end = (start + 256).min(keys);
     conn.tx.clear();
     for k in start..end {
       encode_op(&mut conn.tx, &mut ibuf, CmdKind::Set, k, &sha);
@@ -574,7 +590,7 @@ pub(super) async fn prepare_endpoint(ep: &Endpoint, cfg: &CliCfg) -> Res<String>
 }
 
 /// Queries `INFO memory` over TCP for peak RSS or fallback used memory in bytes.
-pub(super) async fn query_server_rss(ep: &Endpoint, auth: Option<&str>) -> Option<u64> {
+pub(super) async fn query_server_rss(ep: &Endpoint, auth: Option<&AuthSpec>) -> Option<u64> {
   let mut conn = RespConn::open(ep.addr, auth).await.ok()?;
   let mut ibuf = IntBuf::new();
   push_cmd(&mut conn.tx, &mut ibuf, &[b"INFO", b"memory"]);
@@ -608,7 +624,8 @@ async fn native_worker(
   sha: Rc<String>,
   wid: usize,
 ) -> Res<WorkerOut> {
-  let mut conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+  let auth = cfg.auth_for(spec.target);
+  let mut conn = RespConn::open(ep.addr, auth).await?;
   let mut ibuf = IntBuf::new();
   let mut rng = RNG_SEED ^ ((wid as u64 + 1).wrapping_mul(RNG_SEED));
   let (mut errs, mut hist) = (Errs::default(), Hist::new().map_err(err_s)?);
@@ -639,7 +656,7 @@ async fn native_worker(
           errs.record(reset, msg);
           if !is_warm && rem > b {
             let _ = conn.stream.close().await;
-            conn = RespConn::open(ep.addr, cfg.auth.as_deref()).await?;
+            conn = RespConn::open(ep.addr, auth).await?;
           }
         }
       }
@@ -713,7 +730,7 @@ pub(super) fn run_native_once(
   let rss = RuntimeBuilder::new()
     .build()
     .map_err(err_s)?
-    .block_on(Box::pin(query_server_rss(ep, cfg.auth.as_deref())));
+    .block_on(Box::pin(query_server_rss(ep, cfg.auth_for(spec.target))));
   Ok(SampleRun(
     [
       div_f(ops as f64, el),

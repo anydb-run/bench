@@ -8,6 +8,7 @@
 #[cfg(target_os = "linux")]
 use std::fs;
 
+#[cfg(target_os = "linux")]
 use hio::buf::page_byte;
 
 use crate::alloc;
@@ -34,10 +35,13 @@ pub const CPU_TICKS_PER_SEC: f64 = 100.0;
 /// reports zero utilisation instead of a quantisation artefact.
 pub const MIN_CPU_WINDOW_S: f64 = 0.05;
 /// Index of `utime` once the `comm` field of `/proc/self/stat` is removed.
+#[cfg(target_os = "linux")]
 const STAT_UTIME_IDX: usize = 11;
 /// Index of `stime` once the `comm` field of `/proc/self/stat` is removed.
+#[cfg(target_os = "linux")]
 const STAT_STIME_IDX: usize = 12;
 /// Index of the transmit byte counter in one `/proc/net/dev` row.
+#[cfg(target_os = "linux")]
 const NET_TX_IDX: usize = 8;
 
 /// One point-in-time resource sample of the benchmark process.
