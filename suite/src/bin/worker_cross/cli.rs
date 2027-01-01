@@ -402,10 +402,10 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   }
 
   let tier_for = |group: GroupKind, comp: &str| -> &'static str {
-    if let Some((_, &t)) = group_pers_li.iter().rfind(|(k, _)| k == comp) {
+    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == comp) {
       return t;
     }
-    if let Some((_, &t)) = group_pers_li.iter().rfind(|(k, _)| k == group.name()) {
+    if let Some((_, t)) = group_pers_li.iter().rfind(|(k, _)| k == group.name()) {
       return t;
     }
     if group == GroupKind::ExternalTcpCompetitor
