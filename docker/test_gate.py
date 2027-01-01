@@ -165,6 +165,7 @@ def make_idle_bench_report(
     meta_per_conn: float = 96.0,
     wake_p99: float = 500.0,
     remote_wake_p99: float | None = None,
+    reclaim_ns: float | None = None,
 ) -> dict:
     rows = [
         {"dimension": "idle", "metric": "tier1_slot_meta_byte", "value": slot_meta, "unit": "B", "note": "slot"},
@@ -175,6 +176,10 @@ def make_idle_bench_report(
     if remote_wake_p99 is not None:
         rows.append(
             {"dimension": "idle", "metric": "remote_wake_p99", "value": remote_wake_p99, "unit": "us", "note": "remote"}
+        )
+    if reclaim_ns is not None:
+        rows.append(
+            {"dimension": "idle", "metric": "reclaim_ns", "value": reclaim_ns, "unit": "ns", "note": "reclaim"}
         )
     return {
         "title": "anydb idle-1m benchmark",
@@ -366,11 +371,25 @@ class TestGate(unittest.TestCase):
         proc_ok, _ = run_gate("--baseline", ok_p, "--current", ok_p)
         self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
 
+        reclaim_ok = make_idle_bench_report(
+            slot_meta=112.0,
+            meta_per_conn=112.0,
+            wake_p99=1000.0,
+            remote_wake_p99=1000.0,
+            reclaim_ns=1000000000.0,
+        )
+        reclaim_ok_p = write_json(self.tmp, "idle-reclaim-ok.json", reclaim_ok)
+        proc_reclaim_ok, _ = run_gate("--baseline", ok_p, "--current", reclaim_ok_p)
+        self.assertEqual(proc_reclaim_ok.returncode, 0, proc_reclaim_ok.stdout + proc_reclaim_ok.stderr)
+        proc_reclaim_self, _ = run_gate("--baseline", reclaim_ok_p, "--current", reclaim_ok_p)
+        self.assertEqual(proc_reclaim_self.returncode, 0, proc_reclaim_self.stdout + proc_reclaim_self.stderr)
+
         for label, report in [
             ("slot_over", make_idle_bench_report(slot_meta=113.0, remote_wake_p99=1000.0)),
             ("meta_per_conn_over", make_idle_bench_report(meta_per_conn=112.1, remote_wake_p99=1000.0)),
             ("wake_p99_over", make_idle_bench_report(wake_p99=1000.1, remote_wake_p99=1000.0)),
             ("remote_wake_p99_over", make_idle_bench_report(remote_wake_p99=1200.0)),
+            ("reclaim_ns_over", make_idle_bench_report(remote_wake_p99=1000.0, reclaim_ns=1000000001.0)),
         ]:
             with self.subTest(case=label):
                 bad_p = write_json(self.tmp, f"{label}.json", report)
@@ -1101,6 +1120,71 @@ class TestGate(unittest.TestCase):
         self.assertEqual(run_gate("--baseline", bp, "--current", mp)[0].returncode, 2)
         self.assertEqual(
             run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
+        )
+
+        # --ignore-competitor-regression ignores external_tcp_competitor regressions and switches.
+        comp_reg = copy.deepcopy(base)
+        comp_reg["group_li"][2]["qps"] = 20000.0
+        comp_reg["group_li"][2]["p99_us"] = 5000.0
+        crp = write_json(self.tmp, "wc-comp-reg.json", comp_reg)
+        self.assertEqual(run_gate("--baseline", bp, "--current", crp)[0].returncode, 1)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", crp, "--ignore-competitor-regression")[0].returncode,
+            0,
+        )
+
+        comp_switch = copy.deepcopy(base)
+        comp_switch["group_li"][2]["competitor_name"] = "redis"
+        comp_switch["group_li"][2]["qps"] = 20000.0
+        csp = write_json(self.tmp, "wc-comp-switch.json", comp_switch)
+        self.assertEqual(run_gate("--baseline", bp, "--current", csp)[0].returncode, 2)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", csp, "--ignore-competitor-regression")[0].returncode,
+            0,
+        )
+
+        # AnyDB regression and internal_tcp_connect_cnt > 0 still fail with --ignore-competitor-regression.
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", qp, "--ignore-competitor-regression")[0].returncode,
+            1,
+        )
+        bad_tcp = copy.deepcopy(base)
+        bad_tcp["group_li"][0]["internal_tcp_connect_cnt"] = 1
+        btp = write_json(self.tmp, "wc-bad-tcp-ignore-comp.json", bad_tcp)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", btp, "--ignore-competitor-regression")[0].returncode,
+            1,
+        )
+
+    def test_ycsb_ignore_competitor_regression(self) -> None:
+        base = load_baseline("ycsb-8core.json")
+        base["summary"] = {"score_vs_tidb": 2.0}
+        score_drop = copy.deepcopy(base)
+        score_drop["summary"] = {"score_vs_tidb": 1.7}
+
+        bp = write_json(self.tmp, "ycsb-icr-b.json", base)
+        sdp = write_json(self.tmp, "ycsb-icr-score-drop.json", score_drop)
+
+        self.assertEqual(run_gate("--baseline", bp, "--current", sdp)[0].returncode, 1)
+        proc_ok, out_ok = run_gate(
+            "--baseline",
+            bp,
+            "--current",
+            sdp,
+            "--ignore-competitor-regression",
+            "--json",
+            expect_json=True,
+        )
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertIsNone(out_ok["suites"][0]["score"])
+
+        anydb_drop = copy.deepcopy(base)
+        anydb_drop["row_li"][0]["anydb"]["ops"] *= 0.85
+        adp = write_json(self.tmp, "ycsb-icr-anydb-drop.json", anydb_drop)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", adp, "--ignore-competitor-regression")[0].returncode,
+            1,
         )
 
     def test_point_in_mt_schema_gate(self) -> None:

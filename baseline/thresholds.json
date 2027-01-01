@@ -132,7 +132,8 @@
       "tier1_slot_meta_byte": 112.0,
       "meta_byte_per_conn": 112.0,
       "wake_p99": 1000.0,
-      "remote_wake_p99": 1000.0
+      "remote_wake_p99": 1000.0,
+      "reclaim_ns": 1000000000.0
     },
     "point_in_mt": {
       "err_cnt": 0.0,

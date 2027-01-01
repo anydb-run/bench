@@ -352,7 +352,10 @@ def noise_unit_key(direction: str, unit: str) -> str:
     return ""
 
 
-def parse_report(path: str) -> dict[str, Any]:
+def parse_report(
+    path: str,
+    ignore_competitor_regression: bool = False,
+) -> dict[str, Any]:
     data = load_json(path)
     schema = detect_schema(data, path)
     scale = extract_scale(schema, data)
@@ -681,6 +684,8 @@ def parse_report(path: str) -> dict[str, Any]:
             if not isinstance(group, dict):
                 continue
             grp = str(group.get("group", "?"))
+            if ignore_competitor_regression and grp == "external_tcp_competitor":
+                continue
             comp = str(group.get("competitor_name", "none"))
             topo = str(group.get("topology_tier", "?"))
             pers = str(group.get("persistence_tier", "?"))
@@ -781,10 +786,17 @@ def parse_report(path: str) -> dict[str, Any]:
     }
 
 
-def load_report_map(paths: list[str], label: str) -> dict[str, dict[str, Any]]:
+def load_report_map(
+    paths: list[str],
+    label: str,
+    ignore_competitor_regression: bool = False,
+) -> dict[str, dict[str, Any]]:
     by_schema: dict[str, dict[str, Any]] = {}
     for path in paths:
-        report = parse_report(path)
+        report = parse_report(
+            path,
+            ignore_competitor_regression=ignore_competitor_regression,
+        )
         schema = report["schema"]
         if schema in by_schema:
             raise GateInputError(
@@ -851,6 +863,7 @@ def evaluate_suite(
     cur: dict[str, Any],
     thresholds: dict[str, Any],
     allow_missing: bool,
+    ignore_competitor_regression: bool = False,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     policy = suite_policy(thresholds, schema)
     errors: list[str] = []
@@ -886,7 +899,7 @@ def evaluate_suite(
             base_score = finite_float(base["score"])
             cur_score = finite_float(cur["score"])
             max_score_drop = policy["max_score_drop_pct"]
-            if base_score is not None and base_score > 0.0 and cur_score is not None:
+            if not ignore_competitor_regression and base_score is not None and base_score > 0.0 and cur_score is not None:
                 drop_pct = (base_score - cur_score) / base_score * 100.0
                 score_failed = (
                     max_score_drop is not None and drop_pct > max_score_drop + EPS
@@ -1150,6 +1163,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Downgrade missing baseline suites/items from exit 2 to warning",
     )
     parser.add_argument(
+        "--ignore-competitor-regression",
+        action="store_true",
+        help="Ignore competitor-only regressions (score_vs_tidb and worker_cross external_tcp_competitor)",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="json_out",
@@ -1236,8 +1254,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         thresholds = load_thresholds(args.thresholds)
-        base_map = load_report_map(baseline_paths, "baseline")
-        cur_map = load_report_map(current_paths, "current")
+        base_map = load_report_map(
+            baseline_paths,
+            "baseline",
+            ignore_competitor_regression=args.ignore_competitor_regression,
+        )
+        cur_map = load_report_map(
+            current_paths,
+            "current",
+            ignore_competitor_regression=args.ignore_competitor_regression,
+        )
     except GateInputError as exc:
         errors.append(str(exc))
         return emit(
@@ -1274,6 +1300,7 @@ def main(argv: list[str] | None = None) -> int:
             cur_map[schema],
             thresholds,
             args.allow_missing,
+            ignore_competitor_regression=args.ignore_competitor_regression,
         )
         suite_results.append(suite_res)
         errors.extend(s_errs)
