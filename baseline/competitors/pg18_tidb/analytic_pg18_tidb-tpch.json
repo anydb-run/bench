@@ -1,0 +1,210 @@
+{
+  "scale_factor": 1,
+  "cold_count": 22,
+  "check_li": [
+    {
+      "name": "plan_config_parity",
+      "passed": true,
+      "detail": "sf=1, warm_repeat_cnt=3, cold_count=22, warm_count=66"
+    },
+    {
+      "passed": true,
+      "detail": "q1: cold 959.933015/1081.193726 ms, warm 817.417147/367.68028066666665 ms",
+      "name": "latency_finite"
+    },
+    {
+      "passed": true,
+      "detail": "q2: cold 170/640 ms, warm 170/410 ms",
+      "name": "latency_finite"
+    },
+    {
+      "name": "query_coverage",
+      "passed": false,
+      "detail": "q3 is absent from a TPC-H summary"
+    },
+    {
+      "name": "query_coverage",
+      "passed": false,
+      "detail": "q4 is absent from a TPC-H summary"
+    },
+    {
+      "name": "query_coverage",
+      "detail": "q5 is absent from a TPC-H summary",
+      "passed": false
+    },
+    {
+      "detail": "q6 is absent from a TPC-H summary",
+      "passed": false,
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "name": "query_coverage",
+      "detail": "q7 is absent from a TPC-H summary"
+    },
+    {
+      "passed": false,
+      "name": "query_coverage",
+      "detail": "q8 is absent from a TPC-H summary"
+    },
+    {
+      "passed": false,
+      "detail": "q9 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "detail": "q10 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "detail": "q11 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "detail": "q12 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "detail": "q13 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "name": "query_coverage",
+      "passed": false,
+      "detail": "q14 is absent from a TPC-H summary"
+    },
+    {
+      "passed": false,
+      "detail": "q15 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "detail": "q16 is absent from a TPC-H summary",
+      "passed": false,
+      "name": "query_coverage"
+    },
+    {
+      "name": "query_coverage",
+      "detail": "q17 is absent from a TPC-H summary",
+      "passed": false
+    },
+    {
+      "passed": false,
+      "detail": "q18 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "detail": "q19 is absent from a TPC-H summary",
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "name": "query_coverage",
+      "detail": "q20 is absent from a TPC-H summary"
+    },
+    {
+      "detail": "q21 is absent from a TPC-H summary",
+      "passed": false,
+      "name": "query_coverage"
+    },
+    {
+      "passed": false,
+      "name": "query_coverage",
+      "detail": "q22 is absent from a TPC-H summary"
+    },
+    {
+      "detail": "2 of 22 queries",
+      "passed": false,
+      "name": "query_coverage"
+    },
+    {
+      "passed": true,
+      "name": "warm_latency_measured",
+      "detail": "go-tpc reports two decimal places of seconds"
+    },
+    {
+      "passed": false,
+      "detail": "go-tpc Q2-Q22 failure lines: 4; Q1 checks=4",
+      "name": "tpch_output_check"
+    },
+    {
+      "passed": true,
+      "name": "tpch_q1_108_day_check",
+      "detail": "4 Q1 runs matched q1.out"
+    },
+    {
+      "name": "pg_persistence_tier",
+      "passed": true,
+      "detail": "tier=strong_always fsync=on synchronous_commit=on server_version=18.7"
+    }
+  ],
+  "generated_unix_s": 1798814277,
+  "title": "go-tpc tpch 22 queries anydbd vs tidb-server",
+  "summary": {
+    "anydb_warm_geomean_ms": 372.77461687995884,
+    "cold_win_cnt": 2,
+    "cold_speedup_geomean": 2.0591918962114546,
+    "multi_way_warm_speedup_geomean": 2.4117647058823533,
+    "query_cnt": 2,
+    "score_vs_tidb": 1.0415515392859067,
+    "warm_ratio_geomean": 0.9601061131219732,
+    "tidb_warm_geomean_ms": 388.2639760180351,
+    "warm_win_cnt": 1,
+    "multi_way_warm_ratio_geomean": 0.4146341463414634,
+    "anydb_cold_geomean_ms": 403.96610321906985,
+    "warm_speedup_geomean": 1.0415515392859067,
+    "cold_ratio_geomean": 0.48562739676657696
+  },
+  "row_li": [
+    {
+      "warm_ratio": 2.223173746271854,
+      "tidb_cold_ms": 1081.193726,
+      "anydb_warm_ms": 817.417147,
+      "tidb_warm_ms": 367.68028066666665,
+      "cold_ratio": 0.8878455284340042,
+      "multi_way_join": false,
+      "name": "q1",
+      "query_index": 1,
+      "anydb_cold_ms": 959.933015
+    },
+    {
+      "cold_ratio": 0.265625,
+      "name": "q2",
+      "query_index": 2,
+      "tidb_cold_ms": 640.0,
+      "tidb_warm_ms": 410.0,
+      "warm_ratio": 0.4146341463414634,
+      "multi_way_join": true,
+      "anydb_cold_ms": 170.0,
+      "anydb_warm_ms": 170.0
+    }
+  ],
+  "env": {
+    "conf_detail": "unchecked",
+    "high_cpu_proc_li": [],
+    "build_profile": "release",
+    "conf_valid": null,
+    "worker_core_cnt": null,
+    "qemu_detail": "no running anydb-bench containers",
+    "warning_li": [
+      "CPU governor is 'powersave' (prefer 'performance')"
+    ],
+    "host_os": "linux",
+    "passed": true,
+    "disk_free_gib": 110,
+    "stale_anydbd_li": [],
+    "ulimit_nofile": 65536,
+    "cpu_cores": 32,
+    "cpu_governor": "powersave",
+    "qemu_container_clean": null,
+    "anydb_conf_dir": null,
+    "host_arch": "x86_64"
+  },
+  "warm_count": 66,
+  "warm_repeat_cnt": 3
+}

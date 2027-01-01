@@ -1,0 +1,1731 @@
+{
+  "check_li": [
+    {
+      "passed": true,
+      "detail": "record_cnt=1000000, op_cnt=1000000, warmup_s=30, thread_li=[8, 16, 32]",
+      "name": "plan_config_parity"
+    },
+    {
+      "passed": true,
+      "name": "measured_operation_count",
+      "detail": "A 8T: anydbd 1000000, tidb-server 1000000"
+    },
+    {
+      "name": "no_operation_error",
+      "detail": "A 8T: 0 error rows, 0 failed ops",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "name": "identical_workload_config",
+      "detail": "A 8T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "passed": true,
+      "detail": "A 16T: anydbd 1000000, tidb-server 1000000",
+      "name": "measured_operation_count"
+    },
+    {
+      "name": "no_operation_error",
+      "detail": "A 16T: 0 error rows, 0 failed ops",
+      "passed": true
+    },
+    {
+      "detail": "A 16T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "passed": true,
+      "name": "identical_workload_config"
+    },
+    {
+      "detail": "A 32T: anydbd 1000000, tidb-server 1000000",
+      "passed": true,
+      "name": "measured_operation_count"
+    },
+    {
+      "passed": true,
+      "name": "no_operation_error",
+      "detail": "A 32T: 0 error rows, 0 failed ops"
+    },
+    {
+      "detail": "A 32T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "name": "identical_workload_config",
+      "passed": true
+    },
+    {
+      "detail": "B 8T: anydbd 1000000, tidb-server 1000000",
+      "name": "measured_operation_count",
+      "passed": true
+    },
+    {
+      "name": "no_operation_error",
+      "passed": true,
+      "detail": "B 8T: 0 error rows, 0 failed ops"
+    },
+    {
+      "detail": "B 8T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "passed": true,
+      "name": "identical_workload_config"
+    },
+    {
+      "detail": "B 16T: anydbd 1000000, tidb-server 1000000",
+      "passed": true,
+      "name": "measured_operation_count"
+    },
+    {
+      "passed": true,
+      "name": "no_operation_error",
+      "detail": "B 16T: 0 error rows, 0 failed ops"
+    },
+    {
+      "name": "identical_workload_config",
+      "detail": "B 16T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "passed": true
+    },
+    {
+      "name": "measured_operation_count",
+      "passed": true,
+      "detail": "B 32T: anydbd 1000000, tidb-server 1000000"
+    },
+    {
+      "passed": true,
+      "detail": "B 32T: 0 error rows, 0 failed ops",
+      "name": "no_operation_error"
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "B 32T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "name": "measured_operation_count",
+      "passed": true,
+      "detail": "C 8T: anydbd 1000000, tidb-server 1000000"
+    },
+    {
+      "passed": true,
+      "detail": "C 8T: 0 error rows, 0 failed ops",
+      "name": "no_operation_error"
+    },
+    {
+      "passed": true,
+      "name": "identical_workload_config",
+      "detail": "C 8T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "detail": "C 16T: anydbd 1000000, tidb-server 1000000",
+      "name": "measured_operation_count",
+      "passed": true
+    },
+    {
+      "name": "no_operation_error",
+      "detail": "C 16T: 0 error rows, 0 failed ops",
+      "passed": true
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "C 16T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "passed": true,
+      "detail": "C 32T: anydbd 1000000, tidb-server 1000000",
+      "name": "measured_operation_count"
+    },
+    {
+      "detail": "C 32T: 0 error rows, 0 failed ops",
+      "passed": true,
+      "name": "no_operation_error"
+    },
+    {
+      "name": "identical_workload_config",
+      "detail": "C 32T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "passed": true
+    },
+    {
+      "passed": true,
+      "detail": "F 8T: anydbd 1500063, tidb-server 1500353",
+      "name": "measured_operation_count"
+    },
+    {
+      "passed": true,
+      "name": "no_operation_error",
+      "detail": "F 8T: 0 error rows, 0 failed ops"
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "F 8T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "passed": true,
+      "name": "measured_operation_count",
+      "detail": "F 16T: anydbd 1500557, tidb-server 1499443"
+    },
+    {
+      "name": "no_operation_error",
+      "passed": true,
+      "detail": "F 16T: 0 error rows, 0 failed ops"
+    },
+    {
+      "passed": true,
+      "detail": "F 16T: record_cnt=1000000, op_cnt=1000000, warmup_s=30",
+      "name": "identical_workload_config"
+    },
+    {
+      "detail": "F 32T: anydbd 1500149, tidb-server 1500605",
+      "passed": true,
+      "name": "measured_operation_count"
+    },
+    {
+      "passed": true,
+      "name": "no_operation_error",
+      "detail": "F 32T: 0 error rows, 0 failed ops"
+    },
+    {
+      "name": "identical_workload_config",
+      "passed": true,
+      "detail": "F 32T: record_cnt=1000000, op_cnt=1000000, warmup_s=30"
+    },
+    {
+      "name": "pair_coverage",
+      "passed": true,
+      "detail": "12 of 12 pairs"
+    },
+    {
+      "passed": true,
+      "detail": "tier=strong_always fsync=on synchronous_commit=on server_version=18.7",
+      "name": "pg_persistence_tier"
+    }
+  ],
+  "row_li": [
+    {
+      "tidb": {
+        "workload": "A",
+        "ops": 2445.4,
+        "p50_us": 1066.0,
+        "count": 1000000,
+        "target": "tidb-server",
+        "p95_us": 8015.0,
+        "p99_us": 9791.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-A-run-8t.json",
+        "thread_cnt": 8,
+        "op_li": [
+          {
+            "min_us": 112.0,
+            "p95_us": 399.0,
+            "p90_us": 361.0,
+            "op": "READ",
+            "takes_s": 408.9,
+            "p999_us": 748.0,
+            "ops": 1223.0,
+            "p50_us": 268.0,
+            "p9999_us": 1219.0,
+            "p99_us": 495.0,
+            "avg_us": 277.0,
+            "max_us": 6279.0,
+            "count": 500114
+          },
+          {
+            "p999_us": 43775.0,
+            "ops": 2445.4,
+            "op": "TOTAL",
+            "avg_us": 3260.0,
+            "max_us": 236671.0,
+            "count": 1000000,
+            "p50_us": 1066.0,
+            "p90_us": 6239.0,
+            "p95_us": 8015.0,
+            "min_us": 112.0,
+            "takes_s": 408.9,
+            "p99_us": 9791.0,
+            "p9999_us": 94975.0
+          },
+          {
+            "p95_us": 8599.0,
+            "takes_s": 408.9,
+            "p999_us": 55263.0,
+            "p90_us": 8015.0,
+            "p99_us": 11687.0,
+            "min_us": 3258.0,
+            "count": 499886,
+            "op": "UPDATE",
+            "avg_us": 6244.0,
+            "ops": 1222.4,
+            "max_us": 236671.0,
+            "p50_us": 5715.0,
+            "p9999_us": 114367.0
+          }
+        ]
+      },
+      "workload": "A",
+      "ops_ratio": 2.406559254109757,
+      "anydb": {
+        "p99_us": 7215.0,
+        "op_li": [
+          {
+            "op": "READ",
+            "p999_us": 396.0,
+            "p50_us": 63.0,
+            "p95_us": 121.0,
+            "p99_us": 193.0,
+            "p9999_us": 645.0,
+            "avg_us": 70.0,
+            "count": 500384,
+            "takes_s": 169.9,
+            "min_us": 19.0,
+            "ops": 2944.8,
+            "max_us": 187903.0,
+            "p90_us": 103.0
+          },
+          {
+            "p50_us": 425.0,
+            "p99_us": 7215.0,
+            "count": 1000000,
+            "ops": 5885.0,
+            "p90_us": 5347.0,
+            "p999_us": 53695.0,
+            "min_us": 19.0,
+            "op": "TOTAL",
+            "avg_us": 1354.0,
+            "p95_us": 5731.0,
+            "p9999_us": 361727.0,
+            "takes_s": 169.9,
+            "max_us": 1351679.0
+          },
+          {
+            "p9999_us": 483839.0,
+            "avg_us": 2640.0,
+            "max_us": 1351679.0,
+            "takes_s": 169.9,
+            "ops": 2940.2,
+            "p95_us": 5979.0,
+            "min_us": 578.0,
+            "count": 499616,
+            "p90_us": 5731.0,
+            "p999_us": 106175.0,
+            "p99_us": 11439.0,
+            "p50_us": 1214.0,
+            "op": "UPDATE"
+          }
+        ],
+        "count": 1000000,
+        "ops": 5885.0,
+        "p50_us": 425.0,
+        "thread_cnt": 8,
+        "workload": "A",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-A-run-8t.json",
+        "target": "anydbd",
+        "p95_us": 5731.0
+      },
+      "p99_ratio": 0.7369012358288224,
+      "p95_ratio": 0.7150343106674985,
+      "p50_ratio": 0.398686679174484,
+      "thread_cnt": 8
+    },
+    {
+      "ops_ratio": 2.8456598671915385,
+      "thread_cnt": 16,
+      "workload": "A",
+      "anydb": {
+        "ops": 14313.1,
+        "p50_us": 780.0,
+        "thread_cnt": 16,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-A-run-16t.json",
+        "op_li": [
+          {
+            "avg_us": 74.0,
+            "count": 499550,
+            "ops": 7150.2,
+            "op": "READ",
+            "takes_s": 69.9,
+            "max_us": 100607.0,
+            "p90_us": 109.0,
+            "p95_us": 128.0,
+            "p99_us": 192.0,
+            "min_us": 19.0,
+            "p9999_us": 6103.0,
+            "p50_us": 66.0,
+            "p999_us": 377.0
+          },
+          {
+            "p999_us": 52895.0,
+            "p9999_us": 607231.0,
+            "p50_us": 780.0,
+            "op": "TOTAL",
+            "takes_s": 69.9,
+            "count": 1000000,
+            "min_us": 19.0,
+            "max_us": 975871.0,
+            "avg_us": 1101.0,
+            "p90_us": 1361.0,
+            "ops": 14313.1,
+            "p95_us": 1518.0,
+            "p99_us": 9423.0
+          },
+          {
+            "max_us": 975871.0,
+            "p95_us": 5419.0,
+            "takes_s": 69.9,
+            "p999_us": 105471.0,
+            "p99_us": 16575.0,
+            "p90_us": 1517.0,
+            "p9999_us": 631807.0,
+            "count": 500450,
+            "op": "UPDATE",
+            "ops": 7163.0,
+            "min_us": 648.0,
+            "avg_us": 2126.0,
+            "p50_us": 1235.0
+          }
+        ],
+        "workload": "A",
+        "p99_us": 9423.0,
+        "count": 1000000,
+        "p95_us": 1518.0,
+        "target": "anydbd"
+      },
+      "tidb": {
+        "p95_us": 8447.0,
+        "workload": "A",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-A-run-16t.json",
+        "p50_us": 1196.0,
+        "op_li": [
+          {
+            "p95_us": 405.0,
+            "p99_us": 502.0,
+            "p90_us": 373.0,
+            "op": "READ",
+            "p999_us": 912.0,
+            "avg_us": 294.0,
+            "min_us": 105.0,
+            "p50_us": 287.0,
+            "takes_s": 198.8,
+            "p9999_us": 1923.0,
+            "count": 499278,
+            "ops": 2511.3,
+            "max_us": 16511.0
+          },
+          {
+            "p90_us": 6527.0,
+            "takes_s": 198.8,
+            "avg_us": 3154.0,
+            "p9999_us": 168447.0,
+            "p50_us": 1196.0,
+            "p95_us": 8447.0,
+            "p99_us": 13671.0,
+            "max_us": 303871.0,
+            "ops": 5029.8,
+            "count": 1000000,
+            "op": "TOTAL",
+            "min_us": 105.0,
+            "p999_us": 84991.0
+          },
+          {
+            "ops": 2518.5,
+            "avg_us": 6005.0,
+            "min_us": 999.0,
+            "takes_s": 198.8,
+            "p50_us": 5675.0,
+            "p95_us": 9135.0,
+            "p999_us": 159487.0,
+            "max_us": 303871.0,
+            "p9999_us": 172159.0,
+            "op": "UPDATE",
+            "count": 500722,
+            "p90_us": 8439.0,
+            "p99_us": 23103.0
+          }
+        ],
+        "count": 1000000,
+        "ops": 5029.8,
+        "p99_us": 13671.0,
+        "target": "tidb-server",
+        "thread_cnt": 16
+      },
+      "p50_ratio": 0.6521739130434783,
+      "p99_ratio": 0.6892692560895326,
+      "p95_ratio": 0.17970877234521132
+    },
+    {
+      "tidb": {
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-A-run-32t.json",
+        "p99_us": 16511.0,
+        "op_li": [
+          {
+            "p99_us": 575.0,
+            "ops": 3359.1,
+            "p90_us": 406.0,
+            "p999_us": 986.0,
+            "min_us": 106.0,
+            "avg_us": 315.0,
+            "max_us": 13991.0,
+            "count": 499602,
+            "op": "READ",
+            "p50_us": 305.0,
+            "p9999_us": 1435.0,
+            "takes_s": 148.7,
+            "p95_us": 448.0
+          },
+          {
+            "p99_us": 16511.0,
+            "p999_us": 82495.0,
+            "p9999_us": 182399.0,
+            "takes_s": 148.7,
+            "ops": 6723.6,
+            "count": 1000000,
+            "max_us": 923647.0,
+            "avg_us": 4715.0,
+            "op": "TOTAL",
+            "p50_us": 3817.0,
+            "p90_us": 11031.0,
+            "p95_us": 11671.0,
+            "min_us": 106.0
+          },
+          {
+            "p50_us": 8351.0,
+            "p99_us": 37311.0,
+            "avg_us": 9109.0,
+            "count": 500398,
+            "p95_us": 12375.0,
+            "min_us": 3342.0,
+            "op": "UPDATE",
+            "p999_us": 116799.0,
+            "p9999_us": 356607.0,
+            "takes_s": 148.7,
+            "p90_us": 11671.0,
+            "max_us": 923647.0,
+            "ops": 3364.4
+          }
+        ],
+        "target": "tidb-server",
+        "workload": "A",
+        "p95_us": 11671.0,
+        "ops": 6723.6,
+        "thread_cnt": 32,
+        "count": 1000000,
+        "p50_us": 3817.0
+      },
+      "workload": "A",
+      "anydb": {
+        "workload": "A",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-A-run-32t.json",
+        "op_li": [
+          {
+            "op": "READ",
+            "ops": 8080.1,
+            "min_us": 20.0,
+            "p50_us": 86.0,
+            "p95_us": 165.0,
+            "p9999_us": 68095.0,
+            "p999_us": 501.0,
+            "max_us": 114047.0,
+            "p90_us": 141.0,
+            "takes_s": 61.8,
+            "p99_us": 261.0,
+            "avg_us": 107.0,
+            "count": 499541
+          },
+          {
+            "ops": 16175.1,
+            "p999_us": 105535.0,
+            "avg_us": 1965.0,
+            "max_us": 700415.0,
+            "op": "TOTAL",
+            "count": 1000000,
+            "p9999_us": 614399.0,
+            "p90_us": 5863.0,
+            "p95_us": 6135.0,
+            "p99_us": 12495.0,
+            "takes_s": 61.8,
+            "min_us": 20.0,
+            "p50_us": 863.0
+          },
+          {
+            "p90_us": 6135.0,
+            "takes_s": 61.8,
+            "avg_us": 3820.0,
+            "op": "UPDATE",
+            "max_us": 700415.0,
+            "p95_us": 7223.0,
+            "p99_us": 17871.0,
+            "p9999_us": 663551.0,
+            "count": 500459,
+            "p50_us": 1500.0,
+            "ops": 8094.9,
+            "p999_us": 143615.0,
+            "min_us": 549.0
+          }
+        ],
+        "target": "anydbd",
+        "p95_us": 6135.0,
+        "thread_cnt": 32,
+        "count": 1000000,
+        "p50_us": 863.0,
+        "p99_us": 12495.0,
+        "ops": 16175.1
+      },
+      "thread_cnt": 32,
+      "p99_ratio": 0.7567682151293077,
+      "ops_ratio": 2.4057201499196856,
+      "p95_ratio": 0.5256618970096821,
+      "p50_ratio": 0.2260937909352895
+    },
+    {
+      "p99_ratio": 0.8700755748512623,
+      "thread_cnt": 8,
+      "workload": "B",
+      "anydb": {
+        "p99_us": 5411.0,
+        "p50_us": 40.0,
+        "thread_cnt": 8,
+        "p95_us": 815.0,
+        "workload": "B",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-B-run-8t.json",
+        "ops": 32979.9,
+        "op_li": [
+          {
+            "op": "READ",
+            "avg_us": 121.0,
+            "p50_us": 40.0,
+            "p99_us": 249.0,
+            "p95_us": 83.0,
+            "p9999_us": 29343.0,
+            "p999_us": 19679.0,
+            "takes_s": 30.3,
+            "count": 949965,
+            "ops": 31329.7,
+            "min_us": 18.0,
+            "max_us": 55871.0,
+            "p90_us": 66.0
+          },
+          {
+            "p95_us": 815.0,
+            "p999_us": 21759.0,
+            "op": "TOTAL",
+            "max_us": 327423.0,
+            "min_us": 18.0,
+            "avg_us": 237.0,
+            "p90_us": 82.0,
+            "ops": 32979.9,
+            "p99_us": 5411.0,
+            "p9999_us": 57759.0,
+            "takes_s": 30.3,
+            "count": 1000000,
+            "p50_us": 40.0
+          },
+          {
+            "ops": 1650.2,
+            "p90_us": 5567.0,
+            "p9999_us": 326911.0,
+            "count": 50035,
+            "p95_us": 6207.0,
+            "max_us": 327423.0,
+            "avg_us": 2441.0,
+            "p50_us": 1089.0,
+            "takes_s": 30.3,
+            "p99_us": 18847.0,
+            "op": "UPDATE",
+            "min_us": 527.0,
+            "p999_us": 109759.0
+          }
+        ],
+        "count": 1000000,
+        "target": "anydbd"
+      },
+      "ops_ratio": 2.2892533873833854,
+      "p50_ratio": 0.18867924528301888,
+      "tidb": {
+        "target": "tidb-server",
+        "count": 1000000,
+        "ops": 14406.4,
+        "p95_us": 906.0,
+        "p99_us": 6219.0,
+        "p50_us": 212.0,
+        "op_li": [
+          {
+            "p999_us": 541.0,
+            "p9999_us": 1098.0,
+            "p50_us": 209.0,
+            "p99_us": 374.0,
+            "count": 950202,
+            "p90_us": 279.0,
+            "ops": 13688.9,
+            "takes_s": 69.4,
+            "op": "READ",
+            "avg_us": 216.0,
+            "min_us": 93.0,
+            "max_us": 31375.0,
+            "p95_us": 305.0
+          },
+          {
+            "p95_us": 906.0,
+            "p9999_us": 155007.0,
+            "ops": 14406.4,
+            "p90_us": 303.0,
+            "op": "TOTAL",
+            "p50_us": 212.0,
+            "count": 1000000,
+            "min_us": 93.0,
+            "max_us": 566271.0,
+            "p99_us": 6219.0,
+            "takes_s": 69.4,
+            "p999_us": 20911.0,
+            "avg_us": 551.0
+          },
+          {
+            "takes_s": 69.4,
+            "ops": 717.4,
+            "op": "UPDATE",
+            "p90_us": 7167.0,
+            "min_us": 3252.0,
+            "p95_us": 8903.0,
+            "p99_us": 62879.0,
+            "p999_us": 165375.0,
+            "avg_us": 6934.0,
+            "count": 49798,
+            "max_us": 566271.0,
+            "p50_us": 5319.0,
+            "p9999_us": 563711.0
+          }
+        ],
+        "workload": "B",
+        "thread_cnt": 8,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-B-run-8t.json"
+      },
+      "p95_ratio": 0.8995584988962473
+    },
+    {
+      "p99_ratio": 0.20764350920625096,
+      "p50_ratio": 0.21428571428571427,
+      "thread_cnt": 16,
+      "p95_ratio": 0.7614678899082569,
+      "workload": "B",
+      "anydb": {
+        "thread_cnt": 16,
+        "p95_us": 747.0,
+        "p50_us": 51.0,
+        "workload": "B",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-B-run-16t.json",
+        "target": "anydbd",
+        "count": 1000000,
+        "op_li": [
+          {
+            "p99_us": 279.0,
+            "takes_s": 11.5,
+            "ops": 82885.9,
+            "p999_us": 26927.0,
+            "p9999_us": 42271.0,
+            "p50_us": 50.0,
+            "min_us": 20.0,
+            "p95_us": 110.0,
+            "op": "READ",
+            "max_us": 87039.0,
+            "avg_us": 102.0,
+            "count": 949860,
+            "p90_us": 85.0
+          },
+          {
+            "min_us": 20.0,
+            "count": 1000000,
+            "max_us": 319999.0,
+            "p90_us": 107.0,
+            "takes_s": 11.5,
+            "p50_us": 51.0,
+            "p95_us": 747.0,
+            "p99_us": 1342.0,
+            "avg_us": 179.0,
+            "p999_us": 28943.0,
+            "ops": 87262.2,
+            "op": "TOTAL",
+            "p9999_us": 72063.0
+          },
+          {
+            "p99_us": 8735.0,
+            "p9999_us": 319487.0,
+            "p999_us": 110911.0,
+            "min_us": 521.0,
+            "ops": 4375.6,
+            "op": "UPDATE",
+            "takes_s": 11.5,
+            "count": 50140,
+            "max_us": 319999.0,
+            "p95_us": 1842.0,
+            "avg_us": 1629.0,
+            "p90_us": 1444.0,
+            "p50_us": 1093.0
+          }
+        ],
+        "ops": 87262.2,
+        "p99_us": 1342.0
+      },
+      "tidb": {
+        "count": 1000000,
+        "op_li": [
+          {
+            "min_us": 84.0,
+            "p95_us": 342.0,
+            "p50_us": 234.0,
+            "p90_us": 311.0,
+            "p99_us": 451.0,
+            "p999_us": 1010.0,
+            "op": "READ",
+            "p9999_us": 2119.0,
+            "count": 950233,
+            "ops": 25586.7,
+            "avg_us": 241.0,
+            "max_us": 5187.0,
+            "takes_s": 37.1
+          },
+          {
+            "count": 1000000,
+            "ops": 26926.3,
+            "op": "TOTAL",
+            "p90_us": 339.0,
+            "p99_us": 6463.0,
+            "p9999_us": 77503.0,
+            "p95_us": 981.0,
+            "takes_s": 37.1,
+            "avg_us": 586.0,
+            "min_us": 84.0,
+            "max_us": 181119.0,
+            "p50_us": 238.0,
+            "p999_us": 65343.0
+          },
+          {
+            "op": "UPDATE",
+            "ops": 1340.0,
+            "p95_us": 9471.0,
+            "p999_us": 95167.0,
+            "p9999_us": 174207.0,
+            "p50_us": 5439.0,
+            "takes_s": 37.1,
+            "count": 49767,
+            "p90_us": 7643.0,
+            "max_us": 181119.0,
+            "min_us": 228.0,
+            "avg_us": 7165.0,
+            "p99_us": 70207.0
+          }
+        ],
+        "target": "tidb-server",
+        "thread_cnt": 16,
+        "p50_us": 238.0,
+        "p95_us": 981.0,
+        "workload": "B",
+        "ops": 26926.3,
+        "p99_us": 6463.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-B-run-16t.json"
+      },
+      "ops_ratio": 3.2407794609731004
+    },
+    {
+      "tidb": {
+        "workload": "B",
+        "count": 1000000,
+        "target": "tidb-server",
+        "op_li": [
+          {
+            "p95_us": 470.0,
+            "count": 949798,
+            "p999_us": 1228.0,
+            "takes_s": 20.9,
+            "ops": 45476.6,
+            "avg_us": 297.0,
+            "min_us": 86.0,
+            "max_us": 24095.0,
+            "p50_us": 277.0,
+            "p90_us": 403.0,
+            "op": "READ",
+            "p99_us": 681.0,
+            "p9999_us": 2369.0
+          },
+          {
+            "p95_us": 3689.0,
+            "min_us": 86.0,
+            "avg_us": 650.0,
+            "p999_us": 19695.0,
+            "p9999_us": 28639.0,
+            "takes_s": 20.9,
+            "count": 1000000,
+            "op": "TOTAL",
+            "ops": 47880.0,
+            "p99_us": 8599.0,
+            "max_us": 196479.0,
+            "p50_us": 282.0,
+            "p90_us": 465.0
+          },
+          {
+            "count": 50202,
+            "op": "UPDATE",
+            "p95_us": 15383.0,
+            "p99_us": 22223.0,
+            "p9999_us": 176255.0,
+            "p999_us": 115775.0,
+            "takes_s": 20.9,
+            "min_us": 3360.0,
+            "avg_us": 7330.0,
+            "ops": 2403.7,
+            "max_us": 196479.0,
+            "p50_us": 6083.0,
+            "p90_us": 10855.0
+          }
+        ],
+        "p50_us": 282.0,
+        "thread_cnt": 32,
+        "ops": 47880.0,
+        "p95_us": 3689.0,
+        "p99_us": 8599.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-B-run-32t.json"
+      },
+      "anydb": {
+        "op_li": [
+          {
+            "ops": 72164.4,
+            "p95_us": 235.0,
+            "op": "READ",
+            "p99_us": 472.0,
+            "max_us": 175871.0,
+            "p999_us": 76863.0,
+            "avg_us": 257.0,
+            "p90_us": 156.0,
+            "min_us": 21.0,
+            "p50_us": 71.0,
+            "p9999_us": 88959.0,
+            "takes_s": 13.2,
+            "count": 949952
+          },
+          {
+            "count": 1000000,
+            "p90_us": 227.0,
+            "max_us": 190591.0,
+            "p50_us": 73.0,
+            "p9999_us": 133119.0,
+            "avg_us": 415.0,
+            "ops": 75965.3,
+            "p95_us": 917.0,
+            "p99_us": 1742.0,
+            "op": "TOTAL",
+            "takes_s": 13.2,
+            "min_us": 21.0,
+            "p999_us": 83647.0
+          },
+          {
+            "takes_s": 13.2,
+            "count": 50048,
+            "max_us": 190591.0,
+            "p90_us": 1825.0,
+            "p999_us": 150783.0,
+            "p95_us": 3005.0,
+            "min_us": 539.0,
+            "p99_us": 98815.0,
+            "avg_us": 3408.0,
+            "ops": 3801.9,
+            "p50_us": 1263.0,
+            "p9999_us": 188671.0,
+            "op": "UPDATE"
+          }
+        ],
+        "count": 1000000,
+        "p95_us": 917.0,
+        "workload": "B",
+        "p50_us": 73.0,
+        "target": "anydbd",
+        "p99_us": 1742.0,
+        "thread_cnt": 32,
+        "ops": 75965.3,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-B-run-32t.json"
+      },
+      "ops_ratio": 1.586576858813701,
+      "p95_ratio": 0.24857685009487665,
+      "workload": "B",
+      "thread_cnt": 32,
+      "p99_ratio": 0.20258169554599373,
+      "p50_ratio": 0.25886524822695034
+    },
+    {
+      "p99_ratio": 0.41494845360824745,
+      "thread_cnt": 8,
+      "tidb": {
+        "target": "tidb-server",
+        "p50_us": 223.0,
+        "p95_us": 312.0,
+        "thread_cnt": 8,
+        "p99_us": 388.0,
+        "ops": 34547.2,
+        "op_li": [
+          {
+            "ops": 34547.3,
+            "avg_us": 229.0,
+            "p90_us": 288.0,
+            "p95_us": 312.0,
+            "p99_us": 388.0,
+            "p999_us": 589.0,
+            "count": 1000000,
+            "p9999_us": 1034.0,
+            "max_us": 1390.0,
+            "p50_us": 223.0,
+            "min_us": 91.0,
+            "takes_s": 28.9,
+            "op": "READ"
+          },
+          {
+            "takes_s": 28.9,
+            "ops": 34547.2,
+            "p9999_us": 1034.0,
+            "p95_us": 312.0,
+            "p999_us": 589.0,
+            "p90_us": 288.0,
+            "p99_us": 388.0,
+            "avg_us": 229.0,
+            "p50_us": 223.0,
+            "op": "TOTAL",
+            "count": 1000000,
+            "min_us": 91.0,
+            "max_us": 1390.0
+          }
+        ],
+        "workload": "C",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-C-run-8t.json",
+        "count": 1000000
+      },
+      "ops_ratio": 5.66548953316043,
+      "p50_ratio": 0.15246636771300448,
+      "p95_ratio": 0.20192307692307693,
+      "workload": "C",
+      "anydb": {
+        "op_li": [
+          {
+            "takes_s": 5.1,
+            "op": "READ",
+            "ops": 195727.4,
+            "max_us": 1116.0,
+            "p9999_us": 523.0,
+            "p95_us": 63.0,
+            "p90_us": 50.0,
+            "p50_us": 34.0,
+            "avg_us": 39.0,
+            "p99_us": 161.0,
+            "count": 1000000,
+            "p999_us": 302.0,
+            "min_us": 20.0
+          },
+          {
+            "op": "TOTAL",
+            "avg_us": 39.0,
+            "min_us": 20.0,
+            "max_us": 1116.0,
+            "p9999_us": 523.0,
+            "p95_us": 63.0,
+            "p90_us": 50.0,
+            "ops": 195726.8,
+            "count": 1000000,
+            "p99_us": 161.0,
+            "p999_us": 302.0,
+            "takes_s": 5.1,
+            "p50_us": 34.0
+          }
+        ],
+        "target": "anydbd",
+        "thread_cnt": 8,
+        "count": 1000000,
+        "p50_us": 34.0,
+        "workload": "C",
+        "ops": 195726.8,
+        "p95_us": 63.0,
+        "p99_us": 161.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-C-run-8t.json"
+      }
+    },
+    {
+      "tidb": {
+        "count": 1000000,
+        "ops": 68836.5,
+        "p95_us": 327.0,
+        "thread_cnt": 16,
+        "p99_us": 441.0,
+        "p50_us": 220.0,
+        "target": "tidb-server",
+        "workload": "C",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-C-run-16t.json",
+        "op_li": [
+          {
+            "min_us": 90.0,
+            "p9999_us": 1187.0,
+            "p50_us": 220.0,
+            "p90_us": 292.0,
+            "p95_us": 327.0,
+            "op": "READ",
+            "p99_us": 441.0,
+            "takes_s": 14.5,
+            "ops": 68836.6,
+            "p999_us": 646.0,
+            "count": 1000000,
+            "max_us": 2347.0,
+            "avg_us": 229.0
+          },
+          {
+            "p90_us": 292.0,
+            "p99_us": 441.0,
+            "p999_us": 646.0,
+            "p95_us": 327.0,
+            "takes_s": 14.5,
+            "op": "TOTAL",
+            "p50_us": 220.0,
+            "ops": 68836.5,
+            "p9999_us": 1187.0,
+            "min_us": 90.0,
+            "avg_us": 229.0,
+            "count": 1000000,
+            "max_us": 2347.0
+          }
+        ]
+      },
+      "p95_ratio": 0.3669724770642202,
+      "p99_ratio": 0.7097505668934241,
+      "anydb": {
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-C-run-16t.json",
+        "ops": 232284.4,
+        "p50_us": 55.0,
+        "p95_us": 120.0,
+        "workload": "C",
+        "thread_cnt": 16,
+        "target": "anydbd",
+        "p99_us": 313.0,
+        "op_li": [
+          {
+            "op": "READ",
+            "avg_us": 65.0,
+            "p50_us": 55.0,
+            "p99_us": 313.0,
+            "max_us": 2687.0,
+            "p95_us": 120.0,
+            "min_us": 19.0,
+            "count": 1000000,
+            "p90_us": 88.0,
+            "p9999_us": 576.0,
+            "p999_us": 411.0,
+            "ops": 232285.7,
+            "takes_s": 4.3
+          },
+          {
+            "min_us": 19.0,
+            "op": "TOTAL",
+            "takes_s": 4.3,
+            "ops": 232284.4,
+            "p50_us": 55.0,
+            "p90_us": 88.0,
+            "p99_us": 313.0,
+            "p95_us": 120.0,
+            "max_us": 2687.0,
+            "p999_us": 411.0,
+            "avg_us": 65.0,
+            "p9999_us": 576.0,
+            "count": 1000000
+          }
+        ],
+        "count": 1000000
+      },
+      "thread_cnt": 16,
+      "workload": "C",
+      "p50_ratio": 0.25,
+      "ops_ratio": 3.3744365271331342
+    },
+    {
+      "p95_ratio": 0.5581787521079258,
+      "anydb": {
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-C-run-32t.json",
+        "thread_cnt": 32,
+        "op_li": [
+          {
+            "min_us": 22.0,
+            "p90_us": 210.0,
+            "max_us": 10815.0,
+            "p95_us": 331.0,
+            "p999_us": 3961.0,
+            "count": 1000000,
+            "p9999_us": 7999.0,
+            "op": "READ",
+            "takes_s": 4.0,
+            "avg_us": 122.0,
+            "p99_us": 542.0,
+            "ops": 251010.6,
+            "p50_us": 83.0
+          },
+          {
+            "p95_us": 331.0,
+            "takes_s": 4.0,
+            "p99_us": 542.0,
+            "p9999_us": 7999.0,
+            "p999_us": 3961.0,
+            "ops": 251017.0,
+            "avg_us": 122.0,
+            "max_us": 10815.0,
+            "count": 1000000,
+            "p50_us": 83.0,
+            "op": "TOTAL",
+            "p90_us": 210.0,
+            "min_us": 22.0
+          }
+        ],
+        "p50_us": 83.0,
+        "workload": "C",
+        "target": "anydbd",
+        "p95_us": 331.0,
+        "count": 1000000,
+        "ops": 251017.0,
+        "p99_us": 542.0
+      },
+      "p50_ratio": 0.267741935483871,
+      "workload": "C",
+      "thread_cnt": 32,
+      "tidb": {
+        "p99_us": 845.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-C-run-32t.json",
+        "op_li": [
+          {
+            "p90_us": 490.0,
+            "p999_us": 1443.0,
+            "p9999_us": 2945.0,
+            "avg_us": 343.0,
+            "p95_us": 593.0,
+            "op": "READ",
+            "takes_s": 10.8,
+            "min_us": 93.0,
+            "max_us": 13831.0,
+            "ops": 92184.8,
+            "count": 1000000,
+            "p50_us": 310.0,
+            "p99_us": 845.0
+          },
+          {
+            "ops": 92184.4,
+            "avg_us": 343.0,
+            "p999_us": 1443.0,
+            "min_us": 93.0,
+            "max_us": 13831.0,
+            "p90_us": 490.0,
+            "takes_s": 10.8,
+            "p50_us": 310.0,
+            "p99_us": 845.0,
+            "p9999_us": 2945.0,
+            "p95_us": 593.0,
+            "op": "TOTAL",
+            "count": 1000000
+          }
+        ],
+        "p95_us": 593.0,
+        "count": 1000000,
+        "thread_cnt": 32,
+        "workload": "C",
+        "ops": 92184.4,
+        "target": "tidb-server",
+        "p50_us": 310.0
+      },
+      "p99_ratio": 0.6414201183431952,
+      "ops_ratio": 2.722987837421516
+    },
+    {
+      "ops_ratio": 3.0394119744384414,
+      "p50_ratio": 0.2523961661341853,
+      "workload": "F",
+      "anydb": {
+        "p50_us": 79.0,
+        "count": 1500063,
+        "workload": "F",
+        "op_li": [
+          {
+            "ops": 7387.7,
+            "count": 999992,
+            "p50_us": 62.0,
+            "p90_us": 98.0,
+            "min_us": 22.0,
+            "takes_s": 135.4,
+            "avg_us": 68.0,
+            "p95_us": 112.0,
+            "p999_us": 357.0,
+            "p9999_us": 660.0,
+            "p99_us": 174.0,
+            "max_us": 56415.0,
+            "op": "READ"
+          },
+          {
+            "takes_s": 135.4,
+            "count": 500071,
+            "p50_us": 1218.0,
+            "p90_us": 1949.0,
+            "p95_us": 5803.0,
+            "op": "READ_MODIFY_WRITE",
+            "ops": 3694.4,
+            "avg_us": 2089.0,
+            "max_us": 1929215.0,
+            "p9999_us": 492799.0,
+            "p99_us": 10791.0,
+            "p999_us": 105855.0,
+            "min_us": 542.0
+          },
+          {
+            "p50_us": 79.0,
+            "min_us": 22.0,
+            "p9999_us": 253183.0,
+            "op": "TOTAL",
+            "count": 1500063,
+            "p90_us": 1195.0,
+            "ops": 11082.0,
+            "avg_us": 717.0,
+            "max_us": 1929215.0,
+            "p999_us": 30639.0,
+            "takes_s": 135.4,
+            "p95_us": 1347.0,
+            "p99_us": 5991.0
+          },
+          {
+            "count": 500071,
+            "takes_s": 135.4,
+            "ops": 3694.4,
+            "op": "UPDATE",
+            "avg_us": 2016.0,
+            "min_us": 515.0,
+            "max_us": 1929215.0,
+            "p9999_us": 492543.0,
+            "p50_us": 1140.0,
+            "p95_us": 5719.0,
+            "p99_us": 10719.0,
+            "p999_us": 105727.0,
+            "p90_us": 1881.0
+          }
+        ],
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-F-run-8t.json",
+        "thread_cnt": 8,
+        "target": "anydbd",
+        "p99_us": 5991.0,
+        "ops": 11082.0,
+        "p95_us": 1347.0
+      },
+      "thread_cnt": 8,
+      "tidb": {
+        "ops": 3646.1,
+        "p99_us": 8767.0,
+        "thread_cnt": 8,
+        "count": 1500353,
+        "p95_us": 6711.0,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-F-run-8t.json",
+        "workload": "F",
+        "p50_us": 313.0,
+        "target": "tidb-server",
+        "op_li": [
+          {
+            "p99_us": 485.0,
+            "p90_us": 361.0,
+            "avg_us": 279.0,
+            "takes_s": 411.5,
+            "max_us": 6147.0,
+            "op": "READ",
+            "count": 999993,
+            "min_us": 107.0,
+            "p50_us": 271.0,
+            "p999_us": 659.0,
+            "p9999_us": 1139.0,
+            "ops": 2430.2,
+            "p95_us": 397.0
+          },
+          {
+            "count": 500360,
+            "p99_us": 11855.0,
+            "p90_us": 8099.0,
+            "takes_s": 411.5,
+            "ops": 1216.0,
+            "max_us": 173567.0,
+            "p999_us": 48959.0,
+            "min_us": 3438.0,
+            "op": "READ_MODIFY_WRITE",
+            "p95_us": 8711.0,
+            "avg_us": 6274.0,
+            "p50_us": 5807.0,
+            "p9999_us": 120063.0
+          },
+          {
+            "op": "TOTAL",
+            "p90_us": 5711.0,
+            "ops": 3646.1,
+            "takes_s": 411.5,
+            "p99_us": 8767.0,
+            "p50_us": 313.0,
+            "p9999_us": 107647.0,
+            "count": 1500353,
+            "min_us": 107.0,
+            "max_us": 173311.0,
+            "avg_us": 2183.0,
+            "p95_us": 6711.0,
+            "p999_us": 27919.0
+          },
+          {
+            "avg_us": 5988.0,
+            "count": 500360,
+            "p9999_us": 119807.0,
+            "p50_us": 5511.0,
+            "p999_us": 48671.0,
+            "ops": 1216.0,
+            "min_us": 3284.0,
+            "p90_us": 7819.0,
+            "takes_s": 411.5,
+            "op": "UPDATE",
+            "max_us": 173311.0,
+            "p95_us": 8415.0,
+            "p99_us": 11543.0
+          }
+        ]
+      },
+      "p99_ratio": 0.6833580472225391,
+      "p95_ratio": 0.20071524362986143
+    },
+    {
+      "workload": "F",
+      "p95_ratio": 0.9211625187907132,
+      "tidb": {
+        "p99_us": 10103.0,
+        "thread_cnt": 16,
+        "ops": 8512.3,
+        "p95_us": 5987.0,
+        "target": "tidb-server",
+        "workload": "F",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-F-run-16t.json",
+        "op_li": [
+          {
+            "min_us": 98.0,
+            "p50_us": 287.0,
+            "p99_us": 4979.0,
+            "takes_s": 176.2,
+            "p9999_us": 70207.0,
+            "count": 999984,
+            "ops": 5676.9,
+            "avg_us": 418.0,
+            "p999_us": 8679.0,
+            "op": "READ",
+            "p90_us": 432.0,
+            "max_us": 173567.0,
+            "p95_us": 614.0
+          },
+          {
+            "p9999_us": 171263.0,
+            "op": "READ_MODIFY_WRITE",
+            "p999_us": 109695.0,
+            "p99_us": 34079.0,
+            "takes_s": 176.2,
+            "max_us": 373759.0,
+            "count": 499459,
+            "min_us": 462.0,
+            "ops": 2835.4,
+            "avg_us": 5237.0,
+            "p50_us": 5135.0,
+            "p95_us": 8911.0,
+            "p90_us": 7935.0
+          },
+          {
+            "p99_us": 10103.0,
+            "p90_us": 5519.0,
+            "ops": 8512.3,
+            "count": 1499443,
+            "p9999_us": 163583.0,
+            "op": "TOTAL",
+            "p50_us": 340.0,
+            "avg_us": 1847.0,
+            "min_us": 98.0,
+            "max_us": 373247.0,
+            "p95_us": 5987.0,
+            "p999_us": 71935.0,
+            "takes_s": 176.2
+          },
+          {
+            "max_us": 373247.0,
+            "p9999_us": 170751.0,
+            "op": "UPDATE",
+            "ops": 2835.4,
+            "min_us": 188.0,
+            "p90_us": 7463.0,
+            "p50_us": 4595.0,
+            "avg_us": 4707.0,
+            "p95_us": 8543.0,
+            "p99_us": 31903.0,
+            "p999_us": 105727.0,
+            "count": 499459,
+            "takes_s": 176.2
+          }
+        ],
+        "count": 1499443,
+        "p50_us": 340.0
+      },
+      "p99_ratio": 0.6230822527961991,
+      "ops_ratio": 2.047754425948334,
+      "thread_cnt": 16,
+      "p50_ratio": 0.2676470588235294,
+      "anydb": {
+        "target": "anydbd",
+        "p99_us": 6295.0,
+        "op_li": [
+          {
+            "p9999_us": 1165.0,
+            "op": "READ",
+            "p99_us": 211.0,
+            "takes_s": 86.1,
+            "count": 999984,
+            "ops": 11616.3,
+            "p90_us": 113.0,
+            "avg_us": 78.0,
+            "min_us": 21.0,
+            "p95_us": 132.0,
+            "max_us": 103359.0,
+            "p50_us": 71.0,
+            "p999_us": 413.0
+          },
+          {
+            "p999_us": 105727.0,
+            "p9999_us": 547839.0,
+            "avg_us": 2662.0,
+            "p95_us": 5987.0,
+            "count": 500573,
+            "min_us": 545.0,
+            "max_us": 748031.0,
+            "p50_us": 1300.0,
+            "takes_s": 86.1,
+            "p90_us": 5771.0,
+            "ops": 5814.9,
+            "op": "READ_MODIFY_WRITE",
+            "p99_us": 12247.0
+          },
+          {
+            "takes_s": 86.1,
+            "count": 1500557,
+            "avg_us": 912.0,
+            "max_us": 748031.0,
+            "p50_us": 91.0,
+            "p90_us": 1331.0,
+            "p99_us": 6295.0,
+            "p999_us": 31311.0,
+            "p95_us": 5515.0,
+            "ops": 17431.1,
+            "p9999_us": 456191.0,
+            "op": "TOTAL",
+            "min_us": 21.0
+          },
+          {
+            "op": "UPDATE",
+            "max_us": 748031.0,
+            "ops": 5814.9,
+            "p99_us": 12151.0,
+            "count": 500573,
+            "min_us": 502.0,
+            "p50_us": 1211.0,
+            "avg_us": 2579.0,
+            "p90_us": 5675.0,
+            "p999_us": 105599.0,
+            "p95_us": 5887.0,
+            "p9999_us": 547839.0,
+            "takes_s": 86.1
+          }
+        ],
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-F-run-16t.json",
+        "workload": "F",
+        "p50_us": 91.0,
+        "count": 1500557,
+        "thread_cnt": 16,
+        "p95_us": 5515.0,
+        "ops": 17431.1
+      }
+    },
+    {
+      "p50_ratio": 0.3287671232876712,
+      "thread_cnt": 32,
+      "tidb": {
+        "count": 1500605,
+        "p50_us": 365.0,
+        "ops": 13369.6,
+        "p95_us": 8783.0,
+        "p99_us": 14407.0,
+        "target": "tidb-server",
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/tidb-server-F-run-32t.json",
+        "op_li": [
+          {
+            "p90_us": 441.0,
+            "op": "READ",
+            "p50_us": 307.0,
+            "p99_us": 803.0,
+            "p999_us": 1398.0,
+            "min_us": 111.0,
+            "p95_us": 515.0,
+            "p9999_us": 2703.0,
+            "ops": 8909.3,
+            "avg_us": 329.0,
+            "count": 999978,
+            "takes_s": 112.2,
+            "max_us": 66495.0
+          },
+          {
+            "count": 500627,
+            "min_us": 1247.0,
+            "max_us": 365311.0,
+            "p90_us": 11159.0,
+            "p95_us": 12239.0,
+            "p999_us": 164991.0,
+            "ops": 4460.4,
+            "op": "READ_MODIFY_WRITE",
+            "p50_us": 3431.0,
+            "p99_us": 73535.0,
+            "avg_us": 6766.0,
+            "takes_s": 112.2,
+            "p9999_us": 287487.0
+          },
+          {
+            "max_us": 364287.0,
+            "p95_us": 8783.0,
+            "p99_us": 14407.0,
+            "avg_us": 2364.0,
+            "min_us": 111.0,
+            "p90_us": 5783.0,
+            "p999_us": 111295.0,
+            "op": "TOTAL",
+            "ops": 13369.6,
+            "p50_us": 365.0,
+            "p9999_us": 229759.0,
+            "takes_s": 112.2,
+            "count": 1500605
+          },
+          {
+            "takes_s": 112.2,
+            "p50_us": 3051.0,
+            "p99_us": 73215.0,
+            "avg_us": 6429.0,
+            "min_us": 1042.0,
+            "p999_us": 164607.0,
+            "max_us": 364287.0,
+            "p90_us": 10815.0,
+            "p9999_us": 286719.0,
+            "p95_us": 11879.0,
+            "count": 500627,
+            "op": "UPDATE",
+            "ops": 4460.4
+          }
+        ],
+        "thread_cnt": 32,
+        "workload": "F"
+      },
+      "ops_ratio": 1.485676460028722,
+      "p95_ratio": 0.684390299442104,
+      "workload": "F",
+      "p99_ratio": 0.8012077462344693,
+      "anydb": {
+        "p99_us": 11543.0,
+        "thread_cnt": 32,
+        "output_path": "/tmp/anydb-ycsb-465962-1798810372761012338-0/anydbd-F-run-32t.json",
+        "p50_us": 120.0,
+        "op_li": [
+          {
+            "avg_us": 110.0,
+            "p50_us": 94.0,
+            "p9999_us": 15055.0,
+            "count": 999968,
+            "ops": 13240.1,
+            "max_us": 99199.0,
+            "op": "READ",
+            "takes_s": 75.5,
+            "min_us": 23.0,
+            "p99_us": 331.0,
+            "p90_us": 155.0,
+            "p95_us": 188.0,
+            "p999_us": 656.0
+          },
+          {
+            "max_us": 1464319.0,
+            "p90_us": 6311.0,
+            "takes_s": 75.5,
+            "p99_us": 31519.0,
+            "avg_us": 4655.0,
+            "p95_us": 8343.0,
+            "p9999_us": 803327.0,
+            "op": "READ_MODIFY_WRITE",
+            "count": 500181,
+            "ops": 6622.7,
+            "p50_us": 1738.0,
+            "p999_us": 183807.0,
+            "min_us": 718.0
+          },
+          {
+            "p50_us": 120.0,
+            "count": 1500149,
+            "takes_s": 75.5,
+            "max_us": 1463295.0,
+            "avg_us": 1586.0,
+            "p90_us": 5695.0,
+            "p95_us": 6011.0,
+            "op": "TOTAL",
+            "ops": 19862.9,
+            "min_us": 23.0,
+            "p99_us": 11543.0,
+            "p999_us": 77951.0,
+            "p9999_us": 592383.0
+          },
+          {
+            "op": "UPDATE",
+            "p50_us": 1622.0,
+            "p90_us": 6187.0,
+            "avg_us": 4536.0,
+            "p95_us": 8223.0,
+            "p9999_us": 803327.0,
+            "max_us": 1463295.0,
+            "ops": 6622.6,
+            "p99_us": 31023.0,
+            "p999_us": 183551.0,
+            "takes_s": 75.5,
+            "count": 500181,
+            "min_us": 645.0
+          }
+        ],
+        "count": 1500149,
+        "workload": "F",
+        "ops": 19862.9,
+        "target": "anydbd",
+        "p95_us": 6011.0
+      }
+    }
+  ],
+  "profile_li": [],
+  "record_cnt": 1000000,
+  "warmup_s": 30,
+  "title": "go-ycsb v1.0.3 anydbd vs tidb-server",
+  "op_cnt": 1000000,
+  "generated_unix_s": 1798810372,
+  "summary": {
+    "anydb_ops_geomean": 39169.50476545735,
+    "tidb_ops_geomean": 15092.898342441793,
+    "p50_speedup_geomean": 3.726462485862096,
+    "anydb_p50_geomean_us": 115.61603340827439,
+    "ops_ratio_geomean": 2.595227495524246,
+    "anydb_p99_geomean_us": 2664.0064363402835,
+    "p50_ratio_geomean": 0.2683510175652971,
+    "p99_ratio_geomean": 0.5577653019391771,
+    "ops_win_cnt": 12,
+    "p95_ratio_geomean": 0.44493489005222514,
+    "p99_speedup_geomean": 1.7928687864291846,
+    "score_vs_tidb": 2.595227495524246,
+    "pair_cnt": 12
+  },
+  "env": {
+    "ulimit_nofile": 65536,
+    "build_profile": "release",
+    "host_os": "linux",
+    "qemu_detail": "no running anydb-bench containers",
+    "conf_valid": null,
+    "passed": true,
+    "worker_core_cnt": null,
+    "conf_detail": "unchecked",
+    "stale_anydbd_li": [],
+    "disk_free_gib": 126,
+    "cpu_governor": "powersave",
+    "host_arch": "x86_64",
+    "high_cpu_proc_li": [],
+    "warning_li": [
+      "CPU governor is 'powersave' (prefer 'performance')"
+    ],
+    "anydb_conf_dir": null,
+    "cpu_cores": 32,
+    "qemu_container_clean": null
+  }
+}
