@@ -70,13 +70,11 @@ pub(super) async fn cleanup_bucket(
   }
   inv.remaining_obj_cnt = remaining.key_li.len();
   if inv.deleted_obj_cnt != inv.listed_obj_cnt || inv.remaining_obj_cnt != 0 {
-    return inv_err(
-      inv,
-      format!(
-        "cleanup incomplete: listed {} deleted {} remaining {}",
-        inv.listed_obj_cnt, inv.deleted_obj_cnt, inv.remaining_obj_cnt
-      ),
+    let err_msg = format!(
+      "cleanup incomplete: listed {} deleted {} remaining {}",
+      inv.listed_obj_cnt, inv.deleted_obj_cnt, inv.remaining_obj_cnt
     );
+    return inv_err(inv, err_msg);
   }
   let deleted = match client.delete_bucket().await {
     Ok(record) => record,

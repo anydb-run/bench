@@ -20,7 +20,11 @@ use std::{
   process::ExitCode,
 };
 
-use anydb_bench::{env_check::EnvInfo, proc_util, s3};
+use anydb_bench::{
+  env_check::EnvInfo,
+  proc_util,
+  s3::{self, report::persist_files},
+};
 use cli::{CliAction, USAGE, parse_cli};
 use hio::RuntimeBuilder;
 
@@ -30,7 +34,7 @@ fn progress(message: &str) {
 
 /// Writes the JSON and Markdown reports next to `out`.
 fn persist(out: &str, json: &str, markdown: &str) -> Result<(String, String), String> {
-  s3::report::persist_files(out, json, markdown).map_err(|err| err.to_string())
+  persist_files(out, json, markdown).map_err(|err| err.to_string())
 }
 
 fn real_main() -> Result<(), String> {
