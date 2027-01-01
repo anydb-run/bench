@@ -212,7 +212,7 @@ fn tpcc_plan_parity_holds_across_targets() -> TestResult {
       assert!(fingerprint.contains("--time=1s"));
     }
     if anydb.phase == TpccPhase::Check {
-      assert!(fingerprint.contains("--check-all"));
+      assert!(!fingerprint.contains("--check-all"));
     }
   }
   plan.verify_pair_parity()?;
@@ -299,7 +299,7 @@ fn tpcc_measurement_parses_transaction_histogram_and_tpmc() -> TestResult {
 fn tpcc_check_requires_every_condition_and_no_failure() {
   let mut passing = String::new();
   for warehouse in 1..=2 {
-    for condition in 0..12 {
+    for condition in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12] {
       passing.push_str(&format!(
         "begin to check warehouse {warehouse} at condition 3.3.2.{condition}\n"
       ));
@@ -308,11 +308,14 @@ fn tpcc_check_requires_every_condition_and_no_failure() {
   passing.push_str("Finished\n");
   let check = TpccCheck::parse(&passing, "", 2);
   assert!(check.passed());
-  assert_eq!(check.begin_cnt, 24);
-  assert!(check.detail().contains("24/24"));
+  assert_eq!(check.begin_cnt, 22);
+  assert_eq!(check.expected_begin_cnt(), 22);
+  assert!(check.detail().contains("22/22"));
 
-  let missing = passing.replacen("begin to check warehouse 2 at condition 3.3.2.0\n", "", 1);
-  assert!(!TpccCheck::parse(&missing, "", 2).passed());
+  let missing = passing.replacen("begin to check warehouse 2 at condition 3.3.2.1\n", "", 1);
+  let missing_check = TpccCheck::parse(&missing, "", 2);
+  assert_eq!(missing_check.begin_cnt, 21);
+  assert!(!missing_check.passed());
 
   let failed = format!("{passing}check warehouse 1 at condition 3.3.2.4 failed boom\n");
   let check = TpccCheck::parse(&failed, "", 2);

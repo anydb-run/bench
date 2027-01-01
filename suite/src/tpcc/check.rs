@@ -3,12 +3,14 @@
 //! Upstream `go-tpc` prints a consistency failure but still exits zero: the
 //! check worker reports the error and `executeWorkload` only logs it. The
 //! harness therefore treats the transcript as the source of truth. A passing
-//! run visits every warehouse under all twelve TPC-C conditions selected by
-//! `--check-all` and prints `Finished`; any `failed` or `panic` line fails the
-//! check.
+//! run visits every warehouse under all eleven post-run TPC-C conditions
+//! (`3.3.2.1`..`3.3.2.10` and `3.3.2.12`, omitting `3.3.2.11` which only holds
+//! immediately after `prepare` before `delivery` runs) and prints `Finished`;
+//! any `failed` or `panic` line fails the check.
 
-/// Conditions executed by `--check-all`.
-pub const CHECK_ALL_CONDITION_CNT: usize = 12;
+/// Post-run conditions executed per warehouse by `go-tpc tpcc check` without
+/// `--check-all` (`3.3.2.1`..`3.3.2.10` and `3.3.2.12`).
+pub const CHECK_ALL_CONDITION_CNT: usize = 11;
 
 /// Transcript prefix of one warehouse check.
 pub const CHECK_BEGIN_PREFIX: &str = "begin to check warehouse";

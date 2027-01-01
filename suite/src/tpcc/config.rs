@@ -564,9 +564,6 @@ impl TpccPlan {
     arg_li.push(String::from("--warehouses"));
     arg_li.push(warehouse_cnt.to_string());
     arg_li.push(String::from(phase.action()));
-    if phase == Phase::Check {
-      arg_li.push(String::from("--check-all"));
-    }
     push_pair(&mut arg_li, "-T", &thread_cnt.to_string());
     push_pair(&mut arg_li, "-d", driver(target));
     push_pair(&mut arg_li, "-H", &config.host);
