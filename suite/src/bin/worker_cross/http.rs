@@ -299,12 +299,12 @@ pub(super) async fn post_json(ep: &HttpEndpoint, bearer: Option<&str>, body: &[u
 }
 
 async fn send_seed_req(
-  conn: &mut HttpConn,
+  mut conn: HttpConn,
   ep: &HttpEndpoint,
   method: &str,
   suffix: &str,
   body: &[u8],
-) -> Res<()> {
+) -> Res<HttpConn> {
   conn.tx.clear();
   let _ = write!(
     conn.tx,
@@ -315,7 +315,13 @@ async fn send_seed_req(
     body.len()
   );
   conn.tx.extend_from_slice(body);
-  let rep = conn.exchange().await?;
+  let rep = match conn.exchange().await {
+    Ok(r) => r,
+    Err(e) => {
+      let _ = conn.stream.close().await;
+      return Err(e);
+    }
+  };
   if !(200..300).contains(&rep.status) {
     let _ = conn.stream.close().await;
     return Err(format!(
@@ -325,9 +331,9 @@ async fn send_seed_req(
   }
   if rep.close {
     let _ = conn.stream.close().await;
-    *conn = HttpConn::open(ep).await?;
+    return HttpConn::open(ep).await;
   }
-  Ok(())
+  Ok(conn)
 }
 
 /// Initializes schema and deterministic sample keys `0..SAMPLE_CHECK_LIMIT` on `ep`
@@ -371,15 +377,15 @@ pub(super) async fn seed_target(
       if need_pg {
         let suffix = format!("/pg/point?id={id}");
         let body = format!("{{\"id\":{id},\"val\":\"v_{id}\"}}");
-        send_seed_req(&mut conn, ep, "POST", &suffix, body.as_bytes()).await?;
+        conn = send_seed_req(conn, ep, "POST", &suffix, body.as_bytes()).await?;
       }
       if let Some(buf) = &s3_buf {
         let suffix = format!("/s3/obj/k_{id}");
-        send_seed_req(&mut conn, ep, "PUT", &suffix, buf.as_bytes()).await?;
+        conn = send_seed_req(conn, ep, "PUT", &suffix, buf.as_bytes()).await?;
       }
       if need_valkey {
         let body = format!("{{\"key\":\"wc:vk:{id}\",\"val\":\"v_{id}\",\"op\":\"lua\"}}");
-        send_seed_req(&mut conn, ep, "POST", "/valkey/lua", body.as_bytes()).await?;
+        conn = send_seed_req(conn, ep, "POST", "/valkey/lua", body.as_bytes()).await?;
       }
     }
   }
