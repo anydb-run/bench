@@ -55,6 +55,12 @@ path = "src/bin/point_in_mt.rs"
 bench = false
 test = false
 
+[[bin]]
+name = "valkey_tcp"
+path = "src/bin/valkey_tcp.rs"
+bench = false
+test = false
+
 [[bench]]
 name = "suite"
 harness = false

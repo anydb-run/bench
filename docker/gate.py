@@ -37,6 +37,7 @@ SUPPORTED_SCHEMAS = (
     "s3",
     "mail",
     "valkey_meter",
+    "valkey_tcp",
     "point_in",
 )
 
@@ -57,6 +58,16 @@ SCALE_KEYS = {
     ),
     "mail": ("mode", "msg_bytes", "round_cnt", "round_secs", "expected_group_cnt"),
     "valkey_meter": ("ops", "warmup", "pipeline", "sessions", "keys", "repeats"),
+    "valkey_tcp": (
+        "ops",
+        "warmup",
+        "sessions",
+        "keys",
+        "repeats",
+        "persistence_tier",
+        "topology_tier",
+        "metering_enabled",
+    ),
     "point_in": ("rows", "ops", "warmup", "txn_mode", "index_mode"),
 }
 
@@ -173,6 +184,9 @@ def detect_schema(data: Any, path: str) -> str:
     if data.get("benchmark") == "point_in" and isinstance(data.get("results"), list):
         return "point_in"
 
+    if data.get("benchmark") == "valkey_tcp" and isinstance(data.get("group_li"), list):
+        return "valkey_tcp"
+
     if "raw_rep_li" in data and isinstance(data.get("raw_rep_li"), list):
         if "metering_enabled" in data or "valkey" in title or "meter" in title:
             return "valkey_meter"
@@ -209,7 +223,7 @@ def detect_schema(data: Any, path: str) -> str:
 
 
 def extract_scale(schema: str, data: dict[str, Any]) -> dict[str, Any]:
-    source = data.get("params") if schema == "valkey_meter" else data
+    source = data.get("params") if schema in ("valkey_meter", "valkey_tcp") else data
     if not isinstance(source, dict):
         return {}
     out: dict[str, Any] = {}
@@ -569,6 +583,26 @@ def parse_report(path: str) -> dict[str, Any]:
                 "us",
             )
 
+    elif schema == "valkey_tcp":
+        groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            target = str(group.get("target", ""))
+            if target != "anydb":
+                continue
+            item_key = (
+                f"{target}-"
+                f"{group.get('command', '?')}-"
+                f"p{group.get('pipeline', '?')}-"
+                f"c{group.get('sessions', '?')}"
+            )
+            items.setdefault(item_key, {})
+            add_metric(item_key, "qps", group.get("qps"), "higher", "ops")
+            for key in ("p50_us", "p95_us", "p99_us", "p999_us"):
+                add_metric(item_key, key, group.get(key), "lower", "us")
+            add_metric(item_key, "peak_rss_byte", group.get("peak_rss_byte"), "lower", "byte")
+
     elif schema == "point_in":
         results = data.get("results") if isinstance(data.get("results"), list) else []
         for row in results:
@@ -789,6 +823,42 @@ def evaluate_suite(
                                     "reason": "non_positive_latency",
                                 }
                             )
+                        continue
+                    if unit.lower() == "byte" and direction == "lower":
+                        if b_val < 0.0 or c_val < 0.0:
+                            regressions.append(
+                                {
+                                    "item": item_key,
+                                    "metric": metric,
+                                    "direction": direction,
+                                    "baseline": b_val,
+                                    "current": c_val,
+                                    "delta_pct": 100.0,
+                                    "threshold_pct": max_rise if max_rise is not None else 0.0,
+                                    "unit": unit,
+                                    "reason": "negative_metric",
+                                }
+                            )
+                        elif b_val > 0.0:
+                            abs_rise = c_val - b_val
+                            rise_pct = abs_rise / b_val * 100.0
+                            if (
+                                max_rise is not None
+                                and rise_pct > max_rise + EPS
+                                and abs_rise > floor + EPS
+                            ):
+                                regressions.append(
+                                    {
+                                        "item": item_key,
+                                        "metric": metric,
+                                        "direction": direction,
+                                        "baseline": b_val,
+                                        "current": c_val,
+                                        "delta_pct": rise_pct,
+                                        "threshold_pct": max_rise,
+                                        "unit": unit,
+                                    }
+                                )
                         continue
                     if not is_real_time_or_tput and (b_val <= 0.0 or c_val < 0.0):
                         if b_val < 0.0 or c_val < 0.0:

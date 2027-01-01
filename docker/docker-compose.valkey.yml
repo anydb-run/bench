@@ -10,7 +10,7 @@ name: anydb-bench-valkey
 
 services:
   valkey:
-    image: valkey/valkey:9.2.1
+    image: valkey/valkey:9.2.2
     container_name: anydb-bench-valkey-server
     restart: 'no'
     cpus: '${BENCH_CPUS:-8.0}'
@@ -30,8 +30,11 @@ services:
       - '${VALKEY_PASSWORD:-anydb-bench}'
       - --save
       - ''
+      # Strong-durability primary baseline (set VALKEY_APPENDFSYNC=everysec for the async reference tier).
       - --appendonly
-      - 'no'
+      - '${VALKEY_APPENDONLY:-yes}'
+      - --appendfsync
+      - '${VALKEY_APPENDFSYNC:-always}'
 
   kvrocks:
     # Apache publishes the v2.17.0 release under the 2.17.0 image tag.

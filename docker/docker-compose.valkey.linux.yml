@@ -18,8 +18,11 @@ services:
       - '${VALKEY_PASSWORD:-anydb-bench}'
       - --save
       - ''
+      # Strong-durability primary baseline (set VALKEY_APPENDFSYNC=everysec for the async reference tier).
       - --appendonly
-      - 'no'
+      - '${VALKEY_APPENDONLY:-yes}'
+      - --appendfsync
+      - '${VALKEY_APPENDFSYNC:-always}'
 
   kvrocks:
     network_mode: host

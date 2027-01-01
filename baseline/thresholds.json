@@ -98,6 +98,15 @@
         "latency_us": 5.0,
         "throughput_ops": 0.0
       }
+    },
+    "valkey_tcp": {
+      "max_throughput_drop_pct": 10.0,
+      "max_latency_rise_pct": 20.0,
+      "max_score_drop_pct": 10.0,
+      "noise_floor": {
+        "latency_us": 5.0,
+        "throughput_ops": 0.0
+      }
     }
   },
   "hard_limits": {

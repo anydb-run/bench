@@ -744,6 +744,161 @@ class TestGate(unittest.TestCase):
         assert out_t is not None
         self.assertEqual(out_t["suites"][0]["regressions"][0]["metric"], "NEW_ORDER.p999_ms")
 
+    def test_valkey_tcp_schema_gate(self) -> None:
+        base = {
+            "benchmark": "valkey_tcp",
+            "title": "anydb valkey tcp benchmark",
+            "git_sha": "deadbeef",
+            "params": {
+                "ops": 10000,
+                "warmup": 500,
+                "sessions": [8, 32],
+                "keys": 10000,
+                "repeats": 3,
+                "persistence_tier": "strong_always",
+                "topology_tier": "single_node_wal",
+                "metering_enabled": False,
+            },
+            "checks": [
+                {"name": "zero_errors", "passed": True, "detail": "0 errors"},
+                {"name": "zero_connection_resets", "passed": True, "detail": "0 resets"},
+                {"name": "rss_no_monotonic_leak", "passed": True, "detail": "bounded"},
+            ],
+            "group_li": [
+                {
+                    "target": "anydb",
+                    "persistence_tier": "strong_always",
+                    "topology_tier": "single_node_wal",
+                    "command": "GET",
+                    "pipeline": 1,
+                    "sessions": 8,
+                    "qps": 120000.0,
+                    "p50_us": 60.0,
+                    "p95_us": 110.0,
+                    "p99_us": 160.0,
+                    "p999_us": 260.0,
+                    "peak_rss_byte": 67108864,
+                    "competitor_qps_ratio": 1.05,
+                },
+                {
+                    "target": "anydb",
+                    "persistence_tier": "strong_always",
+                    "topology_tier": "single_node_wal",
+                    "command": "EVALSHA",
+                    "pipeline": 16,
+                    "sessions": 32,
+                    "qps": 450000.0,
+                    "p50_us": 220.0,
+                    "p95_us": 390.0,
+                    "p99_us": 520.0,
+                    "p999_us": 810.0,
+                    "peak_rss_byte": 71303168,
+                    "competitor_qps_ratio": 1.12,
+                },
+                {
+                    "target": "valkey_9_2_2",
+                    "persistence_tier": "strong_always",
+                    "topology_tier": "single_node_wal",
+                    "command": "GET",
+                    "pipeline": 1,
+                    "sessions": 8,
+                    "qps": 114000.0,
+                    "p50_us": 65.0,
+                    "p95_us": 120.0,
+                    "p99_us": 180.0,
+                    "p999_us": 300.0,
+                    "peak_rss_byte": 50331648,
+                    "competitor_qps_ratio": None,
+                },
+                {
+                    "target": "redis_server",
+                    "persistence_tier": "strong_always",
+                    "topology_tier": "single_node_wal",
+                    "command": "GET",
+                    "pipeline": 1,
+                    "sessions": 8,
+                    "qps": 110000.0,
+                    "p50_us": 68.0,
+                    "p95_us": 125.0,
+                    "p99_us": 190.0,
+                    "p999_us": 320.0,
+                    "peak_rss_byte": 52428800,
+                    "competitor_qps_ratio": None,
+                },
+            ],
+        }
+        bp = write_json(self.tmp, "valkey_tcp-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "valkey_tcp")
+
+        # Competitor jitter must not fail AnyDB gate.
+        comp_jitter = copy.deepcopy(base)
+        comp_jitter["group_li"][2]["qps"] = 50000.0
+        comp_jitter["group_li"][2]["p99_us"] = 9999.0
+        comp_jitter["group_li"][3]["qps"] = 40000.0
+        comp_jitter["group_li"][3]["p99_us"] = 9999.0
+        cjp = write_json(self.tmp, "valkey_tcp-comp.json", comp_jitter)
+        self.assertEqual(run_gate("--baseline", bp, "--current", cjp)[0].returncode, 0)
+
+        # AnyDB QPS drop > 10% exits 1.
+        drop_qps = copy.deepcopy(base)
+        drop_qps["group_li"][0]["qps"] = 100000.0
+        qp = write_json(self.tmp, "valkey_tcp-qps.json", drop_qps)
+        proc_qps, out_qps = run_gate("--baseline", bp, "--current", qp, "--json", expect_json=True)
+        self.assertEqual(proc_qps.returncode, 1, proc_qps.stdout + proc_qps.stderr)
+        assert out_qps is not None
+        self.assertEqual(out_qps["suites"][0]["regressions"][0]["item"], "anydb-GET-p1-c8")
+        self.assertEqual(out_qps["suites"][0]["regressions"][0]["metric"], "qps")
+
+        # AnyDB tail latency & peak_rss_byte rise > 20% exits 1.
+        for metric in ("p50_us", "p95_us", "p99_us", "p999_us", "peak_rss_byte"):
+            with self.subTest(metric=metric):
+                rise_m = copy.deepcopy(base)
+                rise_m["group_li"][1][metric] = int(base["group_li"][1][metric] * 1.25)
+                lp = write_json(self.tmp, f"valkey_tcp-{metric}.json", rise_m)
+                proc_m, out_m = run_gate(
+                    "--baseline", bp, "--current", lp, "--json", expect_json=True
+                )
+                self.assertEqual(proc_m.returncode, 1, proc_m.stdout + proc_m.stderr)
+                assert out_m is not None
+                self.assertEqual(out_m["suites"][0]["regressions"][0]["item"], "anydb-EVALSHA-p16-c32")
+                self.assertEqual(out_m["suites"][0]["regressions"][0]["metric"], metric)
+
+        # Failed check exits 1.
+        bad_chk = copy.deepcopy(base)
+        bad_chk["checks"][0]["passed"] = False
+        bcp = write_json(self.tmp, "valkey_tcp-chk.json", bad_chk)
+        self.assertEqual(run_gate("--baseline", bp, "--current", bcp)[0].returncode, 1)
+
+        # Scale mismatches exit 2.
+        for field, bad_val in (
+            ("ops", 20000),
+            ("warmup", 1000),
+            ("sessions", [8, 64]),
+            ("keys", 20000),
+            ("repeats", 5),
+            ("persistence_tier", "ref_everysec"),
+            ("topology_tier", "three_node_quorum"),
+            ("metering_enabled", True),
+        ):
+            with self.subTest(scale_field=field):
+                bad_scale = copy.deepcopy(base)
+                bad_scale["params"][field] = bad_val
+                sp = write_json(self.tmp, f"valkey_tcp-scale-{field}.json", bad_scale)
+                self.assertEqual(run_gate("--baseline", bp, "--current", sp)[0].returncode, 2)
+
+        # Missing group exits 2 strictly, 0 with --allow-missing.
+        missing_group = copy.deepcopy(base)
+        missing_group["group_li"] = [base["group_li"][0], base["group_li"][2]]
+        mp = write_json(self.tmp, "valkey_tcp-missing.json", missing_group)
+        self.assertEqual(run_gate("--baseline", bp, "--current", mp)[0].returncode, 2)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", mp, "--allow-missing")[0].returncode, 0
+        )
+
     def test_bench_sh_gate_forward(self) -> None:
         p = str(BASELINE_DIR / "ycsb-8core.json")
         proc = subprocess.run(
