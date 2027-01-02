@@ -289,11 +289,10 @@ where
       .await
       .map_err(|(_, m)| m)?;
     if errs.tot > 0 {
-      return Err(
-        errs
-          .last
-          .unwrap_or_else(|| String::from("seed command failed")),
-      );
+      if let Some(msg) = errs.last {
+        return Err(msg);
+      }
+      return Err(String::from("seed command failed"));
     }
   }
   Ok(())

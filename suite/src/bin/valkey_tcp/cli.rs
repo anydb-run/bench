@@ -447,29 +447,34 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     }
   }
 
-  let (persistence_tier, topology_tier) = match durability_opt {
-    Some((d_pers, d_topo)) => {
-      if let Some(p) = persistence_opt
-        && p != d_pers
-      {
-        return Err(format!(
-          "--durability-tier requires persistence '{d_pers}', conflicts with --persistence-tier '{p}'"
-        ));
-      }
-      if let (Some(dt), Some(t)) = (d_topo, topology_opt)
-        && t != dt
-      {
-        return Err(format!(
-          "--durability-tier requires topology '{dt}', conflicts with --topology-tier '{t}'"
-        ));
-      }
-      (d_pers, d_topo.or(topology_opt).unwrap_or("single_node_wal"))
+  let mut persistence_tier = "strong_always";
+  let mut topology_tier = "single_node_wal";
+  if let Some(p) = persistence_opt {
+    persistence_tier = p;
+  }
+  if let Some(t) = topology_opt {
+    topology_tier = t;
+  }
+  if let Some((d_pers, d_topo)) = durability_opt {
+    if let Some(p) = persistence_opt
+      && p != d_pers
+    {
+      return Err(format!(
+        "--durability-tier requires persistence '{d_pers}', conflicts with --persistence-tier '{p}'"
+      ));
     }
-    None => (
-      persistence_opt.unwrap_or("strong_always"),
-      topology_opt.unwrap_or("single_node_wal"),
-    ),
-  };
+    if let (Some(dt), Some(t)) = (d_topo, topology_opt)
+      && t != dt
+    {
+      return Err(format!(
+        "--durability-tier requires topology '{dt}', conflicts with --topology-tier '{t}'"
+      ));
+    }
+    persistence_tier = d_pers;
+    if let Some(dt) = d_topo {
+      topology_tier = dt;
+    }
+  }
 
   let auth_anydb = anydb_auth
     .or(env_auth("ANYDB_VALKEY_AUTH")?)
@@ -486,9 +491,8 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     .or(shared_auth)
     .or(env_auth("REDIS_AUTH")?)
     .or(env_auth("VALKEY_COMPETITOR_AUTH")?)
-    .or(env_auth("REDIS_PASSWORD")?)
-    .or(env_auth("VALKEY_PASSWORD")?);
-  let cfg = CliCfg {
+    .or(env_auth("REDIS_PASSWORD")?);
+  let mut cfg = CliCfg {
     json,
     native_resp,
     metering,
@@ -504,14 +508,35 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     build_profile,
     persistence_tier,
     topology_tier,
-    ops: ops.unwrap_or(if smoke { 500 } else { 10_000 }),
-    warmup: warmup.unwrap_or(if smoke { 50 } else { 500 }),
-    sessions_li: sessions_li.unwrap_or_else(|| if smoke { vec![8] } else { vec![8, 32, 64] }),
-    pipeline_li: pipeline_li.unwrap_or_else(|| if smoke { vec![1, 16] } else { vec![1, 16, 64] }),
-    cmd_li: cmd_li.unwrap_or_else(|| CmdKind::ALL.to_vec()),
-    keys: keys.unwrap_or(if smoke { 1_000 } else { 10_000 }),
-    repeats: repeats.unwrap_or(if smoke { 1 } else { 3 }),
+    ops: if smoke { 500 } else { 10_000 },
+    warmup: if smoke { 50 } else { 500 },
+    sessions_li: if smoke { vec![8] } else { vec![8, 32, 64] },
+    pipeline_li: if smoke { vec![1, 16] } else { vec![1, 16, 64] },
+    cmd_li: CmdKind::ALL.to_vec(),
+    keys: if smoke { 1_000 } else { 10_000 },
+    repeats: if smoke { 1 } else { 3 },
   };
+  if let Some(v) = ops {
+    cfg.ops = v;
+  }
+  if let Some(v) = warmup {
+    cfg.warmup = v;
+  }
+  if let Some(v) = sessions_li {
+    cfg.sessions_li = v;
+  }
+  if let Some(v) = pipeline_li {
+    cfg.pipeline_li = v;
+  }
+  if let Some(v) = cmd_li {
+    cfg.cmd_li = v;
+  }
+  if let Some(v) = keys {
+    cfg.keys = v;
+  }
+  if let Some(v) = repeats {
+    cfg.repeats = v;
+  }
   if cfg.ops == 0 || cfg.keys == 0 || cfg.repeats == 0 || cfg.cmd_li.is_empty() {
     return Err(String::from(
       "--ops, --keys, --repeats must be positive and --commands non-empty",

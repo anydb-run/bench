@@ -1304,6 +1304,18 @@ def parse_report(
                             "detail": f"target={target} tier=competitor_aof_everysec requires appendfsync='everysec', got {fsync!r}",
                         }
                     )
+                elif g_tier_l in ("strong_wal_local", "quorum_3node") and fsync not in (
+                    "always",
+                    "engine_wal_always",
+                    "quorum",
+                ):
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"target={target} tier={g_raw_tier!r} forbids appendfsync={fsync!r}",
+                        }
+                    )
 
             if not is_anydb:
                 continue

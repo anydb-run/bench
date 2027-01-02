@@ -406,7 +406,10 @@ async fn native_worker(
       }
       if is_warm && errs.tot > 0 {
         let _ = conn.stream.close().await;
-        return Err(errs.last.unwrap_or_else(|| String::from("warmup failed")));
+        if let Some(msg) = errs.last {
+          return Err(msg);
+        }
+        return Err(String::from("warmup failed"));
       }
       rem -= b;
     }
@@ -425,7 +428,7 @@ pub(super) fn run_native_once(
   spec: GroupSpec,
   sha: &str,
 ) -> Res<SampleRun> {
-  let avail = available_parallelism().map(usize::from).unwrap_or(1);
+  let avail = available_parallelism().map_or(1, usize::from);
   let cores = spec.sessions.min(avail).max(1);
   let core_res = run_each_unpinned_with(
     cores,

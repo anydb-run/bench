@@ -104,7 +104,7 @@ async fn run_memtier_once(
   spec: GroupSpec,
   sha: &str,
 ) -> Result<SampleRun, String> {
-  let avail = available_parallelism().map(usize::from).unwrap_or(1);
+  let avail = available_parallelism().map_or(1, usize::from);
   let threads = spec.sessions.min(avail).max(1);
   let clients = (spec.sessions / threads).max(1);
   let reqs = (cfg.ops / (threads * clients)).max(1);
@@ -182,10 +182,10 @@ async fn run_memtier_once(
     p("p99.00", "p99")?,
     p("p99.90", "p99.9")?,
   );
-  let err_cnt = stats
-    .get("Errors")
-    .and_then(JsonValueTrait::as_u64)
-    .unwrap_or(0);
+  let mut err_cnt = 0;
+  if let Some(n) = stats.get("Errors").and_then(JsonValueTrait::as_u64) {
+    err_cnt = n;
+  }
   Ok(SampleRun(
     [qps, p50_us, p95_us, p99_us, p999_us],
     None,

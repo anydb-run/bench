@@ -1868,6 +1868,8 @@ class TestGate(unittest.TestCase):
             ("local_wrong_topology", local_rep, lambda d: d["params"].__setitem__("topology_tier", "three_node_quorum")),
             ("comp_always_fsync_everysec", local_rep, lambda d: d["group_li"][1].__setitem__("appendfsync", "everysec")),
             ("comp_everysec_fsync_always", everysec_rep, lambda d: d["group_li"][1].__setitem__("appendfsync", "always")),
+            ("anydb_wal_fsync_everysec_in_everysec_rep", everysec_rep, lambda d: d["group_li"][0].__setitem__("appendfsync", "everysec")),
+            ("anydb_quorum_fsync_everysec_in_everysec_rep", everysec_rep, lambda d: (d["group_li"][0].__setitem__("durability_tier", "quorum_3node"), d["group_li"][0].__setitem__("topology_tier", "three_node_quorum"), d["params"].__setitem__("topology_tier", "three_node_quorum"), [g.__setitem__("topology_tier", "three_node_quorum") for g in d["group_li"]], d["group_li"][0].__setitem__("appendfsync", "everysec"))),
         ]
         for label, src, mutate in parity_cases:
             with self.subTest(parity_fail=label):

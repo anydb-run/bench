@@ -204,7 +204,9 @@ pub(super) fn eval_checks(
     });
   let leak = rss_trace.len() >= 3
     && rss_trace.windows(2).all(|w| w[1] > w[0])
-    && rss_trace.last().copied().unwrap_or(0) > rss_trace[0].saturating_mul(2);
+    && rss_trace
+      .last()
+      .is_some_and(|&last| last > rss_trace[0].saturating_mul(2));
   vec![
     (
       "valkey_tcp_matrix_complete",
@@ -247,8 +249,7 @@ pub(super) fn render_json(
   let mut root = Object::new();
   let ts = SystemTime::now()
     .duration_since(UNIX_EPOCH)
-    .map(|d| d.as_secs())
-    .unwrap_or_default();
+    .map_or(0, |d| d.as_secs());
   root.insert("benchmark", "valkey_tcp");
   root.insert("title", "anydb valkey tcp benchmark");
   root.insert("git_sha", git_sha);
