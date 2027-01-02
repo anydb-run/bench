@@ -157,14 +157,23 @@ async fn run_memtier_once(
   let pct = stats
     .get("Percentile Latencies")
     .ok_or("memtier lacks Percentile Latencies")?;
-  let p = |k1: &str, k2: &str| {
-    pct
+  let p = |k1: &str, k2: &str| -> Result<f64, String> {
+    let val = pct
       .get(k1)
       .or_else(|| pct.get(k2))
       .and_then(JsonValueTrait::as_f64)
-      .unwrap_or(0.0)
-      * 1000.0
+      .ok_or_else(|| format!("memtier json lacks percentile {k1}/{k2}"))?;
+    if !val.is_finite() {
+      return Err(format!("memtier json non-finite percentile {k1}/{k2}"));
+    }
+    Ok(val * 1000.0)
   };
+  let (p50_us, p95_us, p99_us, p999_us) = (
+    p("p50.00", "p50")?,
+    p("p95.00", "p95")?,
+    p("p99.00", "p99")?,
+    p("p99.90", "p99.9")?,
+  );
   let rss = query_server_rss(ep, auth).await;
   let mismatch = match verify_cmd_roundtrip(ep, auth, spec.cmd, sha).await {
     Ok(()) => 0,
@@ -179,13 +188,7 @@ async fn run_memtier_once(
     .unwrap_or(0)
     .saturating_add(mismatch);
   Ok(SampleRun(
-    [
-      qps,
-      p("p50.00", "p50"),
-      p("p95.00", "p95"),
-      p("p99.00", "p99"),
-      p("p99.90", "p99.9"),
-    ],
+    [qps, p50_us, p95_us, p99_us, p999_us],
     rss,
     err_cnt,
     0,
@@ -217,25 +220,72 @@ fn aggregate_repeats(
   }
 }
 
-fn load_meter_delta(path: &str, group_li: &[GroupRow]) -> Result<Vec<[f64; 6]>, String> {
+struct MeterDelta {
+  scenario: &'static str,
+  pipeline: usize,
+  sessions: usize,
+  meter_qps: f64,
+  tcp_qps: f64,
+  qps_ratio: f64,
+  meter_p99_us: f64,
+  p99_ratio: f64,
+}
+
+fn opt_usize_field(obj: &Value, key: &str) -> Result<Option<usize>, String> {
+  let Some(v) = obj.get(key) else {
+    return Ok(None);
+  };
+  let n = v
+    .as_u64()
+    .ok_or_else(|| format!("valkey-meter field '{key}' must be an unsigned integer"))?;
+  usize::try_from(n)
+    .map(Some)
+    .map_err(|_| format!("valkey-meter field '{key}' overflows usize"))
+}
+
+fn load_meter_delta(path: &str, group_li: &[GroupRow]) -> Result<Vec<MeterDelta>, String> {
   let text = fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?;
   let root: Value = from_str(&text).map_err(|e| format!("valkey-meter json: {e}"))?;
   let raw_li = root
     .get("raw_rep_li")
     .and_then(JsonContainerTrait::as_array)
     .ok_or("valkey-meter lacks raw_rep_li")?;
+  let (def_pipe, def_sess) = match root.get("params") {
+    Some(params) => (
+      opt_usize_field(params, "pipeline")?,
+      opt_usize_field(params, "sessions")?,
+    ),
+    None => (None, None),
+  };
+
   let mut out = Vec::new();
-  for (idx, (sc, cmd)) in [
+  for (sc, cmd) in [
     ("point_read", CmdKind::Get),
     ("overwrite_write", CmdKind::Set),
     ("script", CmdKind::Evalsha),
-  ]
-  .iter()
-  .enumerate()
-  {
-    let (mut mq, mut mp) = (Vec::new(), Vec::new());
+  ] {
+    let mut cfg_li: Vec<(Option<usize>, Option<usize>)> = Vec::new();
     for item in raw_li {
-      if item.get("scenario").and_then(JsonValueTrait::as_str) == Some(*sc) {
+      if item.get("scenario").and_then(JsonValueTrait::as_str) != Some(sc) {
+        continue;
+      }
+      let pipe = opt_usize_field(item, "pipeline")?.or(def_pipe);
+      let sess = opt_usize_field(item, "sessions")?.or(def_sess);
+      if !cfg_li.contains(&(pipe, sess)) {
+        cfg_li.push((pipe, sess));
+      }
+    }
+    for (pipe_opt, sess_opt) in cfg_li {
+      let (mut mq, mut mp) = (Vec::new(), Vec::new());
+      for item in raw_li {
+        if item.get("scenario").and_then(JsonValueTrait::as_str) != Some(sc) {
+          continue;
+        }
+        let pipe = opt_usize_field(item, "pipeline")?.or(def_pipe);
+        let sess = opt_usize_field(item, "sessions")?.or(def_sess);
+        if pipe != pipe_opt || sess != sess_opt {
+          continue;
+        }
         if let Some(q) = item.get("requests_per_s").and_then(JsonValueTrait::as_f64) {
           mq.push(q);
         }
@@ -243,25 +293,40 @@ fn load_meter_delta(path: &str, group_li: &[GroupRow]) -> Result<Vec<[f64; 6]>, 
           mp.push(p);
         }
       }
+      if mq.is_empty() || mp.is_empty() {
+        continue;
+      }
+      let matches: Vec<&GroupRow> = group_li
+        .iter()
+        .filter(|r| {
+          r.spec.target == TargetKind::AnyDb
+            && r.spec.cmd == cmd
+            && pipe_opt.is_none_or(|p| r.spec.pipeline == p)
+            && sess_opt.is_none_or(|s| r.spec.sessions == s)
+        })
+        .collect();
+      if matches.len() > 1 {
+        return Err(format!(
+          "valkey-meter lacks pipeline/sessions to disambiguate {} AnyDb {} configs",
+          matches.len(),
+          cmd.name()
+        ));
+      }
+      let Some(tcp) = matches.first().copied() else {
+        continue;
+      };
+      let (m_qps, m_p99) = (median_f64(&mut mq), median_f64(&mut mp));
+      out.push(MeterDelta {
+        scenario: sc,
+        pipeline: tcp.spec.pipeline,
+        sessions: tcp.spec.sessions,
+        meter_qps: m_qps,
+        tcp_qps: tcp.metrics[0],
+        qps_ratio: div_f(tcp.metrics[0], m_qps),
+        meter_p99_us: m_p99,
+        p99_ratio: div_f(tcp.metrics[3], m_p99),
+      });
     }
-    let Some(tcp) = group_li
-      .iter()
-      .find(|r| r.spec.target == TargetKind::AnyDb && r.spec.cmd == *cmd)
-    else {
-      continue;
-    };
-    if mq.is_empty() || mp.is_empty() {
-      continue;
-    }
-    let (m_qps, m_p99) = (median_f64(&mut mq), median_f64(&mut mp));
-    out.push([
-      idx as f64,
-      m_qps,
-      tcp.metrics[0],
-      div_f(tcp.metrics[0], m_qps),
-      m_p99,
-      div_f(tcp.metrics[3], m_p99),
-    ]);
   }
   Ok(out)
 }
@@ -315,7 +380,7 @@ fn render_json(
   git_sha: &str,
   group_li: &[GroupRow],
   checks: &[(&str, bool, String)],
-  delta_li: &[[f64; 6]],
+  delta_li: &[MeterDelta],
 ) -> Result<String, String> {
   let mut root = Object::new();
   let ts = SystemTime::now()
@@ -409,26 +474,17 @@ fn render_json(
   root.insert("group_li", grp_arr);
 
   if !delta_li.is_empty() {
-    let names = ["point_read", "overwrite_write", "script"];
     let mut d_arr = Array::new();
     for d in delta_li {
       let mut o = Object::new();
-      o.insert(
-        "scenario",
-        names.get(d[0] as usize).copied().unwrap_or("unknown"),
-      );
-      for (idx, k) in [
-        "meter_qps",
-        "tcp_qps",
-        "qps_ratio",
-        "meter_p99_us",
-        "p99_ratio",
-      ]
-      .iter()
-      .enumerate()
-      {
-        o.insert(*k, float_value(d[idx + 1]));
-      }
+      o.insert("scenario", d.scenario);
+      o.insert("pipeline", d.pipeline as u64);
+      o.insert("sessions", d.sessions as u64);
+      o.insert("meter_qps", float_value(d.meter_qps));
+      o.insert("tcp_qps", float_value(d.tcp_qps));
+      o.insert("qps_ratio", float_value(d.qps_ratio));
+      o.insert("meter_p99_us", float_value(d.meter_p99_us));
+      o.insert("p99_ratio", float_value(d.p99_ratio));
       d_arr.push(o.into_value());
     }
     root.insert("metering_delta", d_arr);

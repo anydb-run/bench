@@ -1,6 +1,11 @@
 //! Syscall / loopback TCP tracer (`bpftrace` + `perf stat`) and host serial-window check.
 
 #[cfg(target_os = "linux")]
+use core::{
+  ffi::{c_int, c_long},
+  mem::size_of,
+};
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::{env, time::Duration};
@@ -20,19 +25,34 @@ use super::http::div_f;
 #[cfg(target_os = "linux")]
 const TRACE_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// `bpftrace` program inspecting internal loopback/AF_UNIX/service-port connect and
-/// send syscalls (`sendto`, `sendmsg`, `writev`, `write`, IPv4/IPv6 loopback, `AF_UNIX`,
-/// and `io_uring_enter`). External HTTP accept sockets are excluded by tracking only
-/// FDs opened via internal loopback, `AF_UNIX`, or DB/S3/Valkey port connects.
+/// `sys_enter_connect` for `AF_UNIX` only (used when kernel socket tracepoints track TCP).
 #[cfg(target_os = "linux")]
-const BPFTRACE_PROG_BASE: &str = "\
+const BPFTRACE_CONNECT_UNIX: &str = "\
 tracepoint:syscalls:sys_enter_connect {
   if (args->uservaddr != 0) {
     $ua = uptr(args->uservaddr);
     $fam = (uint64)(*(uint16 *)$ua);
     if ($fam == (uint64)1) {
       @int_conn = count();
-      @int_fd[tid] = args->fd;
+      @int_fd[tid] = (int64)args->fd;
+      @int_fd_set[tid] = 1;
+    }
+  }
+}
+";
+
+/// `sys_enter_connect` for `AF_UNIX` + IPv4/IPv6 loopback/service ports (fallback when
+/// kernel `sock:inet_sock_set_state` / `sock:sock_send_length` tracepoints are absent).
+#[cfg(target_os = "linux")]
+const BPFTRACE_CONNECT_ALL: &str = "\
+tracepoint:syscalls:sys_enter_connect {
+  if (args->uservaddr != 0) {
+    $ua = uptr(args->uservaddr);
+    $fam = (uint64)(*(uint16 *)$ua);
+    if ($fam == (uint64)1) {
+      @int_conn = count();
+      @int_fd[tid] = (int64)args->fd;
+      @int_fd_set[tid] = 1;
     } else if ($fam == (uint64)2) {
       $p0 = (uint64)(*(uint8 *)($ua + 2));
       $p1 = (uint64)(*(uint8 *)($ua + 3));
@@ -40,7 +60,8 @@ tracepoint:syscalls:sys_enter_connect {
       $ip0 = (uint64)(*(uint8 *)($ua + 4));
       if ($ip0 == (uint64)127 || $port == 5432 || $port == 9010 || $port == 6379 || $port == 3306 || $port == 1521 || $port == 2379) {
         @int_conn = count();
-        @int_fd[tid] = args->fd;
+        @int_fd[tid] = (int64)args->fd;
+        @int_fd_set[tid] = 1;
       }
     } else if ($fam == (uint64)10) {
       $p0 = (uint64)(*(uint8 *)($ua + 2));
@@ -54,60 +75,119 @@ tracepoint:syscalls:sys_enter_connect {
       $v4m_lo = ($w0 == (uint64)0 && $w1 == (uint64)0 && $w2 == (uint64)0xffff0000 && (uint64)(*(uint8 *)($ua + 20)) == (uint64)127);
       if ($v6_lo || $v4m_lo || $port == 5432 || $port == 9010 || $port == 6379 || $port == 3306 || $port == 1521 || $port == 2379) {
         @int_conn = count();
-        @int_fd[tid] = args->fd;
+        @int_fd[tid] = (int64)args->fd;
+        @int_fd_set[tid] = 1;
       }
     }
   }
 }
-tracepoint:syscalls:sys_exit_connect /@int_fd[tid]/ {
+";
+
+/// Common per-FD syscall send/close probes and global syscall/context-switch counters.
+#[cfg(target_os = "linux")]
+const BPFTRACE_PROG_COMMON: &str = "\
+tracepoint:syscalls:sys_exit_connect /@int_fd_set[tid]/ {
   $fd = @int_fd[tid];
   let $_d = delete(@int_fd[tid]);
+  let $_s = delete(@int_fd_set[tid]);
   @tracked[pid, $fd] = 1;
 }
-tracepoint:syscalls:sys_enter_sendto {
-  if (@tracked[pid, args->fd]) { @int_send = count(); }
-}
-tracepoint:syscalls:sys_enter_sendmsg {
-  if (@tracked[pid, args->fd]) { @int_send = count(); }
-}
-tracepoint:syscalls:sys_enter_writev {
-  if (@tracked[pid, args->fd]) { @int_send = count(); }
-}
-tracepoint:syscalls:sys_enter_write {
-  if (@tracked[pid, args->fd]) { @int_send = count(); }
-}
-tracepoint:syscalls:sys_enter_close /@tracked[pid, args->fd]/ {
-  let $_c = delete(@tracked[pid, args->fd]);
+tracepoint:syscalls:sys_enter_sendto /@tracked[pid, (int64)args->fd]/ { @int_send = count(); }
+tracepoint:syscalls:sys_enter_sendmsg /@tracked[pid, (int64)args->fd]/ { @int_send = count(); }
+tracepoint:syscalls:sys_enter_writev /@tracked[pid, (int64)args->fd]/ { @int_send = count(); }
+tracepoint:syscalls:sys_enter_write /@tracked[pid, (int64)args->fd]/ { @int_send = count(); }
+tracepoint:syscalls:sys_enter_close /@tracked[pid, (int64)args->fd]/ {
+  let $_c = delete(@tracked[pid, (int64)args->fd]);
 }
 tracepoint:syscalls:sys_enter_* { @sys = count(); }
 tracepoint:sched:sched_switch { @ctx = count(); }
 ";
 
+/// Kernel socket-layer TCP probes covering both syscalls and `io_uring` (including
+/// `IOSQE_FIXED_FILE`). Tracks individual `struct sock *` pointers for loopback or
+/// internal service ports only, so remote quorum peers and disk WAL writes are excluded.
+#[cfg(target_os = "linux")]
+const BPFTRACE_SOCK_TCP: &str = "
+tracepoint:sock:inet_sock_set_state {
+  if (args->oldstate == 7 && args->newstate == 2) {
+    $fam = args->family;
+    $dp = args->dport;
+    $svc = ($dp == 5432 || $dp == 9010 || $dp == 6379 || $dp == 3306 || $dp == 1521 || $dp == 2379);
+    if ($fam == 2) {
+      if (args->daddr[0] == 127 || $svc) {
+        @int_conn = count();
+        @tracked_sk[args->skaddr] = 1;
+      }
+    } else if ($fam == 10) {
+      $v6_lo = (args->daddr_v6[0] == 0 && args->daddr_v6[1] == 0 && args->daddr_v6[2] == 0 && args->daddr_v6[3] == 0 && args->daddr_v6[4] == 0 && args->daddr_v6[5] == 0 && args->daddr_v6[6] == 0 && args->daddr_v6[7] == 0 && args->daddr_v6[8] == 0 && args->daddr_v6[9] == 0 && args->daddr_v6[10] == 0 && args->daddr_v6[11] == 0 && args->daddr_v6[12] == 0 && args->daddr_v6[13] == 0 && args->daddr_v6[14] == 0 && args->daddr_v6[15] == 1);
+      $v4m_lo = (args->daddr_v6[0] == 0 && args->daddr_v6[1] == 0 && args->daddr_v6[2] == 0 && args->daddr_v6[3] == 0 && args->daddr_v6[4] == 0 && args->daddr_v6[5] == 0 && args->daddr_v6[6] == 0 && args->daddr_v6[7] == 0 && args->daddr_v6[8] == 0 && args->daddr_v6[9] == 0 && args->daddr_v6[10] == 0xff && args->daddr_v6[11] == 0xff && args->daddr_v6[12] == 127);
+      if ($v6_lo || $v4m_lo || $svc) {
+        @int_conn = count();
+        @tracked_sk[args->skaddr] = 1;
+      }
+    }
+  } else if (args->newstate == 7 && @tracked_sk[args->skaddr]) {
+    let $_d = delete(@tracked_sk[args->skaddr]);
+  }
+}
+tracepoint:tcp:tcp_destroy_sock /@tracked_sk[args->skaddr]/ {
+  let $_d = delete(@tracked_sk[args->skaddr]);
+}
+tracepoint:sock:sock_send_length /@tracked_sk[args->sk]/ {
+  @int_send = count();
+}
+";
+
+/// Per-request / per-FD `io_uring` send tracking via `io_uring_file_get` (never binds
+/// a whole `io_uring` `ctx`, so inter-node quorum connects never taint disk WAL writes).
 #[cfg(target_os = "linux")]
 const BPFTRACE_IO_URING_SUBMIT: &str = "
-tracepoint:io_uring:io_uring_submit_req {
-  if (args->opcode == 16) {
-    @int_conn = count();
-    @uring_conn[args->ctx] = 1;
-  } else if (@uring_conn[args->ctx] && (args->opcode == 2 || args->opcode == 5 || args->opcode == 9 || args->opcode == 23 || args->opcode == 26 || args->opcode == 47 || args->opcode == 48)) {
+tracepoint:io_uring:io_uring_file_get {
+  @uring_req_fd[args->ctx, args->req] = (int64)args->fd;
+  @uring_req_set[args->ctx, args->req] = 1;
+}
+tracepoint:io_uring:io_uring_submit_req /@uring_req_set[args->ctx, args->req]/ {
+  $fd = @uring_req_fd[args->ctx, args->req];
+  let $_d = delete(@uring_req_fd[args->ctx, args->req]);
+  let $_s = delete(@uring_req_set[args->ctx, args->req]);
+  if (@tracked[pid, $fd] && (args->opcode == 2 || args->opcode == 5 || args->opcode == 9 || args->opcode == 23 || args->opcode == 26 || args->opcode == 47 || args->opcode == 48)) {
     @int_send = count();
   }
+}
+tracepoint:io_uring:io_uring_complete /@uring_req_set[args->ctx, args->req]/ {
+  let $_d = delete(@uring_req_fd[args->ctx, args->req]);
+  let $_s = delete(@uring_req_set[args->ctx, args->req]);
 }
 ";
 
 #[cfg(target_os = "linux")]
+fn has_trace_event(rel: &str) -> bool {
+  let p1 = format!("/sys/kernel/tracing/events/{rel}/format");
+  let p2 = format!("/sys/kernel/debug/tracing/events/{rel}/format");
+  Path::new(&p1).is_file() || Path::new(&p2).is_file()
+}
+
+#[cfg(target_os = "linux")]
 fn bpftrace_program() -> String {
-  let has_uring_tp = [
-    "/sys/kernel/tracing/events/io_uring/io_uring_submit_req/format",
-    "/sys/kernel/debug/tracing/events/io_uring/io_uring_submit_req/format",
-  ]
-  .iter()
-  .any(|p| Path::new(p).is_file());
-  if has_uring_tp {
-    format!("{BPFTRACE_PROG_BASE}{BPFTRACE_IO_URING_SUBMIT}")
+  let has_sock_tp = has_trace_event("sock/inet_sock_set_state")
+    && has_trace_event("sock/sock_send_length")
+    && has_trace_event("tcp/tcp_destroy_sock");
+  let has_uring_tp = has_trace_event("io_uring/io_uring_file_get")
+    && has_trace_event("io_uring/io_uring_submit_req")
+    && has_trace_event("io_uring/io_uring_complete");
+  let mut prog = String::from(if has_sock_tp {
+    BPFTRACE_CONNECT_UNIX
   } else {
-    String::from(BPFTRACE_PROG_BASE)
+    BPFTRACE_CONNECT_ALL
+  });
+  prog.push_str(BPFTRACE_PROG_COMMON);
+  if has_sock_tp {
+    prog.push_str(BPFTRACE_SOCK_TCP);
   }
+  if has_uring_tp {
+    prog.push_str(BPFTRACE_IO_URING_SUBMIT);
+  }
+  prog
 }
 
 /// Optional syscall, context-switch, and loopback TCP audit metrics.
@@ -185,6 +265,38 @@ pub(super) fn read_pid_cpu_ticks(pid: u32) -> Option<u64> {
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn read_pid_cpu_ticks(_pid: u32) -> Option<u64> {
+  None
+}
+
+/// Resolves Linux kernel `CLK_TCK` (`USER_HZ`) from `/proc/self/auxv` (`AT_CLKTCK`)
+/// with fallback to `sysconf(_SC_CLK_TCK)`.
+#[cfg(target_os = "linux")]
+pub(super) fn clk_tck() -> Option<f64> {
+  if let Ok(raw) = fs::read("/proc/self/auxv") {
+    let word = size_of::<usize>();
+    let step = word * 2;
+    for chunk in raw.chunks_exact(step) {
+      let key = usize::from_ne_bytes(chunk[..word].try_into().ok()?);
+      let val = usize::from_ne_bytes(chunk[word..].try_into().ok()?);
+      if key == 0 {
+        break;
+      }
+      if key == 17 && val > 0 {
+        return Some(val as f64);
+      }
+    }
+  }
+  const SC_CLK_TCK: c_int = 2;
+  unsafe extern "C" {
+    fn sysconf(name: c_int) -> c_long;
+  }
+  // SAFETY: `sysconf(_SC_CLK_TCK)` reads a process-wide kernel constant without pointer args.
+  let hz = unsafe { sysconf(SC_CLK_TCK) };
+  (hz > 0).then_some(hz as f64)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn clk_tck() -> Option<f64> {
   None
 }
 

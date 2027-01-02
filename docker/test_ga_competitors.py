@@ -291,6 +291,34 @@ class TestGaCompetitorCtl(unittest.TestCase):
                 if link_path.is_symlink():
                     link_path.unlink()
 
+    def test_version_fails_closed_without_writing_compose_error_to_version_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            mock_docker = tmp / "docker"
+            mock_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "if [ \"$1\" = \"compose\" ]; then\n"
+                "  echo 'compose error: service pg19 is not running' >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            mock_docker.chmod(0o755)
+            ver_out = tmp / "versions.log"
+            env = dict(os.environ)
+            env["PATH"] = f"{tmp}:{env.get('PATH', '')}"
+            res = subprocess.run(
+                [str(CTL_SH), "version", "pg19", "--version-out", str(ver_out)],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("compose error: service pg19 is not running", res.stderr)
+            self.assertFalse(ver_out.exists(), "version log must not be written when compose exec fails")
+
 
 class TestSanitizeBaseline(unittest.TestCase):
     def setUp(self) -> None:

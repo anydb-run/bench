@@ -1148,6 +1148,28 @@ class TestGate(unittest.TestCase):
             run_gate("--baseline", bp, "--current", qp, "--ignore-competitor-regression")[0].returncode,
             1,
         )
+
+        # Multi-size S3 payload rows (e.g. 4096 and 65536) must be gated independently without overwriting.
+        multi_base = copy.deepcopy(base)
+        multi_base["params"]["workload_mix"] = "s3_small_mid_rw"
+        multi_base["params"]["s3_payload_bytes"] = [4096, 65536]
+        s3_4k = copy.deepcopy(base["group_li"][0])
+        s3_4k["workload"] = "s3_small_mid_rw"
+        s3_4k["payload_bytes"] = 4096
+        s3_64k = copy.deepcopy(s3_4k)
+        s3_64k["payload_bytes"] = 65536
+        s3_64k["qps"] = 40000.0
+        multi_base["group_li"] = [s3_4k, s3_64k]
+        mbp = write_json(self.tmp, "wc-multi-base.json", multi_base)
+        self.assertEqual(run_gate("--baseline", mbp, "--current", mbp)[0].returncode, 0)
+
+        multi_reg_4k = copy.deepcopy(multi_base)
+        multi_reg_4k["group_li"][0]["qps"] = 50000.0
+        mrp = write_json(self.tmp, "wc-multi-reg4k.json", multi_reg_4k)
+        proc_m, out_m = run_gate("--baseline", mbp, "--current", mrp, "--json", expect_json=True)
+        self.assertEqual(proc_m.returncode, 1, proc_m.stdout + proc_m.stderr)
+        assert out_m is not None
+        self.assertIn("4096b", out_m["suites"][0]["regressions"][0]["item"])
         bad_tcp = copy.deepcopy(base)
         bad_tcp["group_li"][0]["internal_tcp_connect_cnt"] = 1
         btp = write_json(self.tmp, "wc-bad-tcp-ignore-comp.json", bad_tcp)

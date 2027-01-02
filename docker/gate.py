@@ -680,6 +680,22 @@ def parse_report(
                 }
             )
         saw_embedded = False
+        base_key_counts: dict[tuple[str, str, str, str, str, Any], int] = {}
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            grp = str(group.get("group", "?"))
+            if ignore_competitor_regression and grp == "external_tcp_competitor":
+                continue
+            k = (
+                grp,
+                str(group.get("competitor_name", "none")),
+                str(group.get("topology_tier", "?")),
+                str(group.get("persistence_tier", "?")),
+                str(group.get("workload", "?")),
+                group.get("concurrency", "?"),
+            )
+            base_key_counts[k] = base_key_counts.get(k, 0) + 1
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -691,7 +707,12 @@ def parse_report(
             pers = str(group.get("persistence_tier", "?"))
             wl = str(group.get("workload", "?"))
             conc = group.get("concurrency", "?")
-            item_key = f"{grp}-{comp}-{topo}-{pers}-{wl}-c{conc}"
+            base_tuple = (grp, comp, topo, pers, wl, conc)
+            payload_bytes = group.get("payload_bytes")
+            if base_key_counts.get(base_tuple, 0) > 1 and payload_bytes is not None:
+                item_key = f"{grp}-{comp}-{topo}-{pers}-{wl}-{payload_bytes}b-c{conc}"
+            else:
+                item_key = f"{grp}-{comp}-{topo}-{pers}-{wl}-c{conc}"
             items.setdefault(item_key, {})
             add_metric(item_key, "qps", group.get("qps"), "higher", "ops")
             for key in ("p50_us", "p95_us", "p99_us", "p999_us"):

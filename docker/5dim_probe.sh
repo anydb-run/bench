@@ -161,8 +161,8 @@ def collect_proc_group(proc_root, proc_name, target_pid, light=False):
         return {
             "query": {"proc": proc_name, "pid": target_pid}, "found": False, "pid_count": 0,
             "pids": [], "utime_ticks": 0, "stime_ticks": 0, "cpu_ticks": 0,
-            "vm_rss_kb": 0, "vm_size_kb": 0, "vm_hwm_kb": None,
-            "io": None if light else zero_io, "per_pid": {},
+            "vm_rss_kb": None, "vm_size_kb": None, "vm_hwm_kb": None,
+            "io": None, "per_pid": {},
         }
     tot_u, tot_s, tot_rss, tot_vs, tot_hwm, has_hwm = 0, 0, 0, 0, 0, False
     io_tot, io_avail, per_pid = dict(zero_io), False, {}
@@ -388,6 +388,8 @@ def calc_cpu_pct(start_snap: dict, end_snap: dict, group_key: str = "process") -
     host_pct = round((d_busy / d_total) * 100.0, 2) if d_total > 0 else 0.0
     sp, ep = start_snap.get(group_key), end_snap.get(group_key)
     if sp is None or ep is None:
+        return host_pct, None
+    if not sp.get("found") and not ep.get("found"):
         return host_pct, None
     if wall_s <= 0:
         return host_pct, 0.0

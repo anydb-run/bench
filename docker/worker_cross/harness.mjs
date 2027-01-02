@@ -146,6 +146,19 @@ export const valkeyKey = (raw) => {
   return s.startsWith('wc:') ? s : `wc:${s}`;
 };
 
+export function isS3NotFoundError(err) {
+  if (!err || typeof err !== 'object') return false;
+  const code = String(err.code ?? '');
+  const status = err.status ?? err.statusCode;
+  return (
+    status === 404 ||
+    code === 'NoSuchKey' ||
+    code === 'ERR_S3_MISSING_KEY' ||
+    code === 'NotFound' ||
+    (err.name === 'S3Error' && /does not exist|not found/i.test(String(err.message ?? '')))
+  );
+}
+
 const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 
@@ -284,9 +297,15 @@ export function createHarnessHandler({
         if (req.method === 'GET') {
           requireWorkloadClients('s3_small_mid_rw', clients);
           const file = clients.s3Client.file(key);
-          const found = await file.exists();
-          const bytes = found ? (await file.bytes()).byteLength : 0;
-          return json({ ok: true, op: 's3_get', key, found, bytes });
+          try {
+            const data = await file.bytes();
+            return json({ ok: true, op: 's3_get', key, found: true, bytes: data.byteLength });
+          } catch (err) {
+            if (isS3NotFoundError(err)) {
+              return json({ ok: true, op: 's3_get', key, found: false, bytes: 0 });
+            }
+            throw err;
+          }
         }
       }
 

@@ -180,12 +180,26 @@ record_profile_version() {
     return 0
   fi
 
-  local out=''
-  out=$("${base_cmd[@]}" exec -T "$svc" "${ver_cmd[@]}" 2>&1 || true)
-  printf '[version:%s] %s\n' "$profile" "${out:-unknown}"
-  if [ -n "$VERSION_OUT" ]; then
-    mkdir -p "$(dirname "$VERSION_OUT")"
-    printf '[version:%s] %s\n' "$profile" "${out:-unknown}" >> "$VERSION_OUT"
+  local out='' err_file='' rc=0
+  err_file=$(mktemp)
+  if out=$("${base_cmd[@]}" exec -T "$svc" "${ver_cmd[@]}" 2>"$err_file"); then
+    rm -f "$err_file"
+    if [ -z "$out" ]; then
+      echo "ga_competitor_ctl.sh: empty version output for profile '$profile'" >&2
+      return 1
+    fi
+    printf '[version:%s] %s\n' "$profile" "$out"
+    if [ -n "$VERSION_OUT" ]; then
+      mkdir -p "$(dirname "$VERSION_OUT")"
+      printf '[version:%s] %s\n' "$profile" "$out" >> "$VERSION_OUT"
+    fi
+  else
+    rc=$?
+    local err_msg=''
+    err_msg=$(cat "$err_file" 2>/dev/null || true)
+    rm -f "$err_file"
+    echo "ga_competitor_ctl.sh: failed to query version for '$profile' (rc=$rc): ${err_msg:-no stderr}" >&2
+    return "$rc"
   fi
 }
 

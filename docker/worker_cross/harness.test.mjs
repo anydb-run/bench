@@ -59,7 +59,13 @@ function createMockClients({ pg = true, s3 = true, valkey = true } = {}) {
             },
             async bytes() {
               calls.s3Get.push({ key, op: 'bytes' });
-              return s3Store.get(key) ?? new Uint8Array();
+              if (!s3Store.has(key)) {
+                const err = new Error('The specified key does not exist.');
+                err.name = 'S3Error';
+                err.code = 'NoSuchKey';
+                throw err;
+              }
+              return s3Store.get(key);
             },
           };
         },
@@ -149,6 +155,15 @@ describe('worker_cross harness normal 3-backend flow', () => {
     const s3GetRes = await fetch(new Request('http://localhost/s3/obj/k_7', { method: 'GET' }));
     expect(s3GetRes.status).toBe(200);
     expect(await s3GetRes.json()).toEqual({ ok: true, op: 's3_get', key: 'k_7', found: true, bytes: 8 });
+    expect(calls.s3Get).toEqual([{ key: 'k_7', op: 'bytes' }]);
+
+    const s3MissingRes = await fetch(new Request('http://localhost/s3/obj/k_missing', { method: 'GET' }));
+    expect(s3MissingRes.status).toBe(200);
+    expect(await s3MissingRes.json()).toEqual({ ok: true, op: 's3_get', key: 'k_missing', found: false, bytes: 0 });
+    expect(calls.s3Get).toEqual([
+      { key: 'k_7', op: 'bytes' },
+      { key: 'k_missing', op: 'bytes' },
+    ]);
 
     const vkLuaRes = await fetch(
       new Request('http://localhost/valkey/lua', {
@@ -321,6 +336,12 @@ describe('worker_cross harness fail-closed on backend errors', () => {
     const body = await compRes.json();
     expect(body.ok).toBe(false);
     expect(body.error).toContain('s3 write ECONNREFUSED');
+
+    const getErrRes = await fetch(new Request('http://localhost/s3/obj/k_1', { method: 'GET' }));
+    expect(getErrRes.status).toBe(500);
+    const getErrBody = await getErrRes.json();
+    expect(getErrBody.ok).toBe(false);
+    expect(getErrBody.error).toContain('s3 bytes ECONNREFUSED');
   });
 
   test('ensureS3Bucket succeeds on 200/409 and throws on 500', async () => {

@@ -372,6 +372,53 @@ set_proc(180, 50, 140000, 30000, 65000, 10000)
         self.assertIn("[REDACTED_KEY]", raw_out)
         self.assertIn("[REDACTED_EMAIL]", raw_out)
 
+    def test_missing_process_emits_null_metrics_and_found_false(self) -> None:
+        write_proc_stat_host(self.proc_root, user=100, nice=0, system=50, idle=850, cores=2)
+
+        snap_proc = run_probe(
+            "snapshot",
+            "--target", "local",
+            "--proc", "nonexistent_proc",
+            "--proc-root", str(self.proc_root),
+            "--sys-net-root", str(self.sys_net_root),
+        )
+        self.assertEqual(snap_proc.returncode, 0, snap_proc.stderr)
+        snap = json.loads(snap_proc.stdout)
+        self.assertFalse(snap["process"]["found"])
+        self.assertEqual(snap["process"]["pids"], [])
+        self.assertIsNone(snap["process"]["vm_rss_kb"])
+        self.assertIsNone(snap["process"]["vm_size_kb"])
+        self.assertIsNone(snap["process"]["io"])
+
+        out_meas = self.root / "missing_proc_measure.json"
+        meas_proc = run_probe(
+            "measure",
+            "--local",
+            "--host-alias", "pj",
+            "--pid", "999999",
+            "--proc-root", str(self.proc_root),
+            "--sys-net-root", str(self.sys_net_root),
+            "--idle-sec", "0.2",
+            "--settle-sec", "0.2",
+            "--sample-ms", "80",
+            "--out", str(out_meas),
+            "--", "true",
+        )
+        self.assertEqual(meas_proc.returncode, 0, meas_proc.stderr)
+        rep = json.loads(out_meas.read_text(encoding="utf-8"))
+        node = rep["nodes"]["pj"]
+        self.assertIsNone(node["idle"]["proc_cpu_pct"])
+        self.assertIsNone(node["idle"]["vm_rss_kb"])
+        self.assertIsNone(node["load"]["proc_cpu_pct"])
+        self.assertIsNone(node["load"]["peak_proc_cpu_pct"])
+        self.assertIsNone(node["load"]["start_vm_rss_kb"])
+        self.assertIsNone(node["load"]["peak_vm_rss_kb"])
+        self.assertIsNone(node["load"]["end_vm_rss_kb"])
+        self.assertIsNone(node["settle"]["settled_vm_rss_kb"])
+        self.assertIsNone(node["settle"]["post_idle_proc_cpu_pct"])
+        self.assertIsNone(rep["cluster_summary"]["peak_vm_rss_kb_sum"])
+        self.assertIsNone(rep["cluster_summary"]["avg_load_proc_cpu_pct"])
+
 
 if __name__ == "__main__":
     unittest.main()

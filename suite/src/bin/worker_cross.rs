@@ -18,18 +18,21 @@ use std::{
   io::{self, BufWriter, Write},
   path::Path,
   process::ExitCode,
+  slice::from_ref,
   time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anydb_bench::{env_check::EnvInfo, proc_util, report::float_value, work_dir::WorkDir};
 use cli::{CliCfg, GroupKind, TargetSpec, USAGE, WorkloadKind, err_s, parse_cli, parse_http_url};
 use hio::{Runtime, RuntimeBuilder};
-use http::{HttpRunOut, build_default_deploy_json, div_f, post_json, run_http_case, seed_target};
+use http::{
+  HttpRunOut, build_default_deploy_json, div_f, post_json, run_http_case, seed_s3_keys, seed_target,
+};
 use ihash::{HashMap, HashMapExt};
 use sonic_rs::{Array, Object, Value, to_string_pretty};
 use trace::{
-  TraceMetrics, check_exclusive_window, detect_target_pid, read_pid_cpu_ticks, read_pid_rss_byte,
-  start_trace, stop_trace,
+  TraceMetrics, check_exclusive_window, clk_tck, detect_target_pid, read_pid_cpu_ticks,
+  read_pid_rss_byte, start_trace, stop_trace,
 };
 
 struct GroupRow {
@@ -39,6 +42,7 @@ struct GroupRow {
   persistence_params: &'static str,
   tracked_pid: Option<u32>,
   workload: WorkloadKind,
+  payload_bytes: usize,
   concurrency: usize,
   out: HttpRunOut,
   cpu_pct: Option<f64>,
@@ -49,6 +53,7 @@ struct GroupRow {
 struct DecompRow {
   kind: &'static str,
   workload: WorkloadKind,
+  payload_bytes: usize,
   concurrency: usize,
   lhs_group: &'static str,
   rhs_group: &'static str,
@@ -79,56 +84,81 @@ fn run_one_target(
   target: &TargetSpec,
   work_dir: &WorkDir,
 ) -> Result<Vec<GroupRow>, String> {
+  let target_workloads = target.effective_workloads(&cfg.workload_li);
+  if target_workloads.is_empty() {
+    proc_util::progress(
+      Some("worker_cross"),
+      &format!(
+        "skipping {} ({}): no matching workloads in {}",
+        target.competitor_name,
+        target.group.name(),
+        cfg.workload_mix
+      ),
+    );
+    return Ok(Vec::new());
+  }
   rt.block_on(Box::pin(seed_target(
     &target.endpoint,
     cfg.payload_bytes,
-    &cfg.workload_li,
+    &target_workloads,
   )))?;
   let mut rows = Vec::new();
   let track_pid = target
     .pid
     .or_else(|| detect_target_pid(target.endpoint.port, &target.competitor_name));
-  for &workload in &cfg.workload_li {
-    for &conc in &cfg.concurrency_li {
-      let handle = match (cfg.trace_syscall, track_pid) {
-        (true, Some(pid)) => Some(start_trace(rt, pid, work_dir)),
-        (true, None) => None,
-        (false, _) => None,
-      };
-      let cpu_before = track_pid.and_then(read_pid_cpu_ticks);
-      let t0 = Instant::now();
-      let http_res = run_http_case(target, cfg, workload, conc);
-      let wall_s = t0.elapsed().as_secs_f64();
-      let cpu_after = track_pid.and_then(read_pid_cpu_ticks);
-      let rss = track_pid.and_then(read_pid_rss_byte);
-      let trace_res = match (cfg.trace_syscall, handle) {
-        (true, Some(h)) => {
-          let reqs = http_res.as_ref().map_or(0, |r| r.req_cnt);
-          rt.block_on(Box::pin(stop_trace(rt, h, reqs)))
-        }
-        (true, None) => TraceMetrics::unavailable("target pid not provided or detected"),
-        (false, _) => TraceMetrics::disabled(),
-      };
-      let out = http_res?;
-      let cpu_pct = match (cpu_before, cpu_after) {
-        (Some(b), Some(a)) if wall_s > 0.05 => {
-          Some((a.saturating_sub(b) as f64 / 100.0) / wall_s * 100.0)
-        }
-        _ => None,
-      };
-      rows.push(GroupRow {
-        group: target.group,
-        competitor_name: target.competitor_name.clone(),
-        persistence_tier: target.persistence_tier,
-        persistence_params: target.persistence_params,
-        tracked_pid: track_pid,
-        workload,
-        concurrency: conc,
-        out,
-        cpu_pct,
-        peak_rss_byte: rss,
-        trace: trace_res,
-      });
+  let clk_hz = clk_tck();
+  for &workload in &target_workloads {
+    let sizes: &[usize] = if workload == WorkloadKind::S3SmallMidRw {
+      &cfg.s3_size_li
+    } else {
+      from_ref(&cfg.payload_bytes)
+    };
+    for (size_idx, &payload_bytes) in sizes.iter().enumerate() {
+      if workload == WorkloadKind::S3SmallMidRw && size_idx > 0 {
+        rt.block_on(Box::pin(seed_s3_keys(&target.endpoint, payload_bytes)))?;
+      }
+      for &conc in &cfg.concurrency_li {
+        let handle = match (cfg.trace_syscall, track_pid) {
+          (true, Some(pid)) => Some(start_trace(rt, pid, work_dir)),
+          (true, None) => None,
+          (false, _) => None,
+        };
+        let cpu_before = track_pid.and_then(read_pid_cpu_ticks);
+        let t0 = Instant::now();
+        let http_res = run_http_case(target, cfg, workload, payload_bytes, conc);
+        let wall_s = t0.elapsed().as_secs_f64();
+        let cpu_after = track_pid.and_then(read_pid_cpu_ticks);
+        let rss = track_pid.and_then(read_pid_rss_byte);
+        let trace_res = match (cfg.trace_syscall, handle) {
+          (true, Some(h)) => {
+            let reqs = http_res.as_ref().map_or(0, |r| r.req_cnt);
+            rt.block_on(Box::pin(stop_trace(rt, h, reqs)))
+          }
+          (true, None) => TraceMetrics::unavailable("target pid not provided or detected"),
+          (false, _) => TraceMetrics::disabled(),
+        };
+        let out = http_res?;
+        let cpu_pct = match (cpu_before, cpu_after, clk_hz) {
+          (Some(b), Some(a), Some(hz)) if wall_s > 0.05 && hz > 0.0 => {
+            Some((a.saturating_sub(b) as f64 / hz) / wall_s * 100.0)
+          }
+          _ => None,
+        };
+        rows.push(GroupRow {
+          group: target.group,
+          competitor_name: target.competitor_name.clone(),
+          persistence_tier: target.persistence_tier,
+          persistence_params: target.persistence_params,
+          tracked_pid: track_pid,
+          workload,
+          payload_bytes,
+          concurrency: conc,
+          out,
+          cpu_pct,
+          peak_rss_byte: rss,
+          trace: trace_res,
+        });
+      }
     }
   }
   Ok(rows)
@@ -137,89 +167,106 @@ fn run_one_target(
 fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
   let mut out = Vec::new();
   for &workload in &cfg.workload_li {
-    for &conc in &cfg.concurrency_li {
-      let a = rows.iter().find(|r| {
-        r.group == GroupKind::EmbeddedWorker && r.workload == workload && r.concurrency == conc
-      });
-      let b = rows.iter().find(|r| {
-        r.group == GroupKind::ExternalTcpAnydb && r.workload == workload && r.concurrency == conc
-      });
-      if let (Some(ar), Some(br)) = (a, b) {
-        let sys_saved = match (ar.trace.syscall_per_req, br.trace.syscall_per_req) {
-          (Some(sa), Some(sb)) => Some(sb - sa),
-          _ => None,
-        };
-        let ctx_saved = match (ar.trace.ctx_switch_per_req, br.trace.ctx_switch_per_req) {
-          (Some(ca), Some(cb)) => Some(cb - ca),
-          _ => None,
-        };
-        out.push(DecompRow {
-          kind: "a_vs_b",
-          workload,
-          concurrency: conc,
-          lhs_group: ar.group.name(),
-          rhs_group: br.group.name(),
-          lhs_persistence_tier: ar.persistence_tier,
-          rhs_persistence_tier: br.persistence_tier,
-          competitor_name: br.competitor_name.clone(),
-          qps_ratio: div_f(ar.out.qps, br.out.qps),
-          p50_diff_us: ar.out.p50_us - br.out.p50_us,
-          p99_diff_us: ar.out.p99_us - br.out.p99_us,
-          p50_ratio: div_f(ar.out.p50_us, br.out.p50_us),
-          p99_ratio: div_f(ar.out.p99_us, br.out.p99_us),
-          syscall_saved_per_req: sys_saved,
-          ctx_switch_saved_per_req: ctx_saved,
-          cpu_saved_pct: None,
+    let sizes: &[usize] = if workload == WorkloadKind::S3SmallMidRw {
+      &cfg.s3_size_li
+    } else {
+      from_ref(&cfg.payload_bytes)
+    };
+    for &payload_bytes in sizes {
+      for &conc in &cfg.concurrency_li {
+        let a = rows.iter().find(|r| {
+          r.group == GroupKind::EmbeddedWorker
+            && r.workload == workload
+            && r.payload_bytes == payload_bytes
+            && r.concurrency == conc
         });
-      }
-      for cr in rows.iter().filter(|r| {
-        r.group == GroupKind::ExternalTcpCompetitor
-          && r.workload == workload
-          && r.concurrency == conc
-      }) {
-        if let Some(br) = b {
-          out.push(DecompRow {
-            kind: "b_vs_c",
-            workload,
-            concurrency: conc,
-            lhs_group: br.group.name(),
-            rhs_group: cr.group.name(),
-            lhs_persistence_tier: br.persistence_tier,
-            rhs_persistence_tier: cr.persistence_tier,
-            competitor_name: cr.competitor_name.clone(),
-            qps_ratio: div_f(br.out.qps, cr.out.qps),
-            p50_diff_us: br.out.p50_us - cr.out.p50_us,
-            p99_diff_us: br.out.p99_us - cr.out.p99_us,
-            p50_ratio: div_f(br.out.p50_us, cr.out.p50_us),
-            p99_ratio: div_f(br.out.p99_us, cr.out.p99_us),
-            syscall_saved_per_req: None,
-            ctx_switch_saved_per_req: None,
-            cpu_saved_pct: None,
-          });
-        }
-        if let Some(ar) = a {
-          let cpu_saved = match (ar.cpu_pct, cr.cpu_pct) {
-            (Some(ca), Some(cc)) if cc > 0.0 => Some((cc - ca) / cc * 100.0),
+        let b = rows.iter().find(|r| {
+          r.group == GroupKind::ExternalTcpAnydb
+            && r.workload == workload
+            && r.payload_bytes == payload_bytes
+            && r.concurrency == conc
+        });
+        if let (Some(ar), Some(br)) = (a, b) {
+          let sys_saved = match (ar.trace.syscall_per_req, br.trace.syscall_per_req) {
+            (Some(sa), Some(sb)) => Some(sb - sa),
+            _ => None,
+          };
+          let ctx_saved = match (ar.trace.ctx_switch_per_req, br.trace.ctx_switch_per_req) {
+            (Some(ca), Some(cb)) => Some(cb - ca),
             _ => None,
           };
           out.push(DecompRow {
-            kind: "a_vs_c",
+            kind: "a_vs_b",
             workload,
+            payload_bytes,
             concurrency: conc,
             lhs_group: ar.group.name(),
-            rhs_group: cr.group.name(),
+            rhs_group: br.group.name(),
             lhs_persistence_tier: ar.persistence_tier,
-            rhs_persistence_tier: cr.persistence_tier,
-            competitor_name: cr.competitor_name.clone(),
-            qps_ratio: div_f(ar.out.qps, cr.out.qps),
-            p50_diff_us: ar.out.p50_us - cr.out.p50_us,
-            p99_diff_us: ar.out.p99_us - cr.out.p99_us,
-            p50_ratio: div_f(ar.out.p50_us, cr.out.p50_us),
-            p99_ratio: div_f(ar.out.p99_us, cr.out.p99_us),
-            syscall_saved_per_req: None,
-            ctx_switch_saved_per_req: None,
-            cpu_saved_pct: cpu_saved,
+            rhs_persistence_tier: br.persistence_tier,
+            competitor_name: br.competitor_name.clone(),
+            qps_ratio: div_f(ar.out.qps, br.out.qps),
+            p50_diff_us: ar.out.p50_us - br.out.p50_us,
+            p99_diff_us: ar.out.p99_us - br.out.p99_us,
+            p50_ratio: div_f(ar.out.p50_us, br.out.p50_us),
+            p99_ratio: div_f(ar.out.p99_us, br.out.p99_us),
+            syscall_saved_per_req: sys_saved,
+            ctx_switch_saved_per_req: ctx_saved,
+            cpu_saved_pct: None,
           });
+        }
+        for cr in rows.iter().filter(|r| {
+          r.group == GroupKind::ExternalTcpCompetitor
+            && r.workload == workload
+            && r.payload_bytes == payload_bytes
+            && r.concurrency == conc
+        }) {
+          if let Some(br) = b {
+            out.push(DecompRow {
+              kind: "b_vs_c",
+              workload,
+              payload_bytes,
+              concurrency: conc,
+              lhs_group: br.group.name(),
+              rhs_group: cr.group.name(),
+              lhs_persistence_tier: br.persistence_tier,
+              rhs_persistence_tier: cr.persistence_tier,
+              competitor_name: cr.competitor_name.clone(),
+              qps_ratio: div_f(br.out.qps, cr.out.qps),
+              p50_diff_us: br.out.p50_us - cr.out.p50_us,
+              p99_diff_us: br.out.p99_us - cr.out.p99_us,
+              p50_ratio: div_f(br.out.p50_us, cr.out.p50_us),
+              p99_ratio: div_f(br.out.p99_us, cr.out.p99_us),
+              syscall_saved_per_req: None,
+              ctx_switch_saved_per_req: None,
+              cpu_saved_pct: None,
+            });
+          }
+          if let Some(ar) = a {
+            let cpu_saved = match (ar.cpu_pct, cr.cpu_pct) {
+              (Some(ca), Some(cc)) if cc > 0.0 => Some((cc - ca) / cc * 100.0),
+              _ => None,
+            };
+            out.push(DecompRow {
+              kind: "a_vs_c",
+              workload,
+              payload_bytes,
+              concurrency: conc,
+              lhs_group: ar.group.name(),
+              rhs_group: cr.group.name(),
+              lhs_persistence_tier: ar.persistence_tier,
+              rhs_persistence_tier: cr.persistence_tier,
+              competitor_name: cr.competitor_name.clone(),
+              qps_ratio: div_f(ar.out.qps, cr.out.qps),
+              p50_diff_us: ar.out.p50_us - cr.out.p50_us,
+              p99_diff_us: ar.out.p99_us - cr.out.p99_us,
+              p50_ratio: div_f(ar.out.p50_us, cr.out.p50_us),
+              p99_ratio: div_f(ar.out.p99_us, cr.out.p99_us),
+              syscall_saved_per_req: None,
+              ctx_switch_saved_per_req: None,
+              cpu_saved_pct: cpu_saved,
+            });
+          }
         }
       }
     }
@@ -227,7 +274,7 @@ fn build_decomposition(cfg: &CliCfg, rows: &[GroupRow]) -> Vec<DecompRow> {
   out
 }
 
-type DigestKey = (u8, usize, u64);
+type DigestKey = (u8, usize, usize, u64);
 type DigestVal = (u16, [u8; 32]);
 
 fn check_consistency(rows: &[GroupRow]) -> (bool, u64, String) {
@@ -249,7 +296,7 @@ fn check_consistency(rows: &[GroupRow]) -> (bool, u64, String) {
   let mut first_mismatch = None;
   for r in rows {
     for &(seed, status, digest) in &r.out.digest_li {
-      let key = (r.workload.id(), r.concurrency, seed);
+      let key = (r.workload.id(), r.payload_bytes, r.concurrency, seed);
       if let Some(&(exp_status, exp_dig)) = ref_map.get(&key) {
         checked += 1;
         if status != exp_status || digest != exp_dig {
@@ -294,7 +341,17 @@ fn eval_checks(
   serial_detail: &str,
   env_info: &EnvInfo,
 ) -> EvalMeta {
-  let expected = cfg.target_li.len() * cfg.workload_li.len() * cfg.concurrency_li.len();
+  let mut expected = 0_usize;
+  for target in &cfg.target_li {
+    for w in target.effective_workloads(&cfg.workload_li) {
+      let size_cnt = if w == WorkloadKind::S3SmallMidRw {
+        cfg.s3_size_li.len()
+      } else {
+        1
+      };
+      expected += size_cnt * cfg.concurrency_li.len();
+    }
+  }
   let serial_clean = serial_ok && env_info.high_cpu_proc_li.is_empty();
   let serial_msg = if env_info.high_cpu_proc_li.is_empty() {
     serial_detail.to_owned()
@@ -383,6 +440,14 @@ fn render_json(
   params.insert("trace_syscall", cfg.trace_syscall);
   params.insert("tenant_id", cfg.tenant_id);
   params.insert("module", cfg.module_name.as_str());
+  params.insert("payload_bytes", cfg.payload_bytes as u64);
+  if cfg.s3_size_li.len() > 1 {
+    let mut s3_arr = Array::new();
+    for &sz in &cfg.s3_size_li {
+      s3_arr.push(sz as u64);
+    }
+    params.insert("s3_payload_bytes", s3_arr);
+  }
   root.insert("params", params);
 
   let mut chk_arr = Array::new();
@@ -405,6 +470,9 @@ fn render_json(
     o.insert("persistence_params", r.persistence_params);
     o.insert("tracked_pid", opt_u64(r.tracked_pid.map(u64::from)));
     o.insert("workload", r.workload.name());
+    if r.workload == WorkloadKind::S3SmallMidRw {
+      o.insert("payload_bytes", r.payload_bytes as u64);
+    }
     o.insert("concurrency", r.concurrency as u64);
     o.insert("req_cnt", r.out.req_cnt as u64);
     o.insert("elapsed_s", float_value(r.out.elapsed_s));
@@ -436,6 +504,9 @@ fn render_json(
     let mut o = Object::new();
     o.insert("kind", d.kind);
     o.insert("workload", d.workload.name());
+    if d.workload == WorkloadKind::S3SmallMidRw {
+      o.insert("payload_bytes", d.payload_bytes as u64);
+    }
     o.insert("concurrency", d.concurrency as u64);
     o.insert("topology_tier", cfg.topology_tier);
     o.insert("persistence_tier", cfg.persistence_tier);
@@ -487,12 +558,17 @@ fn render_markdown(
       .trace
       .internal_tcp_connect_cnt
       .map_or_else(|| String::from("n/a"), |v| v.to_string());
+    let wl = if cfg.s3_size_li.len() > 1 && r.workload == WorkloadKind::S3SmallMidRw {
+      format!("{}({}B)", r.workload.name(), r.payload_bytes)
+    } else {
+      r.workload.name().to_owned()
+    };
     let _ = writeln!(
       out,
       "| {} | {} | {} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {} | {} |",
       r.group.name(),
       r.competitor_name,
-      r.workload.name(),
+      wl,
       r.concurrency,
       r.out.qps,
       r.out.p50_us,
@@ -509,16 +585,15 @@ fn render_markdown(
       "\n## Three-way decomposition\n\n| kind | competitor | workload | conc | qps_ratio | p50_ratio | p99_ratio |\n|---|---|---|---:|---:|---:|---:|"
     );
     for d in decomps {
+      let wl = if cfg.s3_size_li.len() > 1 && d.workload == WorkloadKind::S3SmallMidRw {
+        format!("{}({}B)", d.workload.name(), d.payload_bytes)
+      } else {
+        d.workload.name().to_owned()
+      };
       let _ = writeln!(
         out,
         "| {} | {} | {} | {} | {:.3}x | {:.3}x | {:.3}x |",
-        d.kind,
-        d.competitor_name,
-        d.workload.name(),
-        d.concurrency,
-        d.qps_ratio,
-        d.p50_ratio,
-        d.p99_ratio
+        d.kind, d.competitor_name, wl, d.concurrency, d.qps_ratio, d.p50_ratio, d.p99_ratio
       );
     }
   }

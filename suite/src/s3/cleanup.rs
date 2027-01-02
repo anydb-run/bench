@@ -1,18 +1,38 @@
 //! Bucket cleanup and key inventory verification after an S3 benchmark run.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use hio::spawn_local;
 
 use crate::{
   error::{Error, Result},
   s3::{
-    client::is_success,
+    client::{S3Client, is_success},
     config::S3BenchConfig,
     report::CleanupInventory,
-    run::{client_of, join_err, list_all_keys, seed_worker_cnt},
+    run::{KeyList, client_of, collect_listed_pages, join_err, seed_worker_cnt},
   },
 };
+
+/// Follows `ListObjectsV2` continuation tokens for one client bucket.
+pub(super) async fn list_all_keys(
+  client: &mut S3Client,
+  expected_obj_cnt: usize,
+) -> Result<KeyList> {
+  let shared = Rc::new(RefCell::new(Some(client)));
+  collect_listed_pages(expected_obj_cnt, move |token| {
+    let shared = Rc::clone(&shared);
+    async move {
+      let Some(client) = shared.borrow_mut().take() else {
+        return Err(Error::Wire(String::from("s3 list client unavailable")));
+      };
+      let result = client.list_objects_v2(token.as_deref()).await;
+      let _ = shared.borrow_mut().replace(client);
+      result
+    }
+  })
+  .await
+}
 
 /// Releases only the isolated bucket of this run and verifies the inventory.
 ///

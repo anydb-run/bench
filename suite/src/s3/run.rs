@@ -8,7 +8,6 @@
 //! resources it created.
 
 use std::{
-  cell::RefCell,
   future::Future,
   io, process,
   rc::Rc,
@@ -37,8 +36,8 @@ use crate::{
       rss_byte_per_obj, snapshot,
     },
     tier_amp::{
-      PayloadPattern, PlacementTier, S3RunOpt, ServerWriteAmpDelta, TierAmpSample,
-      fetch_server_metrics, run_pattern_contrast,
+      PayloadPattern, PlacementTier, S3RunOpt, ServerMetricsSnapshot, ServerWriteAmpDelta,
+      TierAmpSample, fetch_server_metrics, run_pattern_contrast,
     },
   },
 };
@@ -131,26 +130,52 @@ pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3Be
       created.status
     )));
   }
+  let res = run_bucket_phases(config, opt, &bucket, run_before.as_ref()).await;
+  if !config.cleanup {
+    return res.map(|mut report| {
+      report.cleanup = retained_inventory(&bucket, report.seeded_obj_cnt);
+      report
+    });
+  }
+  match res {
+    Ok(mut report) => {
+      report.cleanup = cleanup_bucket(config, &bucket, report.seeded_obj_cnt).await;
+      Ok(report)
+    }
+    Err(err) => {
+      let _ = cleanup_bucket(config, &bucket, 0).await;
+      Err(err)
+    }
+  }
+}
+
+/// Executes seeding, RYOW verification, matrix rounds, and audits inside an isolated bucket.
+async fn run_bucket_phases(
+  config: &S3BenchConfig,
+  opt: &S3RunOpt,
+  bucket: &str,
+  run_before: Option<&ServerMetricsSnapshot>,
+) -> Result<S3BenchReport> {
   let before_seed = snapshot();
-  let (mut seeded_obj_cnt, mut total_writes) = seed_objects(config, &bucket).await?;
+  let (mut seeded_obj_cnt, mut total_writes) = seed_objects(config, bucket).await?;
   let after_seed = snapshot();
   let seed_rss_delta_byte = checked_rss_delta(&before_seed, &after_seed);
   let rss_byte_per_obj = rss_byte_per_obj(seed_rss_delta_byte, seeded_obj_cnt);
-  let (ryow_passed, ryow_checked_cnt, ryow_detail) = ryow_check(config, &bucket).await?;
+  let (ryow_passed, ryow_checked_cnt, ryow_detail) = ryow_check(config, bucket).await?;
   let (group_li, mut tier_amp_li, matrix_writes) =
-    measure_matrix_with_opt(config, &bucket, opt).await?;
+    measure_matrix_with_opt(config, bucket, opt).await?;
   total_writes.add(matrix_writes);
   if opt.compare_64k_patterns
     && let Some(idx) = config.size_pos(PATTERN_CONTRAST_BYTE)
   {
     let (extra_seeded, extra_tier_li, contrast_writes) =
-      run_pattern_contrast(config, &bucket, opt, idx).await?;
+      run_pattern_contrast(config, bucket, opt, idx).await?;
     seeded_obj_cnt += extra_seeded;
     total_writes.add(contrast_writes);
     tier_amp_li.extend(extra_tier_li);
   }
   let server_write_amp = match (opt.admin_port, run_before) {
-    (Some(port), Some(ref pre)) => {
+    (Some(port), Some(pre)) => {
       let post = fetch_server_metrics(&config.host, port).await?;
       Some(ServerWriteAmpDelta::from_samples(
         pre,
@@ -162,17 +187,12 @@ pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3Be
     _ => None,
   };
   let cancel = if config.cancel {
-    cancel_audit(config, &bucket).await?
+    cancel_audit(config, bucket).await?
   } else {
     CancelAudit::skipped()
   };
-  let ablation = memory_ablation(config, &bucket).await?;
-  let cleanup = if config.cleanup {
-    cleanup_bucket(config, &bucket, seeded_obj_cnt).await
-  } else {
-    retained_inventory(&bucket, seeded_obj_cnt)
-  };
-  let mut report = S3BenchReport::new(config, &bucket, seeded_obj_cnt);
+  let ablation = memory_ablation(config, bucket).await?;
+  let mut report = S3BenchReport::new(config, bucket, seeded_obj_cnt);
   report.ryow_passed = ryow_passed;
   report.ryow_checked_cnt = ryow_checked_cnt;
   report.ryow_detail = ryow_detail;
@@ -183,7 +203,6 @@ pub async fn run_with_opt(config: &S3BenchConfig, opt: &S3RunOpt) -> Result<S3Be
   report.server_write_amp = server_write_amp;
   report.ablation = ablation;
   report.cancel = cancel;
-  report.cleanup = cleanup;
   Ok(report)
 }
 
@@ -753,26 +772,6 @@ where
     }
     token = Some(next_token);
   }
-}
-
-/// Follows `ListObjectsV2` continuation tokens for one client bucket.
-pub(super) async fn list_all_keys(
-  client: &mut S3Client,
-  expected_obj_cnt: usize,
-) -> Result<KeyList> {
-  let shared = Rc::new(RefCell::new(Some(client)));
-  collect_listed_pages(expected_obj_cnt, move |token| {
-    let shared = Rc::clone(&shared);
-    async move {
-      let Some(client) = shared.borrow_mut().take() else {
-        return Err(Error::Wire(String::from("s3 list client unavailable")));
-      };
-      let result = client.list_objects_v2(token.as_deref()).await;
-      let _ = shared.borrow_mut().replace(client);
-      result
-    }
-  })
-  .await
 }
 
 /// Checked RSS difference of two snapshots, absent when either sample is missing.

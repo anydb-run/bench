@@ -60,16 +60,60 @@ cmd_up() {
   esac
 }
 
+local_host_name() {
+  local raw=''
+  if [ -n "${ANYDB_LOCAL_HOST:-}" ]; then
+    raw=$ANYDB_LOCAL_HOST
+  else
+    raw=$(hostname -s 2>/dev/null || uname -n 2>/dev/null || printf 'unknown')
+  fi
+  raw=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')
+  case "$raw" in
+    c-us-01|c1) printf 'c1\n' ;;
+    *) printf '%s\n' "$raw" ;;
+  esac
+}
+
+run_bench_bin() {
+  local bin_name=$1
+  local profile=$2
+  shift 2
+
+  local override_var=''
+  case "$bin_name" in
+    ycsb) override_var=${BENCH_YCSB_BIN:-} ;;
+    analytic) override_var=${BENCH_ANALYTIC_BIN:-} ;;
+  esac
+  if [ -z "$override_var" ] && [ -n "${BENCH_BIN_DIR:-}" ]; then
+    override_var="${BENCH_BIN_DIR%/}/${bin_name}"
+  fi
+
+  if [ -n "$override_var" ]; then
+    if [ ! -x "$override_var" ]; then
+      echo "bench.sh: prebuilt binary not executable: $override_var" >&2
+      return 1
+    fi
+    exec "$override_var" "$@"
+  fi
+
+  if [ "$(local_host_name)" = c1 ]; then
+    echo "bench.sh: refusing to invoke cargo build/run locally on c1; build on pj and set BENCH_BIN_DIR or BENCH_YCSB_BIN/BENCH_ANALYTIC_BIN" >&2
+    return 1
+  fi
+
+  exec cargo run --profile "$profile" -p anydb_bench --bin "$bin_name" -- "$@"
+}
+
 cmd_bench_oltp() {
-  local profile=${BENCH_CARGO_PROFILE:-release}
+  local profile=${BENCH_CARGO_PROFILE:-bench}
   check_host_interference
   cd "$BENCH_DIR"
   echo "bench.sh: running ycsb (cargo profile=$profile, host=$ANYDB_HOST_OS/$ANYDB_NATIVE_ARCH, target=$ANYDB_RUST_TARGET)"
-  exec cargo run --profile "$profile" -p anydb_bench --bin ycsb -- "$@"
+  run_bench_bin ycsb "$profile" "$@"
 }
 
 cmd_bench_olap() {
-  local profile=${BENCH_CARGO_PROFILE:-release}
+  local profile=${BENCH_CARGO_PROFILE:-bench}
   local allow_fresh=0
   local forward_args=()
   local arg
@@ -95,7 +139,7 @@ cmd_bench_olap() {
   fi
 
   echo "bench.sh: running analytic (cargo profile=$profile, reuse_keep_defaults=$((1 - allow_fresh)), host=$ANYDB_HOST_OS/$ANYDB_NATIVE_ARCH)"
-  exec cargo run --profile "$profile" -p anydb_bench --bin analytic -- "${safe_defaults[@]}" "${forward_args[@]}"
+  run_bench_bin analytic "$profile" "${safe_defaults[@]}" "${forward_args[@]}"
 }
 
 cmd_score() {

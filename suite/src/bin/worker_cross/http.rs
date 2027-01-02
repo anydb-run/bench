@@ -393,6 +393,18 @@ pub(super) async fn seed_target(
   Ok(())
 }
 
+/// Re-seeds S3 sample keys `0..SAMPLE_CHECK_LIMIT` with `payload_bytes`.
+pub(super) async fn seed_s3_keys(ep: &HttpEndpoint, payload_bytes: usize) -> Res<()> {
+  let mut conn = HttpConn::open(ep).await?;
+  let s3_buf = "a".repeat(payload_bytes);
+  for id in 0..SAMPLE_CHECK_LIMIT as u64 {
+    let suffix = format!("/s3/obj/k_{id}");
+    conn = send_seed_req(conn, ep, "PUT", &suffix, s3_buf.as_bytes()).await?;
+  }
+  let _ = conn.stream.close().await;
+  Ok(())
+}
+
 fn encode_workload_req(
   tx: &mut Vec<u8>,
   ep: &HttpEndpoint,
@@ -455,12 +467,13 @@ async fn http_worker(
   ep: Rc<HttpEndpoint>,
   cfg: Rc<CliCfg>,
   workload: WorkloadKind,
+  payload_bytes: usize,
   concurrency: usize,
   wid: usize,
 ) -> Res<WorkerOut> {
   let mut conn = HttpConn::open(&ep).await?;
   let mut rng = RNG_SEED ^ ((wid as u64 + 1).wrapping_mul(RNG_SEED));
-  let s3_buf = "a".repeat(cfg.payload_bytes);
+  let s3_buf = "a".repeat(payload_bytes);
   let (mut errs, mut hist) = (Errs::default(), Hist::new().map_err(err_s)?);
   let mut digest_li = Vec::new();
   let warm = usize::from(cfg.warmup > 0) * share(cfg.warmup, concurrency, wid).max(1);
@@ -520,11 +533,12 @@ async fn http_worker(
   Ok((done, start, end, hist, errs, digest_li))
 }
 
-/// Runs the concurrent HTTP load for one `(target, workload, concurrency)` case.
+/// Runs the concurrent HTTP load for one `(target, workload, payload_bytes, concurrency)` case.
 pub(super) fn run_http_case(
   target: &TargetSpec,
   cfg: &CliCfg,
   workload: WorkloadKind,
+  payload_bytes: usize,
   concurrency: usize,
 ) -> Res<HttpRunOut> {
   let avail = available_parallelism().map(usize::from).unwrap_or(1);
@@ -543,6 +557,7 @@ pub(super) fn run_http_case(
               Rc::clone(&ep_rc),
               Rc::clone(&cfg_rc),
               workload,
+              payload_bytes,
               concurrency,
               wid,
             )));

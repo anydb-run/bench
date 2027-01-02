@@ -53,7 +53,8 @@ Options:
       --requests <n>             Measured requests per group
       --warmup <n>               Warm-up requests per group
       --concurrency <csv>        Concurrency levels (default 8,32,64)
-      --payload-bytes <n>        S3 object payload size in bytes (default 4096)
+      --payload-bytes <csv>      S3 object payload size(s) in bytes (default 4096, e.g. 4096,65536)
+      --s3-medium-bytes <n>      Optional medium S3 payload size in bytes (e.g. 65536)
       --build-profile <name>     Build profile metadata (perf, release, debug)
 ";
 
@@ -134,6 +135,31 @@ pub(super) struct TargetSpec {
   pub(super) pid: Option<u32>,
   pub(super) persistence_tier: &'static str,
   pub(super) persistence_params: &'static str,
+  pub(super) supported_workloads: &'static [WorkloadKind],
+}
+
+impl TargetSpec {
+  /// Returns the subset of `requested` workloads supported by this target.
+  pub(super) fn effective_workloads(&self, requested: &[WorkloadKind]) -> Vec<WorkloadKind> {
+    requested
+      .iter()
+      .copied()
+      .filter(|w| self.supported_workloads.contains(w))
+      .collect()
+  }
+}
+
+/// Maps well-known single-protocol competitor names to their supported workload(s).
+fn supported_for_competitor(name: &str) -> &'static [WorkloadKind] {
+  const PG_ONLY: &[WorkloadKind] = &[WorkloadKind::PgPointRw];
+  const S3_ONLY: &[WorkloadKind] = &[WorkloadKind::S3SmallMidRw];
+  const VALKEY_ONLY: &[WorkloadKind] = &[WorkloadKind::ValkeyKvLua];
+  match name {
+    "pg_ref" | "tidb" => PG_ONLY,
+    "rustfs" => S3_ONLY,
+    "valkey" | "redis" => VALKEY_ONLY,
+    _ => &WorkloadKind::ALL,
+  }
 }
 
 /// Validated CLI configuration.
@@ -153,6 +179,7 @@ pub(super) struct CliCfg {
   pub(super) warmup: usize,
   pub(super) concurrency_li: Vec<usize>,
   pub(super) payload_bytes: usize,
+  pub(super) s3_size_li: Vec<usize>,
   pub(super) deploy_url: Option<String>,
   pub(super) admin_token: Option<String>,
   pub(super) bundle_json: Option<String>,
@@ -280,7 +307,8 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let (mut anydb_pid, mut b_pid, mut c_pid) = (None, None, None);
   let (mut persistence_tier, mut c_persistence_tier, mut topology_tier) =
     ("strong_always", None, "single_node_wal");
-  let (mut requests, mut warmup, mut payload_bytes) = (None, None, 4096_usize);
+  let (mut requests, mut warmup) = (None, None);
+  let (mut s3_size_li, mut s3_medium_bytes): (Option<Vec<usize>>, Option<usize>) = (None, None);
   let (mut concurrency_li, mut workload_li) = (None, None);
 
   while let Some(arg) = args.next() {
@@ -376,7 +404,8 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       }
       "--requests" => requests = Some(num(val()?)?),
       "--warmup" => warmup = Some(num(val()?)?),
-      "--payload-bytes" => payload_bytes = num(val()?)?,
+      "--payload-bytes" => s3_size_li = Some(parse_csv_usize(&val()?, &arg)?),
+      "--s3-medium-bytes" => s3_medium_bytes = Some(num(val()?)?),
       "--concurrency" => concurrency_li = Some(parse_csv_usize(&val()?, &arg)?),
       "--workloads" => {
         workload_li = Some(
@@ -395,6 +424,21 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let warmup = warmup.unwrap_or(if smoke { 40 } else { 500 });
   let concurrency_li =
     concurrency_li.unwrap_or_else(|| if smoke { vec![8] } else { vec![8, 32, 64] });
+  let mut dedup_sizes = Vec::new();
+  for sz in s3_size_li.unwrap_or_else(|| vec![4096]) {
+    if !dedup_sizes.contains(&sz) {
+      dedup_sizes.push(sz);
+    }
+  }
+  if let Some(med) = s3_medium_bytes {
+    if med == 0 {
+      return Err(String::from("--s3-medium-bytes must be positive"));
+    }
+    if !dedup_sizes.contains(&med) {
+      dedup_sizes.push(med);
+    }
+  }
+  let payload_bytes = dedup_sizes[0];
   if requests == 0 || payload_bytes == 0 || workload_li.is_empty() {
     return Err(String::from(
       "--requests, --payload-bytes must be positive and --workloads non-empty",
@@ -429,6 +473,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     pid: anydb_pid,
     persistence_tier: emb_tier,
     persistence_params: params_for_tier(emb_tier),
+    supported_workloads: &WorkloadKind::ALL,
   }];
   if let Some(url) = external_anydb_url {
     let b_tier = tier_for(GroupKind::ExternalTcpAnydb, "anydb_tcp");
@@ -439,6 +484,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       pid: b_pid.or(anydb_pid),
       persistence_tier: b_tier,
       persistence_params: params_for_tier(b_tier),
+      supported_workloads: &WorkloadKind::ALL,
     });
   }
   for (name, url) in comp_raw_li {
@@ -448,6 +494,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       .map(|(_, p)| *p)
       .or(c_pid);
     let c_tier = tier_for(GroupKind::ExternalTcpCompetitor, &name);
+    let supported_workloads = supported_for_competitor(&name);
     target_li.push(TargetSpec {
       group: GroupKind::ExternalTcpCompetitor,
       competitor_name: name,
@@ -455,6 +502,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       pid: cp,
       persistence_tier: c_tier,
       persistence_params: params_for_tier(c_tier),
+      supported_workloads,
     });
   }
 
@@ -486,6 +534,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     warmup,
     concurrency_li,
     payload_bytes,
+    s3_size_li: dedup_sizes,
     deploy_url,
     admin_token,
     bundle_json,
