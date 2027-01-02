@@ -2029,10 +2029,66 @@ class TestGate(unittest.TestCase):
 
         rustfs_unmarked = copy.deepcopy(rustfs_rep)
         del rustfs_unmarked["competitor_only"]
+        del rustfs_unmarked["target"]
         rfu_p = write_json(self.tmp, "comp-rustfs11-unmarked.json", rustfs_unmarked)
         self.assertEqual(
             run_gate("--competitor-only", "--baseline", rfu_p, "--current", rfu_p)[0].returncode,
             0,
+        )
+        # Without --competitor-only and without competitor_only:true, rustfs11-only s3 report must fail closed.
+        proc_s3_strict, out_s3_strict = run_gate(
+            "--baseline", rfu_p, "--current", rfu_p, "--json", expect_json=True
+        )
+        self.assertEqual(proc_s3_strict.returncode, 1, proc_s3_strict.stdout + proc_s3_strict.stderr)
+        assert out_s3_strict is not None
+        self.assertEqual(
+            out_s3_strict["suites"][0]["checks_failed"][0]["name"],
+            "gate_s3_anydb_present",
+        )
+
+        # 5. competitor_only=True with only anydb/untagged groups must fail closed for both s3 and valkey_tcp.
+        s3_fake_comp = make_s3_report()
+        s3_fake_comp["competitor_only"] = True
+        s3_fc_p = write_json(self.tmp, "s3-fake-comp.json", s3_fake_comp)
+        proc_s3_fc, out_s3_fc = run_gate(
+            "--baseline", s3_fc_p, "--current", s3_fc_p, "--json", expect_json=True
+        )
+        self.assertEqual(proc_s3_fc.returncode, 1, proc_s3_fc.stdout + proc_s3_fc.stderr)
+        assert out_s3_fc is not None
+        self.assertEqual(
+            out_s3_fc["suites"][0]["checks_failed"][0]["name"],
+            "gate_s3_competitor_present",
+        )
+
+        vk_fake_comp = make_comp_valkey("anydb", True)
+        for grp in vk_fake_comp["group_li"]:
+            grp["durability_tier"] = "strong_wal_local"
+            grp["appendonly"] = "engine_wal_default"
+            grp["appendfsync"] = "engine_wal_always"
+        vk_fake_comp["params"]["durability_tier"] = "strong_wal_local"
+        vk_fc_p = write_json(self.tmp, "vk-fake-comp.json", vk_fake_comp)
+        proc_vk_fc, out_vk_fc = run_gate(
+            "--baseline", vk_fc_p, "--current", vk_fc_p, "--json", expect_json=True
+        )
+        self.assertEqual(proc_vk_fc.returncode, 1, proc_vk_fc.stdout + proc_vk_fc.stderr)
+        assert out_vk_fc is not None
+        self.assertIn(
+            out_vk_fc["suites"][0]["checks_failed"][0]["name"],
+            ("gate_valkey_competitor_only_conflict", "gate_valkey_competitor_present"),
+        )
+
+        # 6. s3 expected_group_cnt mismatch must fail closed.
+        s3_bad_cnt = make_s3_report()
+        s3_bad_cnt["expected_group_cnt"] = 2
+        s3_bc_p = write_json(self.tmp, "s3-bad-cnt.json", s3_bad_cnt)
+        proc_s3_bc, out_s3_bc = run_gate(
+            "--baseline", s3_bc_p, "--current", s3_bc_p, "--json", expect_json=True
+        )
+        self.assertEqual(proc_s3_bc.returncode, 1, proc_s3_bc.stdout + proc_s3_bc.stderr)
+        assert out_s3_bc is not None
+        self.assertEqual(
+            out_s3_bc["suites"][0]["checks_failed"][0]["name"],
+            "gate_s3_expected_group_cnt",
         )
 
     def test_gate_no_args_baseline_self_check(self) -> None:

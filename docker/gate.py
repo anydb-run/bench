@@ -746,6 +746,23 @@ def parse_report(
                     "detail": "group_li is empty",
                 }
             )
+        exp_cnt = data.get("expected_group_cnt")
+        if exp_cnt is not None and (
+            not isinstance(exp_cnt, int)
+            or isinstance(exp_cnt, bool)
+            or exp_cnt != len(groups)
+        ):
+            checks.append(
+                {
+                    "name": "gate_s3_expected_group_cnt",
+                    "passed": False,
+                    "detail": f"len(group_li)={len(groups)} != expected_group_cnt={exp_cnt!r}",
+                }
+            )
+        s3_comp_only = competitor_only or (data.get("competitor_only") is True)
+        root_target = str(data.get("target", "")).strip().lower()
+        saw_s3_anydb = False
+        saw_s3_competitor = False
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -779,11 +796,15 @@ def parse_report(
                             "require_present": "op_cnt" in phase,
                         }
                     )
-            s3_comp_only = competitor_only or (data.get("competitor_only") is True)
-            target = str(group.get("target", "")).strip().lower()
-            is_comp_target = bool(target) and target not in ("anydb", "anydbd")
-            if is_comp_target and (ignore_competitor_regression or not s3_comp_only):
-                continue
+            g_target = str(group.get("target", "")).strip().lower()
+            eff_target = g_target or root_target
+            is_comp_target = bool(eff_target) and eff_target not in ("anydb", "anydbd")
+            if is_comp_target:
+                saw_s3_competitor = True
+                if ignore_competitor_regression or not s3_comp_only:
+                    continue
+            else:
+                saw_s3_anydb = True
             item_key = (
                 f"{group.get('size_byte', '?')}b-"
                 f"{group.get('dist', '?')}-"
@@ -791,7 +812,7 @@ def parse_report(
                 f"c{group.get('concurrency', '?')}"
             )
             if is_comp_target:
-                item_key = f"{target}-{item_key}"
+                item_key = f"{eff_target}-{item_key}"
             items.setdefault(item_key, {})
             tput = group.get("median_throughput_byte_s")
             if finite_float(tput) is None:
@@ -845,6 +866,29 @@ def parse_report(
                     "lower",
                     "us",
                     tier=tier,
+                )
+
+        if groups:
+            if s3_comp_only:
+                if saw_s3_anydb or not saw_s3_competitor:
+                    checks.append(
+                        {
+                            "name": "gate_s3_competitor_present",
+                            "passed": False,
+                            "detail": (
+                                "competitor-only s3 report must not contain anydb groups"
+                                if saw_s3_anydb
+                                else "competitor-only s3 report requires non-anydb competitor groups"
+                            ),
+                        }
+                    )
+            elif not saw_s3_anydb:
+                checks.append(
+                    {
+                        "name": "gate_s3_anydb_present",
+                        "passed": False,
+                        "detail": "missing anydb group in s3 report",
+                    }
                 )
 
         tier_amps = data.get("tier_amp_li") if isinstance(data.get("tier_amp_li"), list) else []
@@ -1068,11 +1112,10 @@ def parse_report(
                 "require_present": True,
             }
         )
-        valkey_comp_only = (
-            competitor_only
-            or (params.get("competitor_only") is True)
-            or (data.get("competitor_only") is True)
+        declared_valkey_comp_only = (params.get("competitor_only") is True) or (
+            data.get("competitor_only") is True
         )
+        valkey_comp_only = competitor_only or declared_valkey_comp_only
         saw_anydb = False
         saw_competitor = False
         anydb_points: set[tuple[str, int, int]] = set()
@@ -1408,6 +1451,14 @@ def parse_report(
                 rss_val = group.get("rss_byte")
             add_metric(item_key, "peak_rss_byte", rss_val, "lower", "byte", tier=cmd_upper)
 
+        if declared_valkey_comp_only and saw_anydb:
+            checks.append(
+                {
+                    "name": "gate_valkey_competitor_only_conflict",
+                    "passed": False,
+                    "detail": "competitor_only valkey_tcp report must not contain anydb groups",
+                }
+            )
         if not saw_anydb:
             if valkey_comp_only:
                 if not saw_competitor:
