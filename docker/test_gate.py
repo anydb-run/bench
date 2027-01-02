@@ -1912,6 +1912,129 @@ class TestGate(unittest.TestCase):
         sub_p = write_json(self.tmp, "vk2-subset.json", subset_rep)
         self.assertEqual(run_gate("--baseline", lp, "--current", sub_p)[0].returncode, 2)
 
+    def test_competitor_only_valkey92_redis88_and_rustfs11(self) -> None:
+        def make_comp_valkey(
+            target: str,
+            competitor_only_flag: bool | None,
+            qps: float = 95000.0,
+        ) -> dict:
+            params: dict[str, object] = {
+                "ops": 10000,
+                "warmup": 500,
+                "pipeline": [1, 16],
+                "sessions": [8],
+                "commands": ["GET", "SET"],
+                "keys": 10000,
+                "repeats": 3,
+                "durability_tier": "competitor_aof_always",
+                "persistence_tier": "strong_always",
+                "topology_tier": "single_node_wal",
+                "metering_enabled": False,
+            }
+            if competitor_only_flag is not None:
+                params["competitor_only"] = competitor_only_flag
+            groups = []
+            for cmd in ("GET", "SET"):
+                for pipe in (1, 16):
+                    groups.append(
+                        {
+                            "target": target,
+                            "durability_tier": "competitor_aof_always",
+                            "persistence_tier": "strong_always",
+                            "topology_tier": "single_node_wal",
+                            "command": cmd,
+                            "pipeline": pipe,
+                            "sessions": 8,
+                            "qps": qps * (1.0 if pipe == 1 else 4.0),
+                            "p50_us": 70.0,
+                            "p95_us": 130.0,
+                            "p99_us": 190.0,
+                            "p999_us": 290.0,
+                            "peak_rss_byte": 52428800,
+                            "err_cnt": 0,
+                            "conn_reset_cnt": 0,
+                            "mismatch_cnt": 0,
+                            "appendonly": "yes",
+                            "appendfsync": "always",
+                        }
+                    )
+            return {
+                "benchmark": "valkey_tcp",
+                "title": "anydb valkey tcp benchmark",
+                "driver": "memtier_benchmark",
+                "git_sha": "deadbeef",
+                "mismatch_cnt": 0,
+                "params": params,
+                "checks": [
+                    {"name": "valkey_tcp_matrix_complete", "passed": True, "detail": "ok"},
+                    {"name": "durability_tier_tagged", "passed": True, "detail": "ok"},
+                    {"name": "zero_errors", "passed": True, "detail": "err_cnt=0"},
+                    {"name": "zero_payload_mismatches", "passed": True, "detail": "mismatch_cnt=0"},
+                    {"name": "valkey_persistence_verified", "passed": True, "detail": "always"},
+                ],
+                "group_li": groups,
+            }
+
+        # 1. valkey92 and redis88 with params.competitor_only=True validate cleanly without --competitor-only.
+        for target in ("valkey_9_2_2", "redis_server"):
+            rep = make_comp_valkey(target, True)
+            rp = write_json(self.tmp, f"comp-{target}.json", rep)
+            proc, out = run_gate("--baseline", rp, "--current", rp, "--json", expect_json=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            assert out is not None
+            self.assertTrue(out["passed"])
+            self.assertEqual(out["suites"][0]["schema"], "valkey_tcp")
+
+            # Regressions between two competitor baselines are caught when validating standalone competitors.
+            drop = make_comp_valkey(target, True, qps=70000.0)
+            dp = write_json(self.tmp, f"comp-{target}-drop.json", drop)
+            self.assertEqual(run_gate("--baseline", rp, "--current", dp)[0].returncode, 1)
+
+        # 2. Without params.competitor_only, --competitor-only enables standalone validation,
+        # while omitting --competitor-only preserves strict gate_valkey_anydb_present failure.
+        vk_unmarked = make_comp_valkey("valkey_9_2_2", None)
+        up = write_json(self.tmp, "comp-valkey-unmarked.json", vk_unmarked)
+        self.assertEqual(
+            run_gate("--competitor-only", "--baseline", up, "--current", up)[0].returncode, 0
+        )
+        proc_strict, out_strict = run_gate(
+            "--baseline", up, "--current", up, "--json", expect_json=True
+        )
+        self.assertEqual(proc_strict.returncode, 1, proc_strict.stdout + proc_strict.stderr)
+        assert out_strict is not None
+        self.assertEqual(
+            out_strict["suites"][0]["checks_failed"][0]["name"],
+            "gate_valkey_anydb_present",
+        )
+
+        # 3. Incomplete competitor matrix still fails even with --competitor-only.
+        vk_incomplete = make_comp_valkey("valkey_9_2_2", True)
+        vk_incomplete["group_li"].pop()
+        ip = write_json(self.tmp, "comp-valkey-incomplete.json", vk_incomplete)
+        self.assertEqual(
+            run_gate("--competitor-only", "--baseline", ip, "--current", ip)[0].returncode, 1
+        )
+
+        # 4. Standalone rustfs11 S3 baseline validates cleanly (with competitor_only or --competitor-only).
+        rustfs_rep = make_s3_report()
+        rustfs_rep["target"] = "rustfs11"
+        rustfs_rep["competitor_only"] = True
+        for grp in rustfs_rep["group_li"]:
+            grp["target"] = "rustfs11"
+        rf_p = write_json(self.tmp, "comp-rustfs11.json", rustfs_rep)
+        proc_rf, out_rf = run_gate("--baseline", rf_p, "--current", rf_p, "--json", expect_json=True)
+        self.assertEqual(proc_rf.returncode, 0, proc_rf.stdout + proc_rf.stderr)
+        assert out_rf is not None
+        self.assertTrue(out_rf["passed"])
+
+        rustfs_unmarked = copy.deepcopy(rustfs_rep)
+        del rustfs_unmarked["competitor_only"]
+        rfu_p = write_json(self.tmp, "comp-rustfs11-unmarked.json", rustfs_unmarked)
+        self.assertEqual(
+            run_gate("--competitor-only", "--baseline", rfu_p, "--current", rfu_p)[0].returncode,
+            0,
+        )
+
     def test_gate_no_args_baseline_self_check(self) -> None:
         proc, out = run_gate("--json", expect_json=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

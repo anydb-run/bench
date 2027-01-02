@@ -25,8 +25,10 @@ Options:
   -h, --help                     Show help and exit
       --smoke                    Use fast smoke sizing
       --json                     Print JSON instead of Markdown
+      --competitor-only          Benchmark configured competitor endpoints without AnyDB
+      --skip-anydb               Alias for --competitor-only
       --out <base>               Output base path (default target/valkey-tcp)
-      --anydb-addr <host:port>   AnyDB Valkey TCP endpoint
+      --anydb-addr <host:port>   AnyDB Valkey TCP endpoint (empty or 'none' to skip)
       --valkey-addr <host:port>  Optional paired valkey-server 9.2.2 endpoint
       --redis-addr <host:port>   Optional paired redis-server endpoint
       --persistence-tier <tier>  strong_always (default) or ref_everysec
@@ -192,7 +194,7 @@ pub(super) struct CliCfg {
   pub(super) native_resp: bool,
   pub(super) metering: bool,
   pub(super) out: String,
-  pub(super) anydb_addr: String,
+  pub(super) anydb_addr: Option<String>,
   pub(super) valkey_addr: Option<String>,
   pub(super) redis_addr: Option<String>,
   pub(super) auth_anydb: Option<AuthSpec>,
@@ -224,6 +226,12 @@ impl CliCfg {
 
   /// Explicit report-level durability tier tag emitted in `params.durability_tier`.
   pub(super) fn report_durability_tier(&self) -> &'static str {
+    if self.anydb_addr.is_none() {
+      return match self.persistence_tier {
+        "ref_everysec" => "competitor_aof_everysec",
+        _ => "competitor_aof_always",
+      };
+    }
     match (self.persistence_tier, self.topology_tier) {
       ("ref_everysec", _) => "competitor_aof_everysec",
       (_, "three_node_quorum") => "quorum_3node",
@@ -366,10 +374,12 @@ fn parse_durability_flag(raw: &str) -> Result<DurabilitySpec, String> {
 /// Parses process arguments into [`CliCfg`], or `None` on `-h` / `--help`.
 pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let mut args = env::args().skip(1);
-  let (mut smoke, mut json, mut native_resp, mut metering) = (false, false, false, false);
-  let (mut out, mut anydb_addr) = (
+  let (mut smoke, mut json, mut native_resp, mut metering, mut competitor_only) =
+    (false, false, false, false, false);
+  let (mut out, mut anydb_addr, mut anydb_addr_explicit) = (
     String::from(DEFAULT_OUT),
-    format!("{DEFAULT_HOST}:{DEFAULT_PORT}"),
+    Some(format!("{DEFAULT_HOST}:{DEFAULT_PORT}")),
+    false,
   );
   let (mut valkey_addr, mut redis_addr) = (None, None);
   let (mut shared_auth, mut anydb_auth, mut comp_auth, mut valkey_auth, mut redis_auth) =
@@ -390,10 +400,20 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       "-h" | "--help" => return Ok(None),
       "--smoke" => smoke = true,
       "--json" => json = true,
+      "--competitor-only" | "--skip-anydb" => competitor_only = true,
       "--native-resp" => native_resp = true,
       "--metering" => metering = true,
       "--out" => out = val()?,
-      "--anydb-addr" => anydb_addr = val()?,
+      "--anydb-addr" => {
+        let raw = val()?;
+        anydb_addr_explicit = true;
+        let trimmed = raw.trim();
+        anydb_addr = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+          None
+        } else {
+          Some(trimmed.to_owned())
+        };
+      }
       "--valkey-addr" => valkey_addr = Some(val()?),
       "--redis-addr" => redis_addr = Some(val()?),
       "--auth" => shared_auth = Some(parse_auth_spec(&val()?, "--auth")?),
@@ -474,6 +494,20 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
     if let Some(dt) = d_topo {
       topology_tier = dt;
     }
+  }
+
+  if competitor_only {
+    if anydb_addr_explicit && anydb_addr.is_some() {
+      return Err(String::from(
+        "--competitor-only conflicts with non-empty --anydb-addr",
+      ));
+    }
+    anydb_addr = None;
+  }
+  if anydb_addr.is_none() && valkey_addr.is_none() && redis_addr.is_none() {
+    return Err(String::from(
+      "at least one endpoint (--anydb-addr, --valkey-addr, or --redis-addr) is required",
+    ));
   }
 
   let auth_anydb = anydb_auth

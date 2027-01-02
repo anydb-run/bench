@@ -293,6 +293,7 @@ pub(super) fn render_json(
   params.insert("persistence_tier", cfg.persistence_tier);
   params.insert("topology_tier", cfg.topology_tier);
   params.insert("metering_enabled", cfg.metering);
+  params.insert("competitor_only", cfg.anydb_addr.is_none());
   root.insert("params", params);
 
   let mut chk_arr = Array::new();

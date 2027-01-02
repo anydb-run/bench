@@ -249,8 +249,10 @@ pub struct CleanupInventory {
 /// Complete report of one mixed-object benchmark run.
 #[derive(Debug, Clone)]
 pub struct S3BenchReport {
-  /// Report label (`smoke` or `full`).
+  /// Report label (`smoke`, `quick`, `tiered`, `tier-boundary`, `small-1m`, or `full`).
   pub mode: String,
+  /// Optional explicit target label (for example `rustfs11` or `anydb`).
+  pub target: Option<String>,
   /// Isolated bucket of this run.
   pub bucket: String,
   /// Whether the run talked to a real endpoint.
@@ -303,6 +305,7 @@ impl S3BenchReport {
       .unwrap_or_default();
     Self {
       mode: config.mode.clone(),
+      target: None,
       bucket: bucket.to_owned(),
       live: true,
       obj_cnt: config.obj_cnt as usize,

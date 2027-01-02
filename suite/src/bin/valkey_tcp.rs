@@ -272,7 +272,7 @@ fn real_main() -> Result<(), String> {
         "memtier_benchmark not found; run ./docker/build_memtier.sh or pass --native-resp",
       )?)
     };
-  let anydb_ep = parse_endpoint(&cfg.anydb_addr)?;
+  let anydb_ep = cfg.anydb_addr.as_deref().map(parse_endpoint).transpose()?;
   let valkey_ep = cfg.valkey_addr.as_deref().map(parse_endpoint).transpose()?;
   let redis_ep = cfg.redis_addr.as_deref().map(parse_endpoint).transpose()?;
   let mut work_dir = WorkDir::create(&env::temp_dir(), "anydb-valkey-tcp").map_err(err_s)?;
@@ -307,23 +307,31 @@ fn real_main() -> Result<(), String> {
   }
   env_info.ensure_ready().map_err(err_s)?;
 
-  let (mut group_li, anydb_rss, anydb_pers) = run_target_matrix(
-    &cfg,
-    TargetKind::AnyDb,
-    &anydb_ep,
-    memtier.as_deref(),
-    &work_dir,
-  )?;
-  let mut pers_probes = vec![(TargetKind::AnyDb.name(), anydb_pers)];
   let per_target = cfg.cmd_li.len() * cfg.pipeline_li.len() * cfg.sessions_li.len();
-  let mut expected_cnt = per_target;
+  let (mut group_li, mut rss_trace, mut pers_probes, mut expected_cnt) =
+    if let Some(ep) = anydb_ep.as_ref() {
+      let (rows, rss, pers) =
+        run_target_matrix(&cfg, TargetKind::AnyDb, ep, memtier.as_deref(), &work_dir)?;
+      (
+        rows,
+        rss,
+        vec![(TargetKind::AnyDb.name(), pers)],
+        per_target,
+      )
+    } else {
+      (Vec::new(), Vec::new(), Vec::new(), 0)
+    };
   for (target, maybe_ep) in [
     (TargetKind::Valkey, valkey_ep.as_ref()),
     (TargetKind::Redis, redis_ep.as_ref()),
   ] {
     let Some(ep) = maybe_ep else { continue };
     expected_cnt += per_target;
-    let (rows, _, pers) = run_target_matrix(&cfg, target, ep, memtier.as_deref(), &work_dir)?;
+    let (rows, comp_rss, pers) =
+      run_target_matrix(&cfg, target, ep, memtier.as_deref(), &work_dir)?;
+    if anydb_ep.is_none() {
+      rss_trace.extend(comp_rss);
+    }
     pers_probes.push((target.name(), pers));
     let mut qmap = HashMap::new();
     for r in &rows {
@@ -347,7 +355,7 @@ fn real_main() -> Result<(), String> {
     group_li.extend(rows);
   }
   let _ = work_dir.finish();
-  let checks = eval_checks(&group_li, expected_cnt, &anydb_rss, &pers_probes);
+  let checks = eval_checks(&group_li, expected_cnt, &rss_trace, &pers_probes);
   let delta_li = match cfg.meter_prev.as_deref() {
     Some(p) if cfg.metering => load_meter_delta(p, &group_li)?,
     _ => Vec::new(),

@@ -21,6 +21,12 @@ impl S3BenchReport {
   /// Builds the JSON value of this report.
   pub(super) fn to_value(&self) -> Value {
     let mut obj = Object::new();
+    if let Some(target) = self.target.as_deref() {
+      obj.insert("target", target);
+      if !matches!(target, "anydb" | "anydbd") {
+        obj.insert("competitor_only", true);
+      }
+    }
     insert_fields!(
       obj,
       "title" => "anydb s3 mixed-object benchmark", "mode" => self.mode.as_str(),
@@ -36,7 +42,7 @@ impl S3BenchReport {
     );
     let mut group_li = Array::new();
     for group in &self.group_li {
-      group_li.push(group.to_value());
+      group_li.push(group.to_value(self.target.as_deref()));
     }
     obj.insert("group_li", group_li);
     insert_tier_json(&mut obj, &self.tier_amp_li, self.server_write_amp.as_ref());
@@ -51,8 +57,11 @@ impl S3BenchReport {
 
 impl GroupSummary {
   /// Builds the JSON object of one group.
-  fn to_value(&self) -> Value {
+  fn to_value(&self, target: Option<&str>) -> Value {
     let mut obj = Object::new();
+    if let Some(t) = target {
+      obj.insert("target", t);
+    }
     insert_fields!(
       obj,
       "size_byte" => self.key.size_byte as u64, "dist" => self.key.dist.name(),

@@ -71,9 +71,10 @@ fn real_main() -> Result<(), String> {
     cli.config.round_secs,
     cli.config.stream_window_bytes
   ));
-  let report = rt
+  let mut report = rt
     .block_on(Box::pin(s3::run_with_opt(&cli.config, &cli.opt)))
     .map_err(|err| err.to_string())?;
+  report.target = cli.target;
   progress(&format!(
     "s3 bucket={} seeded={} groups={} valid={} ryow={} cancel={} cleanup={}",
     report.bucket,

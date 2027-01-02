@@ -13,6 +13,16 @@ use crate::{
 
 /// Full-run seeded object count.
 pub const FULL_OBJ_CNT: u64 = 10_000;
+/// Quick-run seeded object count (~105 MiB across all three placement tiers).
+pub const QUICK_OBJ_CNT: u64 = 60;
+/// Tiered-run seeded object count (~210 MiB across all three placement tiers).
+pub const TIERED_OBJ_CNT: u64 = 120;
+/// Seconds of one quick-run round.
+pub const QUICK_ROUND_SECS: u64 = 3;
+/// Seconds of one tiered-run round.
+pub const TIERED_ROUND_SECS: u64 = 5;
+/// Warm rounds of every group in quick and tiered runs.
+pub const LAYERED_ROUND_CNT: usize = 2;
 /// Pack tier upper bound in bytes (`1 MiB`).
 pub const PACK_THRESHOLD_BYTE: usize = 1024 * 1024;
 /// Seeded object count for the tier-boundary adjacent-byte profile.
@@ -233,6 +243,62 @@ impl S3BenchConfig {
       ],
       round_cnt: FULL_ROUND_CNT,
       round_secs: FULL_ROUND_SECS,
+      stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
+      cancel: true,
+      cleanup: true,
+    }
+  }
+
+  /// Quick bounded-scale defaults covering inline, pack, and strip tiers (~105 MiB).
+  #[must_use]
+  pub fn quick() -> Self {
+    Self {
+      mode: String::from("quick"),
+      host: String::from(DEFAULT_HOST),
+      port: DEFAULT_PORT,
+      region: String::from(DEFAULT_REGION),
+      access_key: String::from(DEFAULT_ACCESS_KEY),
+      secret_key: String::from(DEFAULT_SECRET_KEY),
+      bucket: String::from(DEFAULT_BUCKET),
+      obj_cnt: QUICK_OBJ_CNT,
+      concurrency_li: vec![1, 8],
+      size_li: FULL_SIZE_LI.to_vec(),
+      dist_li: vec![AccessDist::Uniform],
+      mix_li: vec![
+        WorkloadMix::ReadOnly,
+        WorkloadMix::ReadWrite50,
+        WorkloadMix::WriteOnly,
+      ],
+      round_cnt: LAYERED_ROUND_CNT,
+      round_secs: QUICK_ROUND_SECS,
+      stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
+      cancel: true,
+      cleanup: true,
+    }
+  }
+
+  /// Layered multi-concurrency preset covering inline, pack, and strip tiers (~210 MiB).
+  #[must_use]
+  pub fn tiered() -> Self {
+    Self {
+      mode: String::from("tiered"),
+      host: String::from(DEFAULT_HOST),
+      port: DEFAULT_PORT,
+      region: String::from(DEFAULT_REGION),
+      access_key: String::from(DEFAULT_ACCESS_KEY),
+      secret_key: String::from(DEFAULT_SECRET_KEY),
+      bucket: String::from(DEFAULT_BUCKET),
+      obj_cnt: TIERED_OBJ_CNT,
+      concurrency_li: FULL_CONCURRENCY_LI.to_vec(),
+      size_li: FULL_SIZE_LI.to_vec(),
+      dist_li: vec![AccessDist::Uniform],
+      mix_li: vec![
+        WorkloadMix::ReadOnly,
+        WorkloadMix::ReadWrite50,
+        WorkloadMix::WriteOnly,
+      ],
+      round_cnt: LAYERED_ROUND_CNT,
+      round_secs: TIERED_ROUND_SECS,
       stream_window_bytes: DEFAULT_STREAM_WINDOW_BYTE,
       cancel: true,
       cleanup: true,

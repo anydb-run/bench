@@ -456,6 +456,7 @@ def noise_unit_key(direction: str, unit: str) -> str:
 def parse_report(
     path: str,
     ignore_competitor_regression: bool = False,
+    competitor_only: bool = False,
 ) -> dict[str, Any]:
     data = load_json(path)
     schema = detect_schema(data, path)
@@ -778,8 +779,10 @@ def parse_report(
                             "require_present": "op_cnt" in phase,
                         }
                     )
+            s3_comp_only = competitor_only or (data.get("competitor_only") is True)
             target = str(group.get("target", "")).strip().lower()
-            if target and target not in ("anydb", "anydbd"):
+            is_comp_target = bool(target) and target not in ("anydb", "anydbd")
+            if is_comp_target and (ignore_competitor_regression or not s3_comp_only):
                 continue
             item_key = (
                 f"{group.get('size_byte', '?')}b-"
@@ -787,6 +790,8 @@ def parse_report(
                 f"{group.get('mix', '?')}-"
                 f"c{group.get('concurrency', '?')}"
             )
+            if is_comp_target:
+                item_key = f"{target}-{item_key}"
             items.setdefault(item_key, {})
             tput = group.get("median_throughput_byte_s")
             if finite_float(tput) is None:
@@ -1063,8 +1068,16 @@ def parse_report(
                 "require_present": True,
             }
         )
+        valkey_comp_only = (
+            competitor_only
+            or (params.get("competitor_only") is True)
+            or (data.get("competitor_only") is True)
+        )
         saw_anydb = False
+        saw_competitor = False
         anydb_points: set[tuple[str, int, int]] = set()
+        comp_points: set[tuple[str, str, int, int]] = set()
+        comp_targets_seen: set[str] = set()
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -1318,21 +1331,38 @@ def parse_report(
                     )
 
             if not is_anydb:
-                continue
-            saw_anydb = True
-            pipe_disp = pipe_int if pipe_int is not None else "?"
-            sess_disp = sess_int if sess_int is not None else "?"
-            item_key = f"{target}-{cmd_upper}-p{pipe_disp}-c{sess_disp}"
-            if item_key in items:
-                checks.append(
-                    {
-                        "name": "gate_valkey_duplicate_group",
-                        "passed": False,
-                        "detail": f"duplicate anydb group {item_key}",
-                    }
-                )
-            if pipe_int is not None and sess_int is not None:
-                anydb_points.add((cmd_upper, pipe_int, sess_int))
+                saw_competitor = True
+                if not valkey_comp_only or ignore_competitor_regression:
+                    continue
+                comp_targets_seen.add(target)
+                pipe_disp = pipe_int if pipe_int is not None else "?"
+                sess_disp = sess_int if sess_int is not None else "?"
+                item_key = f"{target}-{cmd_upper}-p{pipe_disp}-c{sess_disp}"
+                if item_key in items:
+                    checks.append(
+                        {
+                            "name": "gate_valkey_duplicate_group",
+                            "passed": False,
+                            "detail": f"duplicate competitor group {item_key}",
+                        }
+                    )
+                if pipe_int is not None and sess_int is not None:
+                    comp_points.add((target, cmd_upper, pipe_int, sess_int))
+            else:
+                saw_anydb = True
+                pipe_disp = pipe_int if pipe_int is not None else "?"
+                sess_disp = sess_int if sess_int is not None else "?"
+                item_key = f"{target}-{cmd_upper}-p{pipe_disp}-c{sess_disp}"
+                if item_key in items:
+                    checks.append(
+                        {
+                            "name": "gate_valkey_duplicate_group",
+                            "passed": False,
+                            "detail": f"duplicate anydb group {item_key}",
+                        }
+                    )
+                if pipe_int is not None and sess_int is not None:
+                    anydb_points.add((cmd_upper, pipe_int, sess_int))
             items.setdefault(item_key, {})
 
             # Support valkey_tcp.rs, memtier_benchmark, and valkey-benchmark field layouts.
@@ -1379,13 +1409,44 @@ def parse_report(
             add_metric(item_key, "peak_rss_byte", rss_val, "lower", "byte", tier=cmd_upper)
 
         if not saw_anydb:
-            checks.append(
-                {
-                    "name": "gate_valkey_anydb_present",
-                    "passed": False,
-                    "detail": "missing anydb group in valkey_tcp report",
-                }
-            )
+            if valkey_comp_only:
+                if not saw_competitor:
+                    checks.append(
+                        {
+                            "name": "gate_valkey_competitor_present",
+                            "passed": False,
+                            "detail": "missing competitor group in competitor-only valkey_tcp report",
+                        }
+                    )
+                elif (
+                    param_cmd_list
+                    and isinstance(params.get("pipeline"), list)
+                    and isinstance(params.get("sessions"), list)
+                ):
+                    missing_pts = [
+                        f"{t}-{c}-p{p}-c{s}"
+                        for t in sorted(comp_targets_seen)
+                        for c in param_cmd_list
+                        for p in params["pipeline"]
+                        for s in params["sessions"]
+                        if (t, c, p, s) not in comp_points
+                    ]
+                    if missing_pts:
+                        checks.append(
+                            {
+                                "name": "gate_valkey_matrix_complete",
+                                "passed": False,
+                                "detail": f"missing competitor matrix point(s): {', '.join(missing_pts[:6])}",
+                            }
+                        )
+            else:
+                checks.append(
+                    {
+                        "name": "gate_valkey_anydb_present",
+                        "passed": False,
+                        "detail": "missing anydb group in valkey_tcp report",
+                    }
+                )
         elif (
             param_cmd_list
             and isinstance(params.get("pipeline"), list)
@@ -1571,12 +1632,14 @@ def load_report_map(
     paths: list[str],
     label: str,
     ignore_competitor_regression: bool = False,
+    competitor_only: bool = False,
 ) -> dict[str, dict[str, Any]]:
     by_schema: dict[str, dict[str, Any]] = {}
     for path in paths:
         report = parse_report(
             path,
             ignore_competitor_regression=ignore_competitor_regression,
+            competitor_only=competitor_only,
         )
         schema = report["schema"]
         if schema in by_schema:
@@ -1995,6 +2058,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ignore competitor-only regressions (score_vs_tidb and worker_cross external_tcp_competitor)",
     )
     parser.add_argument(
+        "--competitor-only",
+        action="store_true",
+        help="Validate standalone competitor baseline reports without requiring AnyDB groups",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         dest="json_out",
@@ -2105,6 +2173,7 @@ def main(argv: list[str] | None = None) -> int:
                 report = parse_report(
                     report_path,
                     ignore_competitor_regression=args.ignore_competitor_regression,
+                    competitor_only=args.competitor_only,
                 )
                 suite_res, s_errs, s_warns = evaluate_suite(
                     report["schema"],
@@ -2124,11 +2193,13 @@ def main(argv: list[str] | None = None) -> int:
                 baseline_paths,
                 "baseline",
                 ignore_competitor_regression=args.ignore_competitor_regression,
+                competitor_only=args.competitor_only,
             )
             cur_map = load_report_map(
                 current_paths,
                 "current",
                 ignore_competitor_regression=args.ignore_competitor_regression,
+                competitor_only=args.competitor_only,
             )
     except GateInputError as exc:
         errors.append(str(exc))
