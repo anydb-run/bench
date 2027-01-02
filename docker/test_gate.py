@@ -140,23 +140,104 @@ def make_s3_report() -> dict:
         "round_secs": 5,
         "stream_window_bytes": 1048576,
         "expected_group_cnt": 1,
+        "ryow_passed": True,
+        "ryow_checked_cnt": 1,
+        "ryow_detail": "head length and streamed digest matched",
+        "seed_rss_delta_byte": 1048576,
+        "rss_byte_per_obj": 16384.0,
         "group_li": [
             {
                 "size_byte": 65536,
                 "dist": "uniform",
-                "mix": "read",
+                "mix": "read_only",
                 "concurrency": 4,
-                "median_throughput_byte_s": 100000000.0,
+                "phase_cold": {
+                    "phase": "cold",
+                    "round_idx": 0,
+                    "op_cnt": 500,
+                    "err_cnt": 0,
+                    "socket_error_cnt": 0,
+                    "byte_cnt": 32768000,
+                    "elapsed_s": 0.4,
+                    "throughput_byte_s": 81920000.0,
+                    "p50_us": 450.0,
+                    "p95_us": 800.0,
+                    "p99_us": 1050.0,
+                    "first_byte_p50_us": 260.0,
+                    "first_byte_p99_us": 580.0,
+                    "valid": True,
+                    "rss_byte": 67108864.0,
+                    "heap_peak_byte": 4194304,
+                },
                 "phase_warm": {
+                    "phase": "warm",
+                    "round_idx": 1,
+                    "op_cnt": 600,
+                    "err_cnt": 0,
+                    "socket_error_cnt": 0,
+                    "byte_cnt": 39321600,
+                    "elapsed_s": 0.393216,
                     "throughput_byte_s": 100000000.0,
                     "p50_us": 400.0,
                     "p95_us": 700.0,
                     "p99_us": 900.0,
+                    "first_byte_p50_us": 220.0,
                     "first_byte_p99_us": 500.0,
+                    "valid": True,
+                    "rss_byte": 67108864.0,
+                    "heap_peak_byte": 4194304,
                 },
+                "median_throughput_byte_s": 100000000.0,
+                "fluctuation_pct": 2.0,
+                "cold_vs_warm_ratio": 0.8192,
+                "bottleneck": "server",
+                "warm_round_cnt": 3,
+                "warm_throughput_li": [99000000.0, 100000000.0, 101000000.0],
             }
         ],
-        "checks": [{"name": "s3_ryow_readable", "passed": True, "detail": "ok"}],
+        "tier_amp_li": [],
+        "server_write_amp": None,
+        "memory_ablation": {
+            "client_cnt": 4,
+            "obj_byte": 65536,
+            "window_byte": 65536,
+            "buffered_peak_byte": 262144,
+            "streamed_peak_byte": 262144,
+            "buffered_time_ns": 500000,
+            "streamed_time_ns": 480000,
+            "buffered_status": 200,
+            "streamed_status": 200,
+            "peak_ratio": 1.0,
+        },
+        "cancel": {
+            "executed": True,
+            "key": "obj/65536/000000.bin",
+            "range_status": 206,
+            "range_prefix_ok": True,
+            "range_terminal_chunk_absent": True,
+            "range_decoded_byte": 4096,
+            "range_content_range": "bytes 0-65535/65536",
+            "put_status": 0,
+            "put_absent_ok": True,
+            "reread_status": 200,
+            "reread_ok": True,
+            "passed": True,
+        },
+        "cleanup": {
+            "bucket": "bench-smoke",
+            "seeded_obj_cnt": 64,
+            "listed_obj_cnt": 64,
+            "deleted_obj_cnt": 64,
+            "remaining_obj_cnt": 0,
+            "bucket_deleted": True,
+            "clean": True,
+            "cleanup_err": None,
+        },
+        "checks": [
+            {"name": "s3_ryow_readable", "passed": True, "detail": "ok"},
+            {"name": "s3_cancel_audit", "passed": True, "detail": "ok"},
+            {"name": "s3_cleanup_clean", "passed": True, "detail": "ok"},
+        ],
     }
 
 
@@ -1282,6 +1363,336 @@ class TestGate(unittest.TestCase):
         bad_tier["persistence_tier"] = "ref_everysec"
         tp = write_json(self.tmp, "pimt-tier.json", bad_tier)
         self.assertEqual(run_gate("--baseline", bp, "--current", tp)[0].returncode, 2)
+
+    def test_s3_full_schema_and_regressions_gate(self) -> None:
+        base = make_s3_report()
+        # Cover all 3 placement tiers: inline (4 KiB), pack (64 KiB), strip (5.2 MiB).
+        g_inline = copy.deepcopy(base["group_li"][0])
+        g_inline["size_byte"] = 4096
+        g_inline["median_throughput_byte_s"] = 25000000.0
+        g_inline["phase_warm"]["throughput_byte_s"] = 25000000.0
+        g_inline["phase_warm"]["p99_us"] = 300.0
+        g_strip = copy.deepcopy(base["group_li"][0])
+        g_strip["size_byte"] = 5200000
+        g_strip["median_throughput_byte_s"] = 400000000.0
+        g_strip["phase_warm"]["throughput_byte_s"] = 400000000.0
+        g_strip["phase_warm"]["p99_us"] = 12000.0
+        base["expected_group_cnt"] = 3
+        base["group_li"] = [g_inline, base["group_li"][0], g_strip]
+        base["tier_amp_li"] = [
+            {
+                "tier": "inline",
+                "pattern": "uniform",
+                "size_byte": 4096,
+                "dist": "uniform",
+                "mix": "read_only",
+                "concurrency": 4,
+                "warm_mib_s": 23.84,
+                "warm_p99_us": 300.0,
+                "server_amp": {
+                    "gateway_write_amp": 1.15,
+                    "obj_pool_write_amp": 1.0,
+                },
+            }
+        ]
+        base["server_write_amp"] = {
+            "gateway_write_amp": 1.35,
+            "obj_pool_write_amp": 1.50,
+        }
+        bp = write_json(self.tmp, "s3-full-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "s3")
+
+        # Cancel skipped (executed=False, passed=True) is valid.
+        cancel_skip = copy.deepcopy(base)
+        cancel_skip["cancel"]["executed"] = False
+        cancel_skip["cancel"]["passed"] = True
+        csp = write_json(self.tmp, "s3-cancel-skip.json", cancel_skip)
+        self.assertEqual(run_gate("--baseline", bp, "--current", csp)[0].returncode, 0)
+
+        # Fail-closed rejections: ryow_passed=false/missing, cancel failed/missing, cleanup unclean/missing.
+        for label, mutate in [
+            ("ryow_false", lambda d: d.__setitem__("ryow_passed", False)),
+            ("ryow_missing", lambda d: d.pop("ryow_passed")),
+            ("cancel_failed", lambda d: d["cancel"].__setitem__("passed", False)),
+            ("cancel_prefix_bad", lambda d: d["cancel"].__setitem__("range_prefix_ok", False)),
+            ("cancel_missing", lambda d: d.pop("cancel")),
+            ("cleanup_unclean", lambda d: d["cleanup"].__setitem__("clean", False)),
+            ("cleanup_remaining", lambda d: d["cleanup"].__setitem__("remaining_obj_cnt", 2)),
+            ("cleanup_err", lambda d: d["cleanup"].__setitem__("cleanup_err", "timeout")),
+            ("cleanup_missing", lambda d: d.pop("cleanup")),
+            ("warm_err_cnt", lambda d: d["group_li"][0]["phase_warm"].__setitem__("err_cnt", 1)),
+            ("warm_sock_err", lambda d: d["group_li"][0]["phase_warm"].__setitem__("socket_error_cnt", 1)),
+            ("warm_invalid", lambda d: d["group_li"][0]["phase_warm"].__setitem__("valid", False)),
+            ("ablation_unbounded", lambda d: d["memory_ablation"].__setitem__("streamed_peak_byte", 999999)),
+        ]:
+            with self.subTest(reject_case=label):
+                bad = copy.deepcopy(base)
+                mutate(bad)
+                cp = write_json(self.tmp, f"s3-{label}.json", bad)
+                proc, _ = run_gate("--baseline", bp, "--current", cp)
+                self.assertEqual(proc.returncode, 1, f"{label}: {proc.stdout} {proc.stderr}")
+
+        # Tiered throughput drop > 10% and tail latency rise > 20% exit 1.
+        for idx, tier_name in enumerate(("inline", "pack", "strip")):
+            drop_tput = copy.deepcopy(base)
+            drop_tput["group_li"][idx]["median_throughput_byte_s"] *= 0.85
+            drop_tput["group_li"][idx]["phase_warm"]["throughput_byte_s"] *= 0.85
+            tp = write_json(self.tmp, f"s3-drop-{tier_name}.json", drop_tput)
+            self.assertEqual(run_gate("--baseline", bp, "--current", tp)[0].returncode, 1)
+
+            rise_p99 = copy.deepcopy(base)
+            rise_p99["group_li"][idx]["phase_warm"]["p99_us"] *= 1.25
+            lp = write_json(self.tmp, f"s3-p99-{tier_name}.json", rise_p99)
+            self.assertEqual(run_gate("--baseline", bp, "--current", lp)[0].returncode, 1)
+
+        # Custom per-tier threshold override in thresholds.json works independently per tier.
+        with open(THRESHOLDS_JSON, "r", encoding="utf-8") as fh:
+            custom_thresh = json.load(fh)
+        custom_thresh["suites"]["s3"]["tiers"]["inline"]["max_latency_rise_pct"] = 10.0
+        ctp = write_json(self.tmp, "custom-s3-thresholds.json", custom_thresh)
+
+        inline_15 = copy.deepcopy(base)
+        inline_15["group_li"][0]["phase_warm"]["p99_us"] *= 1.15
+        i15p = write_json(self.tmp, "s3-inline-15.json", inline_15)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", i15p, "--thresholds", ctp)[0].returncode, 1
+        )
+        strip_15 = copy.deepcopy(base)
+        strip_15["group_li"][2]["phase_warm"]["p99_us"] *= 1.15
+        s15p = write_json(self.tmp, "s3-strip-15.json", strip_15)
+        self.assertEqual(
+            run_gate("--baseline", bp, "--current", s15p, "--thresholds", ctp)[0].returncode, 0
+        )
+
+        # Scale & durability alignment mismatch exits 2.
+        for field, val in (
+            ("obj_cnt", 128),
+            ("stream_window_bytes", 2097152),
+            ("durability_tier", "everysec"),
+        ):
+            base_d = copy.deepcopy(base)
+            base_d.setdefault("durability_tier", "always")
+            cur_d = copy.deepcopy(base_d)
+            cur_d[field] = val
+            bdp = write_json(self.tmp, f"s3-sb-{field}.json", base_d)
+            cdp = write_json(self.tmp, f"s3-sc-{field}.json", cur_d)
+            self.assertEqual(run_gate("--baseline", bdp, "--current", cdp)[0].returncode, 2)
+
+    def test_valkey_tcp_ev1_05_matrix_and_durability_gate(self) -> None:
+        cmds = ("GET", "SET", "INCR", "HSET", "LPUSH", "ZADD", "EVALSHA")
+        pipelines = (1, 16, 64)
+        groups = []
+        for c_idx, cmd in enumerate(cmds):
+            for p_idx, pipe in enumerate(pipelines):
+                base_qps = 80000.0 * (1 + p_idx * 2.5) - c_idx * 2000.0
+                groups.append(
+                    {
+                        "target": "anydb",
+                        "durability_tier": "always",
+                        "topology_tier": "single_node_wal",
+                        "command": cmd,
+                        "pipeline": pipe,
+                        "sessions": 32,
+                        "qps": base_qps,
+                        "p50_us": 80.0 + p_idx * 40.0,
+                        "p95_us": 140.0 + p_idx * 70.0,
+                        "p99_us": 200.0 + p_idx * 100.0,
+                        "p999_us": 320.0 + p_idx * 150.0,
+                        "peak_rss_byte": 67108864 + c_idx * 1048576,
+                        "err_cnt": 0,
+                        "conn_reset_cnt": 0,
+                        "mismatch_cnt": 0,
+                        "appendonly": "engine_wal_default",
+                        "appendfsync": "engine_wal_always",
+                    }
+                )
+        groups.append(
+            {
+                "target": "valkey_9_2_2",
+                "durability_tier": "always",
+                "topology_tier": "single_node_wal",
+                "command": "GET",
+                "pipeline": 1,
+                "sessions": 32,
+                "qps": 95000.0,
+                "p50_us": 70.0,
+                "p95_us": 130.0,
+                "p99_us": 190.0,
+                "p999_us": 290.0,
+                "peak_rss_byte": 52428800,
+                "err_cnt": 0,
+                "conn_reset_cnt": 0,
+                "mismatch_cnt": 0,
+                "appendonly": "yes",
+                "appendfsync": "always",
+            }
+        )
+        base = {
+            "benchmark": "valkey_tcp",
+            "title": "anydb valkey tcp benchmark",
+            "driver": "memtier_benchmark",
+            "git_sha": "deadbeef",
+            "mismatch_cnt": 0,
+            "params": {
+                "ops": 10000,
+                "warmup": 500,
+                "pipeline": [1, 16, 64],
+                "sessions": [32],
+                "commands": list(cmds),
+                "keys": 10000,
+                "repeats": 3,
+                "durability_tier": "always",
+                "topology_tier": "single_node_wal",
+                "metering_enabled": False,
+            },
+            "checks": [
+                {"name": "valkey_tcp_matrix_complete", "passed": True, "detail": "ok"},
+                {"name": "zero_errors", "passed": True, "detail": "err_cnt=0"},
+                {"name": "zero_payload_mismatches", "passed": True, "detail": "mismatch_cnt=0"},
+                {"name": "valkey_persistence_verified", "passed": True, "detail": "always"},
+            ],
+            "group_li": groups,
+        }
+        bp = write_json(self.tmp, "vk-matrix-b.json", base)
+        proc_ok, out_ok = run_gate("--baseline", bp, "--current", bp, "--json", expect_json=True)
+        self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+        assert out_ok is not None
+        self.assertTrue(out_ok["passed"])
+        self.assertEqual(out_ok["suites"][0]["schema"], "valkey_tcp")
+
+        # Support memtier_benchmark ALL STATS / valkey-benchmark field layouts as well.
+        memtier_style = {
+            "benchmark": "valkey_tcp",
+            "driver": "valkey-benchmark",
+            "durability_tier": "quorum",
+            "mismatch_cnt": 0,
+            "params": {
+                "ops": 10000,
+                "warmup": 500,
+                "pipeline": [1, 64],
+                "sessions": [16],
+                "keys": 10000,
+                "repeats": 3,
+                "durability_tier": "quorum",
+                "metering_enabled": False,
+            },
+            "group_li": [
+                {
+                    "target": "anydb",
+                    "command": "SET",
+                    "pipeline": 1,
+                    "clients": 16,
+                    "ALL STATS": {
+                        "Totals": {
+                            "Ops/sec": 75000.0,
+                            "Percentile Latencies": {
+                                "p50.00": 0.12,
+                                "p95.00": 0.25,
+                                "p99.00": 0.40,
+                                "p99.90": 0.80,
+                            },
+                        }
+                    },
+                    "rss_byte": 67108864,
+                    "mismatch_cnt": 0,
+                },
+                {
+                    "target": "anydb",
+                    "command": "GET",
+                    "pipeline": 64,
+                    "clients": 16,
+                    "rps": 600000.0,
+                    "p50_ms": 0.90,
+                    "p95_ms": 1.60,
+                    "p99_ms": 2.20,
+                    "p999_ms": 3.50,
+                    "rss_byte": 67108864,
+                    "mismatch_cnt": 0,
+                },
+            ],
+        }
+        mp_alt = write_json(self.tmp, "vk-alt-b.json", memtier_style)
+        self.assertEqual(run_gate("--baseline", mp_alt, "--current", mp_alt)[0].returncode, 0)
+
+        # Missing or weak/disabled durability_tier must be rejected (exit 1).
+        missing_tier = copy.deepcopy(base)
+        del missing_tier["params"]["durability_tier"]
+        for grp in missing_tier["group_li"]:
+            del grp["durability_tier"]
+        mtp = write_json(self.tmp, "vk-missing-tier.json", missing_tier)
+        self.assertEqual(run_gate("--baseline", mtp, "--current", mtp)[0].returncode, 1)
+
+        for weak in ("none", "off", "memory"):
+            weak_rep = copy.deepcopy(base)
+            weak_rep["params"]["durability_tier"] = weak
+            for grp in weak_rep["group_li"]:
+                grp["durability_tier"] = weak
+            wp = write_json(self.tmp, f"vk-weak-{weak}.json", weak_rep)
+            self.assertEqual(run_gate("--baseline", wp, "--current", wp)[0].returncode, 1)
+
+        # Mixed strong vs weak persistence inside the same report must be rejected (exit 1).
+        for label, mutate in [
+            ("comp_everysec", lambda d: d["group_li"][-1].__setitem__("durability_tier", "everysec")),
+            ("comp_aof_no", lambda d: d["group_li"][-1].__setitem__("appendonly", "no")),
+            ("comp_fsync_everysec", lambda d: d["group_li"][-1].__setitem__("appendfsync", "everysec")),
+            ("err_cnt_gt0", lambda d: d["group_li"][0].__setitem__("err_cnt", 1)),
+            ("conn_reset_gt0", lambda d: d["group_li"][0].__setitem__("conn_reset_cnt", 1)),
+        ]:
+            with self.subTest(mix_case=label):
+                bad = copy.deepcopy(base)
+                mutate(bad)
+                cp = write_json(self.tmp, f"vk-mix-{label}.json", bad)
+                self.assertEqual(run_gate("--baseline", bp, "--current", cp)[0].returncode, 1)
+                self.assertEqual(
+                    run_gate("--baseline", bp, "--current", cp, "--ignore-competitor-regression")[0].returncode,
+                    1,
+                )
+
+        # Cross-report durability_tier / pipeline / driver mismatches exit 2.
+        for field, bad_val in (
+            ("durability_tier", "everysec"),
+            ("durability_tier", "quorum"),
+            ("pipeline", [1, 16]),
+            ("driver", "valkey-benchmark"),
+        ):
+            bad_s = copy.deepcopy(base)
+            bad_s["params"][field] = bad_val
+            if field == "durability_tier":
+                for grp in bad_s["group_li"]:
+                    grp["durability_tier"] = bad_val
+                    grp["appendfsync"] = "everysec" if bad_val == "everysec" else "always"
+            sp = write_json(self.tmp, f"vk-scale-{field}-{bad_val}.json", bad_s)
+            self.assertEqual(run_gate("--baseline", bp, "--current", sp)[0].returncode, 2)
+
+        # QPS drop > 10%, p99_us rise > 20%, peak_rss_byte rise > 20% exit 1.
+        drop_qps = copy.deepcopy(base)
+        drop_qps["group_li"][5]["qps"] *= 0.85
+        qp = write_json(self.tmp, "vk-drop-qps.json", drop_qps)
+        self.assertEqual(run_gate("--baseline", bp, "--current", qp)[0].returncode, 1)
+
+        rise_p99 = copy.deepcopy(base)
+        rise_p99["group_li"][10]["p99_us"] *= 1.25
+        lp = write_json(self.tmp, "vk-rise-p99.json", rise_p99)
+        self.assertEqual(run_gate("--baseline", bp, "--current", lp)[0].returncode, 1)
+
+        rise_rss = copy.deepcopy(base)
+        rise_rss["group_li"][0]["peak_rss_byte"] = int(
+            rise_rss["group_li"][0]["peak_rss_byte"] * 1.25
+        )
+        rp = write_json(self.tmp, "vk-rise-rss.json", rise_rss)
+        self.assertEqual(run_gate("--baseline", bp, "--current", rp)[0].returncode, 1)
+
+    def test_gate_no_args_baseline_self_check(self) -> None:
+        proc, out = run_gate("--json", expect_json=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        assert out is not None
+        self.assertTrue(out["passed"])
+        self.assertEqual(out["exit_code"], 0)
+        self.assertGreaterEqual(out["summary"]["total_suites"], 4)
 
     def test_bench_sh_gate_forward(self) -> None:
         p = str(BASELINE_DIR / "ycsb-8core.json")

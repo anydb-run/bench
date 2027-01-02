@@ -67,9 +67,29 @@
     "s3": {
       "max_throughput_drop_pct": 10.0,
       "max_latency_rise_pct": 20.0,
+      "max_rss_rise_pct": 20.0,
       "max_score_drop_pct": 10.0,
       "noise_floor": {
-        "latency_us": 5.0
+        "latency_us": 5.0,
+        "throughput_byte_s": 0.0,
+        "throughput_mib_s": 0.0,
+        "rss_byte": 1048576.0
+      },
+      "tiers": {
+        "inline": {
+          "max_size_byte": 16384,
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        },
+        "pack": {
+          "max_size_byte": 1048576,
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        },
+        "strip": {
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        }
       }
     },
     "mail": {
@@ -111,10 +131,21 @@
     "valkey_tcp": {
       "max_throughput_drop_pct": 10.0,
       "max_latency_rise_pct": 20.0,
+      "max_rss_rise_pct": 20.0,
       "max_score_drop_pct": 10.0,
+      "allowed_durability_tiers": [
+        "always",
+        "strong_always",
+        "everysec",
+        "ref_everysec",
+        "quorum",
+        "three_node_quorum",
+        "strong_quorum"
+      ],
       "noise_floor": {
         "latency_us": 5.0,
-        "throughput_ops": 0.0
+        "throughput_ops": 0.0,
+        "rss_byte": 1048576.0
       }
     },
     "worker_cross": {
@@ -139,8 +170,15 @@
       "err_cnt": 0.0,
       "row_mismatch_cnt": 0.0
     },
+    "s3_object": {
+      "err_cnt": 0.0,
+      "socket_error_cnt": 0.0,
+      "remaining_obj_cnt": 0.0
+    },
     "valkey_tcp": {
-      "mismatch_cnt": 0.0
+      "mismatch_cnt": 0.0,
+      "err_cnt": 0.0,
+      "conn_reset_cnt": 0.0
     },
     "worker_cross": {
       "internal_tcp_connect_cnt": 0.0,

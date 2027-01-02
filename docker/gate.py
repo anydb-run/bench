@@ -57,16 +57,23 @@ SCALE_KEYS = {
         "round_secs",
         "stream_window_bytes",
         "expected_group_cnt",
+        "durability_tier",
+        "persistence_tier",
+        "redundancy_tier",
+        "topology_tier",
     ),
     "mail": ("mode", "msg_bytes", "round_cnt", "round_secs", "expected_group_cnt"),
     "valkey_meter": ("ops", "warmup", "pipeline", "sessions", "keys", "repeats"),
     "valkey_tcp": (
         "ops",
         "warmup",
+        "pipeline",
         "sessions",
+        "commands",
         "keys",
         "repeats",
-        "persistence_tier",
+        "driver",
+        "durability_tier",
         "topology_tier",
         "metering_enabled",
     ),
@@ -161,6 +168,38 @@ def load_thresholds(path: str) -> dict[str, Any]:
     return data
 
 
+S3_INLINE_MAX_BYTE = 16 * 1024
+S3_PACK_MAX_BYTE = 1024 * 1024
+
+VALKEY_DURABILITY_MAP = {
+    "always": "always",
+    "strong_always": "always",
+    "everysec": "everysec",
+    "ref_everysec": "everysec",
+    "quorum": "quorum",
+    "three_node_quorum": "quorum",
+    "strong_quorum": "quorum",
+}
+VALKEY_AOF_DISABLED = ("no", "off", "false", "0", "disabled", "none")
+
+
+def s3_placement_tier(size_byte: Any) -> str | None:
+    v = finite_float(size_byte)
+    if v is None or v <= 0.0:
+        return None
+    if v <= S3_INLINE_MAX_BYTE:
+        return "inline"
+    if v <= S3_PACK_MAX_BYTE:
+        return "pack"
+    return "strip"
+
+
+def normalize_valkey_durability(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    return VALKEY_DURABILITY_MAP.get(raw.strip().lower())
+
+
 def suite_policy(thresholds: dict[str, Any], schema: str) -> dict[str, Any]:
     defaults = thresholds.get("defaults") or {}
     suite_cfg = (thresholds.get("suites") or {}).get(schema) or {}
@@ -168,6 +207,8 @@ def suite_policy(thresholds: dict[str, Any], schema: str) -> dict[str, Any]:
     suite_noise = suite_cfg.get("noise_floor") or {}
     if isinstance(suite_noise, dict):
         base_noise.update(suite_noise)
+    tiers = suite_cfg.get("tiers")
+    allowed_tiers = suite_cfg.get("allowed_durability_tiers")
     return {
         "max_throughput_drop_pct": finite_float(
             suite_cfg.get("max_throughput_drop_pct", defaults.get("max_throughput_drop_pct", 10.0))
@@ -175,11 +216,23 @@ def suite_policy(thresholds: dict[str, Any], schema: str) -> dict[str, Any]:
         "max_latency_rise_pct": finite_float(
             suite_cfg.get("max_latency_rise_pct", defaults.get("max_latency_rise_pct", 20.0))
         ),
+        "max_rss_rise_pct": finite_float(
+            suite_cfg.get(
+                "max_rss_rise_pct",
+                suite_cfg.get("max_latency_rise_pct", defaults.get("max_latency_rise_pct", 20.0)),
+            )
+        ),
         "max_score_drop_pct": finite_float(
             suite_cfg.get("max_score_drop_pct", defaults.get("max_score_drop_pct", 10.0))
         ),
         "require_checks_pass": bool(
             suite_cfg.get("require_checks_pass", defaults.get("require_checks_pass", True))
+        ),
+        "tiers": tiers if isinstance(tiers, dict) else {},
+        "allowed_durability_tiers": (
+            [str(t).strip().lower() for t in allowed_tiers if isinstance(t, str)]
+            if isinstance(allowed_tiers, list)
+            else None
         ),
         "noise_floor": base_noise,
     }
@@ -198,7 +251,9 @@ def detect_schema(data: Any, path: str) -> str:
     if data.get("benchmark") == "point_in_mt" and isinstance(data.get("results"), list):
         return "point_in_mt"
 
-    if data.get("benchmark") == "valkey_tcp" and isinstance(data.get("group_li"), list):
+    if data.get("benchmark") == "valkey_tcp" and any(
+        isinstance(data.get(k), list) for k in ("group_li", "results", "row_li")
+    ):
         return "valkey_tcp"
 
     if data.get("benchmark") == "worker_cross" and isinstance(data.get("group_li"), list):
@@ -208,10 +263,15 @@ def detect_schema(data: Any, path: str) -> str:
         if "metering_enabled" in data or "valkey" in title or "meter" in title:
             return "valkey_meter"
 
+    if ("valkey tcp" in title or "memtier_benchmark" in title or "valkey-benchmark" in title) and any(
+        isinstance(data.get(k), list) for k in ("group_li", "results")
+    ):
+        return "valkey_tcp"
+
     if "group_li" in data and isinstance(data.get("group_li"), list):
         if "mail" in title or "smtp" in title:
             return "mail"
-        if "s3" in title or "expected_group_cnt" in data:
+        if data.get("benchmark") == "s3" or "s3" in title or "expected_group_cnt" in data:
             return "s3"
 
     if "ycsb" in title or (first_row is not None and "ops_ratio" in first_row):
@@ -240,14 +300,34 @@ def detect_schema(data: Any, path: str) -> str:
 
 
 def extract_scale(schema: str, data: dict[str, Any]) -> dict[str, Any]:
+    if schema == "valkey_tcp":
+        params = data.get("params") if isinstance(data.get("params"), dict) else {}
+        out: dict[str, Any] = {}
+        for key in SCALE_KEYS[schema]:
+            if key == "durability_tier":
+                raw_tier = (
+                    params.get("durability_tier")
+                    or params.get("persistence_tier")
+                    or data.get("durability_tier")
+                    or data.get("persistence_tier")
+                )
+                if raw_tier is not None:
+                    norm = normalize_valkey_durability(raw_tier)
+                    out[key] = norm if norm is not None else str(raw_tier).strip().lower()
+                continue
+            if key in params:
+                out[key] = params[key]
+            elif key in data:
+                out[key] = data[key]
+        return out
     source = (
         data.get("params")
-        if schema in ("valkey_meter", "valkey_tcp", "worker_cross")
+        if schema in ("valkey_meter", "worker_cross")
         else data
     )
     if not isinstance(source, dict):
         return {}
-    out: dict[str, Any] = {}
+    out = {}
     for key in SCALE_KEYS[schema]:
         if key in source:
             out[key] = source[key]
@@ -342,9 +422,13 @@ def noise_unit_key(direction: str, unit: str) -> str:
             return "latency_ms"
         if u == "ns":
             return "latency_ns"
+        if u == "byte":
+            return "rss_byte"
     else:
-        if u in ("byte_s", "b/s", "mib/s", "mb/s"):
+        if u in ("byte_s", "b/s"):
             return "throughput_byte_s"
+        if u in ("mib/s", "mb/s"):
+            return "throughput_mib_s"
         if u == "tpmc":
             return "throughput_tpmc"
         if u in ("ops", "ops/s", "req/s", "qps"):
@@ -375,12 +459,18 @@ def parse_report(
         value: Any,
         direction: str,
         unit: str,
+        tier: str | None = None,
     ) -> None:
         v = finite_float(value)
         if v is None:
             return
         bucket = items.setdefault(item_key, {})
-        bucket[metric] = {"value": v, "direction": direction, "unit": unit}
+        entry: dict[str, Any] = {"value": v, "direction": direction, "unit": unit}
+        if tier:
+            entry["tier"] = tier
+        bucket[metric] = entry
+
+    durability_tier: str | None = None
 
     if schema == "ycsb":
         speedups: list[float | None] = []
@@ -510,9 +600,168 @@ def parse_report(
             add_metric(item_key, metric, val, direction, unit)
 
     elif schema == "s3":
+        if data.get("ryow_passed") is not True:
+            checks.append(
+                {
+                    "name": "gate_s3_ryow_passed",
+                    "passed": False,
+                    "detail": f"ryow_passed={data.get('ryow_passed')!r}",
+                }
+            )
+        ryow_cnt = finite_float(data.get("ryow_checked_cnt"))
+        if "ryow_checked_cnt" in data and (ryow_cnt is None or ryow_cnt < 1.0):
+            checks.append(
+                {
+                    "name": "gate_s3_ryow_checked_cnt",
+                    "passed": False,
+                    "detail": f"ryow_checked_cnt={data.get('ryow_checked_cnt')!r}",
+                }
+            )
+
+        cancel = data.get("cancel")
+        if not isinstance(cancel, dict):
+            checks.append(
+                {
+                    "name": "gate_s3_cancel_audit",
+                    "passed": False,
+                    "detail": f"cancel={cancel!r}",
+                }
+            )
+        else:
+            executed = cancel.get("executed")
+            cancel_passed = cancel.get("passed")
+            cancel_ok = isinstance(executed, bool) and (
+                (not executed and cancel_passed is not False)
+                or (executed and cancel_passed is True)
+            )
+            if executed and any(
+                cancel.get(sub) is False
+                for sub in (
+                    "range_prefix_ok",
+                    "range_terminal_chunk_absent",
+                    "put_absent_ok",
+                    "reread_ok",
+                )
+            ):
+                cancel_ok = False
+            if not cancel_ok:
+                checks.append(
+                    {
+                        "name": "gate_s3_cancel_audit",
+                        "passed": False,
+                        "detail": (
+                            f"cancel.executed={executed!r} cancel.passed={cancel_passed!r}"
+                        ),
+                    }
+                )
+
+        cleanup = data.get("cleanup")
+        if not isinstance(cleanup, dict):
+            checks.append(
+                {
+                    "name": "gate_s3_cleanup_clean",
+                    "passed": False,
+                    "detail": f"cleanup={cleanup!r}",
+                }
+            )
+        else:
+            rem_raw = cleanup.get("remaining_obj_cnt")
+            hard_limit_samples.append(
+                {
+                    "dimension": "s3_object",
+                    "metric": "remaining_obj_cnt",
+                    "value": finite_float(rem_raw),
+                    "raw_value": rem_raw,
+                    "unit": "count",
+                    "require_present": True,
+                }
+            )
+            if (
+                cleanup.get("clean") is not True
+                or cleanup.get("cleanup_err") is not None
+                or cleanup.get("bucket_deleted") is False
+            ):
+                checks.append(
+                    {
+                        "name": "gate_s3_cleanup_clean",
+                        "passed": False,
+                        "detail": (
+                            f"clean={cleanup.get('clean')!r} "
+                            f"bucket_deleted={cleanup.get('bucket_deleted')!r} "
+                            f"remaining={rem_raw!r} err={cleanup.get('cleanup_err')!r}"
+                        ),
+                    }
+                )
+
+        ablation = data.get("memory_ablation")
+        if isinstance(ablation, dict):
+            buf_peak = finite_float(ablation.get("buffered_peak_byte"))
+            stm_peak = finite_float(ablation.get("streamed_peak_byte"))
+            buf_st = ablation.get("buffered_status")
+            stm_st = ablation.get("streamed_status")
+            ablation_ok = True
+            if buf_peak is not None and stm_peak is not None and stm_peak > buf_peak + EPS:
+                ablation_ok = False
+            if isinstance(buf_st, int) and not (200 <= buf_st < 300):
+                ablation_ok = False
+            if isinstance(stm_st, int) and not (200 <= stm_st < 300):
+                ablation_ok = False
+            if not ablation_ok:
+                checks.append(
+                    {
+                        "name": "gate_s3_memory_ablation",
+                        "passed": False,
+                        "detail": (
+                            f"streamed_peak={stm_peak} buffered_peak={buf_peak} "
+                            f"statuses=({buf_st}, {stm_st})"
+                        ),
+                    }
+                )
+
         groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
+        if not groups:
+            checks.append(
+                {
+                    "name": "gate_s3_groups_non_empty",
+                    "passed": False,
+                    "detail": "group_li is empty",
+                }
+            )
         for group in groups:
             if not isinstance(group, dict):
+                continue
+            tier = s3_placement_tier(group.get("size_byte"))
+            warm = group.get("phase_warm") if isinstance(group.get("phase_warm"), dict) else {}
+            cold = group.get("phase_cold") if isinstance(group.get("phase_cold"), dict) else {}
+            for phase_name, phase in (("warm", warm), ("cold", cold)):
+                if not phase:
+                    continue
+                if "valid" in phase and phase.get("valid") is not True:
+                    checks.append(
+                        {
+                            "name": "gate_s3_groups_valid",
+                            "passed": False,
+                            "detail": (
+                                f"{group.get('size_byte', '?')}b-{group.get('dist', '?')}-"
+                                f"{group.get('mix', '?')}-c{group.get('concurrency', '?')} "
+                                f"{phase_name}.valid={phase.get('valid')!r}"
+                            ),
+                        }
+                    )
+                for err_key in ("err_cnt", "socket_error_cnt"):
+                    raw_err = phase.get(err_key)
+                    hard_limit_samples.append(
+                        {
+                            "dimension": "s3_object",
+                            "metric": err_key,
+                            "value": finite_float(raw_err),
+                            "raw_value": raw_err,
+                            "unit": "count",
+                            "require_present": "op_cnt" in phase,
+                        }
+                    )
+            target = str(group.get("target", "")).strip().lower()
+            if target and target not in ("anydb", "anydbd"):
                 continue
             item_key = (
                 f"{group.get('size_byte', '?')}b-"
@@ -521,17 +770,112 @@ def parse_report(
                 f"c{group.get('concurrency', '?')}"
             )
             items.setdefault(item_key, {})
-            warm = group.get("phase_warm") if isinstance(group.get("phase_warm"), dict) else {}
             tput = group.get("median_throughput_byte_s")
             if finite_float(tput) is None:
                 tput = warm.get("throughput_byte_s")
-            add_metric(item_key, "warm_throughput_byte_s", tput, "higher", "byte_s")
-            add_metric(item_key, "warm_p50_us", warm.get("p50_us"), "lower", "us")
-            add_metric(item_key, "warm_p95_us", warm.get("p95_us"), "lower", "us")
-            add_metric(item_key, "warm_p99_us", warm.get("p99_us"), "lower", "us")
-            add_metric(item_key, "warm_p999_us", warm.get("p999_us"), "lower", "us")
-            add_metric(item_key, "first_byte_p99_us", warm.get("first_byte_p99_us"), "lower", "us")
-            add_metric(item_key, "first_byte_p999_us", warm.get("first_byte_p999_us"), "lower", "us")
+            add_metric(item_key, "warm_throughput_byte_s", tput, "higher", "byte_s", tier=tier)
+            add_metric(item_key, "warm_p50_us", warm.get("p50_us"), "lower", "us", tier=tier)
+            add_metric(item_key, "warm_p95_us", warm.get("p95_us"), "lower", "us", tier=tier)
+            add_metric(item_key, "warm_p99_us", warm.get("p99_us"), "lower", "us", tier=tier)
+            add_metric(item_key, "warm_p999_us", warm.get("p999_us"), "lower", "us", tier=tier)
+            add_metric(
+                item_key,
+                "first_byte_p50_us",
+                warm.get("first_byte_p50_us"),
+                "lower",
+                "us",
+                tier=tier,
+            )
+            add_metric(
+                item_key,
+                "first_byte_p99_us",
+                warm.get("first_byte_p99_us"),
+                "lower",
+                "us",
+                tier=tier,
+            )
+            add_metric(
+                item_key,
+                "first_byte_p999_us",
+                warm.get("first_byte_p999_us"),
+                "lower",
+                "us",
+                tier=tier,
+            )
+            add_metric(item_key, "warm_rss_byte", warm.get("rss_byte"), "lower", "byte", tier=tier)
+            if cold:
+                add_metric(
+                    item_key,
+                    "cold_throughput_byte_s",
+                    cold.get("throughput_byte_s"),
+                    "higher",
+                    "byte_s",
+                    tier=tier,
+                )
+                add_metric(item_key, "cold_p50_us", cold.get("p50_us"), "lower", "us", tier=tier)
+                add_metric(item_key, "cold_p95_us", cold.get("p95_us"), "lower", "us", tier=tier)
+                add_metric(item_key, "cold_p99_us", cold.get("p99_us"), "lower", "us", tier=tier)
+                add_metric(
+                    item_key,
+                    "cold_first_byte_p99_us",
+                    cold.get("first_byte_p99_us"),
+                    "lower",
+                    "us",
+                    tier=tier,
+                )
+
+        tier_amps = data.get("tier_amp_li") if isinstance(data.get("tier_amp_li"), list) else []
+        for entry in tier_amps:
+            if not isinstance(entry, dict):
+                continue
+            tier_name = str(entry.get("tier") or s3_placement_tier(entry.get("size_byte")) or "?")
+            t_key = (
+                f"tier-{tier_name}-"
+                f"{entry.get('pattern', '?')}-"
+                f"{entry.get('size_byte', '?')}b-"
+                f"{entry.get('dist', '?')}-"
+                f"{entry.get('mix', '?')}-"
+                f"c{entry.get('concurrency', '?')}"
+            )
+            items.setdefault(t_key, {})
+            add_metric(t_key, "warm_mib_s", entry.get("warm_mib_s"), "higher", "mib/s", tier=tier_name)
+            add_metric(t_key, "warm_p99_us", entry.get("warm_p99_us"), "lower", "us", tier=tier_name)
+            s_amp = entry.get("server_amp")
+            if isinstance(s_amp, dict):
+                add_metric(
+                    t_key,
+                    "gateway_write_amp",
+                    s_amp.get("gateway_write_amp"),
+                    "lower",
+                    "ratio",
+                    tier=tier_name,
+                )
+                add_metric(
+                    t_key,
+                    "obj_pool_write_amp",
+                    s_amp.get("obj_pool_write_amp"),
+                    "lower",
+                    "ratio",
+                    tier=tier_name,
+                )
+
+        srv_amp = data.get("server_write_amp")
+        if isinstance(srv_amp, dict):
+            items.setdefault("server_write_amp", {})
+            add_metric(
+                "server_write_amp",
+                "gateway_write_amp",
+                srv_amp.get("gateway_write_amp"),
+                "lower",
+                "ratio",
+            )
+            add_metric(
+                "server_write_amp",
+                "obj_pool_write_amp",
+                srv_amp.get("obj_pool_write_amp"),
+                "lower",
+                "ratio",
+            )
 
     elif schema == "mail":
         groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
@@ -608,6 +952,50 @@ def parse_report(
             )
 
     elif schema == "valkey_tcp":
+        params = data.get("params") if isinstance(data.get("params"), dict) else {}
+        groups = next(
+            (data.get(k) for k in ("group_li", "results", "row_li") if isinstance(data.get(k), list)),
+            [],
+        )
+        raw_report_tier = (
+            params.get("durability_tier")
+            or params.get("persistence_tier")
+            or data.get("durability_tier")
+            or data.get("persistence_tier")
+        )
+        raw_report_topo = params.get("topology_tier") or data.get("topology_tier")
+        if not raw_report_tier and groups:
+            group_tiers = {
+                str(g.get("durability_tier") or g.get("persistence_tier") or "").strip()
+                for g in groups
+                if isinstance(g, dict)
+            }
+            if len(group_tiers) == 1:
+                only_tier = next(iter(group_tiers))
+                if only_tier:
+                    raw_report_tier = only_tier
+
+        norm_report_tier: str | None = None
+        if not isinstance(raw_report_tier, str) or not raw_report_tier.strip():
+            checks.append(
+                {
+                    "name": "gate_valkey_durability_tier_present",
+                    "passed": False,
+                    "detail": "missing durability_tier/persistence_tier",
+                }
+            )
+        else:
+            durability_tier = raw_report_tier.strip()
+            norm_report_tier = normalize_valkey_durability(raw_report_tier)
+            if norm_report_tier is None:
+                checks.append(
+                    {
+                        "name": "gate_valkey_durability_tier_valid",
+                        "passed": False,
+                        "detail": f"unsupported durability_tier={raw_report_tier!r}",
+                    }
+                )
+
         raw_root_mm = data.get("mismatch_cnt")
         hard_limit_samples.append(
             {
@@ -619,7 +1007,7 @@ def parse_report(
                 "require_present": True,
             }
         )
-        groups = data.get("group_li") if isinstance(data.get("group_li"), list) else []
+        saw_anydb = False
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -634,20 +1022,163 @@ def parse_report(
                     "require_present": True,
                 }
             )
-            target = str(group.get("target", ""))
-            if target != "anydb":
+            for err_key in ("err_cnt", "conn_reset_cnt"):
+                raw_err = group.get(err_key)
+                hard_limit_samples.append(
+                    {
+                        "dimension": "valkey_tcp",
+                        "metric": err_key,
+                        "value": finite_float(raw_err),
+                        "raw_value": raw_err,
+                        "unit": "count",
+                        "require_present": False,
+                    }
+                )
+
+            raw_target = str(group.get("target", "")).strip()
+            target = raw_target or "anydb"
+
+            # Enforce uniform durability tier across all targets to prevent strong-vs-weak mixing.
+            g_raw_tier = group.get("durability_tier") or group.get("persistence_tier")
+            if g_raw_tier is not None:
+                g_norm_tier = normalize_valkey_durability(g_raw_tier)
+                if g_norm_tier is None or (
+                    norm_report_tier is not None and g_norm_tier != norm_report_tier
+                ):
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": (
+                                f"target={target} tier={g_raw_tier!r} "
+                                f"conflicts with report tier={raw_report_tier!r}"
+                            ),
+                        }
+                    )
+            g_topo = group.get("topology_tier")
+            if (
+                g_topo is not None
+                and raw_report_topo is not None
+                and str(g_topo).strip() != str(raw_report_topo).strip()
+            ):
+                checks.append(
+                    {
+                        "name": "gate_valkey_durability_alignment",
+                        "passed": False,
+                        "detail": (
+                            f"target={target} topology_tier={g_topo!r} "
+                            f"!= report topology_tier={raw_report_topo!r}"
+                        ),
+                    }
+                )
+            if "appendonly" in group and group.get("appendonly") is not None:
+                aof = str(group.get("appendonly")).strip().lower()
+                if aof in VALKEY_AOF_DISABLED:
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"target={target} appendonly={aof!r} disabled",
+                        }
+                    )
+            if "appendfsync" in group and group.get("appendfsync") is not None:
+                fsync = str(group.get("appendfsync")).strip().lower()
+                if norm_report_tier in ("always", "quorum") and fsync not in (
+                    "always",
+                    "engine_wal_always",
+                    "quorum",
+                ):
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": (
+                                f"target={target} appendfsync={fsync!r} "
+                                f"weaker than {norm_report_tier}"
+                            ),
+                        }
+                    )
+                elif norm_report_tier == "everysec" and fsync not in (
+                    "everysec",
+                    "always",
+                    "engine_wal_always",
+                ):
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": (
+                                f"target={target} appendfsync={fsync!r} "
+                                f"weaker than everysec"
+                            ),
+                        }
+                    )
+
+            if target.lower() not in ("anydb", "anydbd"):
                 continue
+            saw_anydb = True
+            sessions = group.get("sessions")
+            if sessions is None:
+                sessions = group.get("clients", group.get("threads", "?"))
             item_key = (
                 f"{target}-"
                 f"{group.get('command', '?')}-"
                 f"p{group.get('pipeline', '?')}-"
-                f"c{group.get('sessions', '?')}"
+                f"c{sessions}"
             )
             items.setdefault(item_key, {})
-            add_metric(item_key, "qps", group.get("qps"), "higher", "ops")
-            for key in ("p50_us", "p95_us", "p99_us", "p999_us"):
-                add_metric(item_key, key, group.get(key), "lower", "us")
-            add_metric(item_key, "peak_rss_byte", group.get("peak_rss_byte"), "lower", "byte")
+
+            # Support valkey_tcp.rs, memtier_benchmark, and valkey-benchmark field layouts.
+            qps = group.get("qps")
+            if finite_float(qps) is None:
+                qps = group.get("ops_per_s")
+            if finite_float(qps) is None:
+                qps = group.get("rps")
+            all_stats = group.get("ALL STATS") if isinstance(group.get("ALL STATS"), dict) else {}
+            totals = all_stats.get("Totals") if isinstance(all_stats.get("Totals"), dict) else {}
+            if finite_float(qps) is None:
+                qps = totals.get("Ops/sec")
+            add_metric(item_key, "qps", qps, "higher", "ops")
+
+            pct_lat = (
+                group.get("Percentile Latencies")
+                if isinstance(group.get("Percentile Latencies"), dict)
+                else totals.get("Percentile Latencies")
+            )
+            if not isinstance(pct_lat, dict):
+                pct_lat = {}
+
+            for us_key, ms_key, pct_keys in (
+                ("p50_us", "p50_ms", ("p50.00", "p50")),
+                ("p95_us", "p95_ms", ("p95.00", "p95")),
+                ("p99_us", "p99_ms", ("p99.00", "p99")),
+                ("p999_us", "p999_ms", ("p99.90", "p99.9")),
+            ):
+                lat_val = group.get(us_key)
+                if finite_float(lat_val) is None:
+                    ms_val = finite_float(group.get(ms_key))
+                    if ms_val is None:
+                        for pk in pct_keys:
+                            ms_val = finite_float(pct_lat.get(pk))
+                            if ms_val is not None:
+                                break
+                    if ms_val is not None:
+                        lat_val = ms_val * 1000.0
+                add_metric(item_key, us_key, lat_val, "lower", "us")
+
+            rss_val = group.get("peak_rss_byte")
+            if finite_float(rss_val) is None:
+                rss_val = group.get("rss_byte")
+            add_metric(item_key, "peak_rss_byte", rss_val, "lower", "byte")
+
+        if not saw_anydb:
+            checks.append(
+                {
+                    "name": "gate_valkey_anydb_present",
+                    "passed": False,
+                    "detail": "missing anydb group in valkey_tcp report",
+                }
+            )
 
     elif schema == "worker_cross":
         raw_mm = data.get("mismatch_cnt")
@@ -804,6 +1335,7 @@ def parse_report(
         "score": score,
         "items": items,
         "hard_limit_samples": hard_limit_samples,
+        "durability_tier": durability_tier,
     }
 
 
@@ -901,6 +1433,21 @@ def evaluate_suite(
             if not chk["passed"]:
                 checks_failed.append(chk)
 
+    allowed_tiers = policy.get("allowed_durability_tiers")
+    cur_tier = cur.get("durability_tier")
+    if allowed_tiers is not None and isinstance(cur_tier, str) and cur_tier:
+        norm_cur_tier = normalize_valkey_durability(cur_tier)
+        if cur_tier.lower() not in allowed_tiers and (
+            norm_cur_tier is None or norm_cur_tier not in allowed_tiers
+        ):
+            checks_failed.append(
+                {
+                    "name": "gate_valkey_durability_tier_allowed",
+                    "passed": False,
+                    "detail": f"durability_tier={cur_tier!r} not in {allowed_tiers!r}",
+                }
+            )
+
     hard_limit_failures = check_hard_limits(cur, thresholds)
 
     if base is None:
@@ -952,6 +1499,8 @@ def evaluate_suite(
             noise_floor = policy["noise_floor"]
             max_drop = policy["max_throughput_drop_pct"]
             max_rise = policy["max_latency_rise_pct"]
+            max_rss_rise = policy.get("max_rss_rise_pct", max_rise)
+            tier_policies = policy.get("tiers") or {}
 
             for item_key in sorted(base_items):
                 if item_key not in cur_items:
@@ -971,6 +1520,23 @@ def evaluate_suite(
                         continue
                     direction = b_entry["direction"]
                     unit = b_entry["unit"]
+                    tier_name = b_entry.get("tier") or c_entry.get("tier")
+                    tier_cfg = (
+                        tier_policies.get(tier_name)
+                        if tier_name and isinstance(tier_policies.get(tier_name), dict)
+                        else None
+                    )
+                    eff_max_drop = max_drop
+                    eff_max_rise = max_rise
+                    if tier_cfg is not None:
+                        t_drop = finite_float(tier_cfg.get("max_throughput_drop_pct"))
+                        t_rise = finite_float(tier_cfg.get("max_latency_rise_pct"))
+                        if t_drop is not None:
+                            eff_max_drop = t_drop
+                        if t_rise is not None:
+                            eff_max_rise = t_rise
+                    if unit.lower() == "byte" and direction == "lower":
+                        eff_max_rise = max_rss_rise if max_rss_rise is not None else eff_max_rise
                     floor_key = noise_unit_key(direction, unit)
                     floor = finite_float(noise_floor.get(floor_key, 0.0)) or 0.0
                     is_real_time_or_tput = (direction == "higher") or (
@@ -991,7 +1557,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": -drop_pct,
-                                    "threshold_pct": max_drop if max_drop is not None else 0.0,
+                                    "threshold_pct": eff_max_drop if eff_max_drop is not None else 0.0,
                                     "unit": unit,
                                     "reason": "non_positive_throughput",
                                 }
@@ -1010,7 +1576,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": rise_pct,
-                                    "threshold_pct": max_rise if max_rise is not None else 0.0,
+                                    "threshold_pct": eff_max_rise if eff_max_rise is not None else 0.0,
                                     "unit": unit,
                                     "reason": "non_positive_latency",
                                 }
@@ -1026,7 +1592,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": 100.0,
-                                    "threshold_pct": max_rise if max_rise is not None else 0.0,
+                                    "threshold_pct": eff_max_rise if eff_max_rise is not None else 0.0,
                                     "unit": unit,
                                     "reason": "negative_metric",
                                 }
@@ -1035,8 +1601,8 @@ def evaluate_suite(
                             abs_rise = c_val - b_val
                             rise_pct = abs_rise / b_val * 100.0
                             if (
-                                max_rise is not None
-                                and rise_pct > max_rise + EPS
+                                eff_max_rise is not None
+                                and rise_pct > eff_max_rise + EPS
                                 and abs_rise > floor + EPS
                             ):
                                 regressions.append(
@@ -1047,7 +1613,7 @@ def evaluate_suite(
                                         "baseline": b_val,
                                         "current": c_val,
                                         "delta_pct": rise_pct,
-                                        "threshold_pct": max_rise,
+                                        "threshold_pct": eff_max_rise,
                                         "unit": unit,
                                     }
                                 )
@@ -1062,15 +1628,15 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": 100.0,
-                                    "threshold_pct": max_rise if max_rise is not None else 0.0,
+                                    "threshold_pct": eff_max_rise if eff_max_rise is not None else 0.0,
                                     "unit": unit,
                                     "reason": "negative_metric",
                                 }
                             )
                         elif (
                             c_val > 0.0
-                            and max_rise is not None
-                            and c_val > max_rise + EPS
+                            and eff_max_rise is not None
+                            and c_val > eff_max_rise + EPS
                             and c_val > floor + EPS
                         ):
                             regressions.append(
@@ -1081,7 +1647,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": c_val,
-                                    "threshold_pct": max_rise,
+                                    "threshold_pct": eff_max_rise,
                                     "unit": unit,
                                 }
                             )
@@ -1090,8 +1656,8 @@ def evaluate_suite(
                         abs_drop = b_val - c_val
                         drop_pct = abs_drop / b_val * 100.0
                         if (
-                            max_drop is not None
-                            and drop_pct > max_drop + EPS
+                            eff_max_drop is not None
+                            and drop_pct > eff_max_drop + EPS
                             and abs_drop > floor + EPS
                         ):
                             regressions.append(
@@ -1102,7 +1668,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": -drop_pct,
-                                    "threshold_pct": max_drop,
+                                    "threshold_pct": eff_max_drop,
                                     "unit": unit,
                                 }
                             )
@@ -1110,8 +1676,8 @@ def evaluate_suite(
                         abs_rise = c_val - b_val
                         rise_pct = abs_rise / b_val * 100.0
                         if (
-                            max_rise is not None
-                            and rise_pct > max_rise + EPS
+                            eff_max_rise is not None
+                            and rise_pct > eff_max_rise + EPS
                             and abs_rise > floor + EPS
                         ):
                             regressions.append(
@@ -1122,7 +1688,7 @@ def evaluate_suite(
                                     "baseline": b_val,
                                     "current": c_val,
                                     "delta_pct": rise_pct,
-                                    "threshold_pct": max_rise,
+                                    "threshold_pct": eff_max_rise,
                                     "unit": unit,
                                 }
                             )
@@ -1238,6 +1804,17 @@ def emit(result: dict[str, Any], json_out: bool) -> int:
     return int(result["exit_code"])
 
 
+def discover_baseline_reports(thresholds_path: str) -> list[str]:
+    baseline_dir = Path(thresholds_path).resolve().parent
+    if not baseline_dir.is_dir():
+        return []
+    return sorted(
+        str(p)
+        for p in baseline_dir.glob("*.json")
+        if p.name != Path(thresholds_path).name and p.is_file()
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1248,10 +1825,18 @@ def main(argv: list[str] | None = None) -> int:
     warnings: list[str] = []
     suite_results: list[dict[str, Any]] = []
 
-    if not baseline_paths:
-        errors.append("--baseline requires at least one JSON report path")
-    if not current_paths:
-        errors.append("--current requires at least one JSON report path")
+    self_check_mode = not baseline_paths and not current_paths
+    if self_check_mode:
+        default_reports = discover_baseline_reports(args.thresholds)
+        if not default_reports:
+            errors.append(
+                f"no baseline JSON reports found under '{Path(args.thresholds).resolve().parent}'"
+            )
+    else:
+        if not baseline_paths:
+            errors.append("--baseline requires at least one JSON report path")
+        if not current_paths:
+            errors.append("--current requires at least one JSON report path")
 
     if errors:
         return emit(
@@ -1275,16 +1860,36 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         thresholds = load_thresholds(args.thresholds)
-        base_map = load_report_map(
-            baseline_paths,
-            "baseline",
-            ignore_competitor_regression=args.ignore_competitor_regression,
-        )
-        cur_map = load_report_map(
-            current_paths,
-            "current",
-            ignore_competitor_regression=args.ignore_competitor_regression,
-        )
+        if self_check_mode:
+            for report_path in default_reports:
+                report = parse_report(
+                    report_path,
+                    ignore_competitor_regression=args.ignore_competitor_regression,
+                )
+                suite_res, s_errs, s_warns = evaluate_suite(
+                    report["schema"],
+                    report,
+                    report,
+                    thresholds,
+                    args.allow_missing,
+                    ignore_competitor_regression=args.ignore_competitor_regression,
+                )
+                suite_results.append(suite_res)
+                errors.extend(s_errs)
+                warnings.extend(s_warns)
+            base_map: dict[str, dict[str, Any]] = {}
+            cur_map: dict[str, dict[str, Any]] = {}
+        else:
+            base_map = load_report_map(
+                baseline_paths,
+                "baseline",
+                ignore_competitor_regression=args.ignore_competitor_regression,
+            )
+            cur_map = load_report_map(
+                current_paths,
+                "current",
+                ignore_competitor_regression=args.ignore_competitor_regression,
+            )
     except GateInputError as exc:
         errors.append(str(exc))
         return emit(
@@ -1306,26 +1911,27 @@ def main(argv: list[str] | None = None) -> int:
             args.json_out,
         )
 
-    all_schemas = sorted(set(base_map) | set(cur_map))
-    for schema in all_schemas:
-        if schema not in cur_map:
-            msg = f"missing current report for baseline schema '{schema}' (baseline='{base_map[schema]['path']}')"
-            if args.allow_missing:
-                warnings.append(msg)
-            else:
-                errors.append(msg)
-            continue
-        suite_res, s_errs, s_warns = evaluate_suite(
-            schema,
-            base_map.get(schema),
-            cur_map[schema],
-            thresholds,
-            args.allow_missing,
-            ignore_competitor_regression=args.ignore_competitor_regression,
-        )
-        suite_results.append(suite_res)
-        errors.extend(s_errs)
-        warnings.extend(s_warns)
+    if not self_check_mode:
+        all_schemas = sorted(set(base_map) | set(cur_map))
+        for schema in all_schemas:
+            if schema not in cur_map:
+                msg = f"missing current report for baseline schema '{schema}' (baseline='{base_map[schema]['path']}')"
+                if args.allow_missing:
+                    warnings.append(msg)
+                else:
+                    errors.append(msg)
+                continue
+            suite_res, s_errs, s_warns = evaluate_suite(
+                schema,
+                base_map.get(schema),
+                cur_map[schema],
+                thresholds,
+                args.allow_missing,
+                ignore_competitor_regression=args.ignore_competitor_regression,
+            )
+            suite_results.append(suite_res)
+            errors.extend(s_errs)
+            warnings.extend(s_warns)
 
     failed_checks = sum(len(s["checks_failed"]) for s in suite_results)
     failed_hard_limits = sum(len(s["hard_limit_failures"]) for s in suite_results)
