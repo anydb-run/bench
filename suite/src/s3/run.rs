@@ -10,7 +10,6 @@
 use std::{
   future::Future,
   io, process,
-  rc::Rc,
   time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 

@@ -35,6 +35,7 @@ use sonic_rs::{
 };
 
 type MatrixOut = (Vec<GroupRow>, Vec<u64>, ValkeyPersistenceProbe);
+type MeterCfgKey = (Option<usize>, Option<usize>);
 
 struct GroupRow {
   spec: GroupSpec,
@@ -264,7 +265,7 @@ fn load_meter_delta(path: &str, group_li: &[GroupRow]) -> Result<Vec<MeterDelta>
     ("overwrite_write", CmdKind::Set),
     ("script", CmdKind::Evalsha),
   ] {
-    let mut cfg_li: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    let mut cfg_li: Vec<MeterCfgKey> = Vec::new();
     for item in raw_li {
       if item.get("scenario").and_then(JsonValueTrait::as_str) != Some(sc) {
         continue;
