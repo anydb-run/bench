@@ -1,11 +1,10 @@
-//! Native `hio` async TCP RESP2 pipeline client, seeder, and worker driver.
+//! Native `hio` async TCP RESP2 pipeline client and worker driver.
 
 use core::str::from_utf8;
 use std::{mem, net::SocketAddr, rc::Rc, thread::available_parallelism, time::Instant};
 
 use anydb_bench::hist::Hist;
 use hio::{
-  RuntimeBuilder,
   buf::{ReadRentExt, WriteRentExt},
   current_net_core,
   rt::run_each_unpinned_with,
@@ -20,8 +19,8 @@ type Res<T> = Result<T, String>;
 type WorkerOut = (usize, Instant, Instant, Hist, Errs);
 
 const RNG_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
-const LUA_SCRIPT: &str = "return redis.call('INCR', KEYS[1])";
-const PAYLOAD: &str = "valkey_tcp_bench_payload_64bytes_0123456789abcdefghijklmnopqr";
+pub(super) const LUA_SCRIPT: &str = "return redis.call('INCR', KEYS[1])";
+pub(super) const PAYLOAD: &str = "valkey_tcp_bench_payload_64bytes_0123456789abcdefghijklmnopqr";
 
 /// Matrix point specification.
 #[derive(Clone, Copy)]
@@ -42,20 +41,12 @@ pub(super) struct SampleRun(
   pub(super) u64,
 );
 
-/// Probed `CONFIG GET appendonly` / `appendfsync` persistence settings.
-#[derive(Clone)]
-pub(super) struct ValkeyPersistenceProbe {
-  pub(super) appendonly: String,
-  pub(super) appendfsync: String,
-  pub(super) verified: bool,
-}
-
 #[derive(Default)]
-struct Errs {
-  tot: u64,
+pub(super) struct Errs {
+  pub(super) tot: u64,
   conn_reset: u64,
   mismatch: u64,
-  last: Option<String>,
+  pub(super) last: Option<String>,
 }
 
 impl Errs {
@@ -87,14 +78,14 @@ impl Errs {
   }
 }
 
-struct RespConn {
-  stream: TcpStream,
-  tx: Vec<u8>,
+pub(super) struct RespConn {
+  pub(super) stream: TcpStream,
+  pub(super) tx: Vec<u8>,
   rx: Vec<u8>,
   rx_pos: usize,
 }
 
-enum RespVal {
+pub(super) enum RespVal {
   Simple(String),
   Int(i64),
   Bulk(Option<Vec<u8>>),
@@ -136,7 +127,7 @@ fn next_rng(s: &mut u64) -> u64 {
   v
 }
 
-fn push_cmd(out: &mut Vec<u8>, ibuf: &mut IntBuf, args: &[&[u8]]) {
+pub(super) fn push_cmd(out: &mut Vec<u8>, ibuf: &mut IntBuf, args: &[&[u8]]) {
   out.push(b'*');
   out.extend_from_slice(ibuf.format(args.len()).as_bytes());
   out.extend_from_slice(b"\r\n");
@@ -149,40 +140,62 @@ fn push_cmd(out: &mut Vec<u8>, ibuf: &mut IntBuf, args: &[&[u8]]) {
   }
 }
 
-fn encode_op(out: &mut Vec<u8>, ibuf: &mut IntBuf, cmd: CmdKind, key_id: usize, sha: &str) {
-  let mut kbuf = [0_u8; 40];
-  let kstr = ibuf.format(key_id);
-  let pfx = match cmd {
-    CmdKind::Get | CmdKind::Set => "vk:",
-    CmdKind::Incr => "vk:cnt:",
-    CmdKind::Hset => "vk:h:",
-    CmdKind::Lpush => "vk:l:",
-    CmdKind::Zadd => "vk:z:",
-    CmdKind::Evalsha => "vk:lua:",
-  };
+pub(super) fn format_key<'a>(kbuf: &'a mut [u8; 40], pfx: &str, kstr: &str) -> &'a [u8] {
   let (pl, kl) = (pfx.len(), kstr.len());
   kbuf[..pl].copy_from_slice(pfx.as_bytes());
   kbuf[pl..pl + kl].copy_from_slice(kstr.as_bytes());
-  let key = &kbuf[..pl + kl];
+  &kbuf[..pl + kl]
+}
+
+fn format_key_member<'a>(mb: &'a mut [u8; 32], kstr: &str) -> &'a [u8] {
+  mb[..2].copy_from_slice(b"m:");
+  mb[2..2 + kstr.len()].copy_from_slice(kstr.as_bytes());
+  &mb[..2 + kstr.len()]
+}
+
+pub(super) fn encode_op(
+  out: &mut Vec<u8>,
+  ibuf: &mut IntBuf,
+  cmd: CmdKind,
+  key_id: usize,
+  sha: &str,
+) {
+  let mut kbuf = [0_u8; 40];
+  let kstr = ibuf.format(key_id);
+  let key = format_key(&mut kbuf, cmd.key_prefix(), kstr);
   let mut sub = IntBuf::new();
   match cmd {
     CmdKind::Get => push_cmd(out, &mut sub, &[b"GET", key]),
     CmdKind::Set => push_cmd(out, &mut sub, &[b"SET", key, PAYLOAD.as_bytes()]),
     CmdKind::Incr => push_cmd(out, &mut sub, &[b"INCR", key]),
+    CmdKind::Del => push_cmd(out, &mut sub, &[b"DEL", key]),
+    CmdKind::Exists => push_cmd(out, &mut sub, &[b"EXISTS", key]),
+    CmdKind::Ttl => push_cmd(out, &mut sub, &[b"TTL", key]),
     CmdKind::Hset => push_cmd(out, &mut sub, &[b"HSET", key, b"f0", PAYLOAD.as_bytes()]),
+    CmdKind::Hget => push_cmd(out, &mut sub, &[b"HGET", key, b"f0"]),
     CmdKind::Lpush => push_cmd(out, &mut sub, &[b"LPUSH", key, PAYLOAD.as_bytes()]),
     CmdKind::Zadd => {
       let mut mb = [0_u8; 32];
-      mb[..2].copy_from_slice(b"m:");
-      mb[2..2 + kl].copy_from_slice(kstr.as_bytes());
-      push_cmd(out, &mut sub, &[b"ZADD", key, b"1", &mb[..2 + kl]]);
+      let member = format_key_member(&mut mb, kstr);
+      push_cmd(out, &mut sub, &[b"ZADD", key, b"1", member]);
     }
     CmdKind::Evalsha => push_cmd(out, &mut sub, &[b"EVALSHA", sha.as_bytes(), b"1", key]),
   }
 }
 
+fn describe_val(val: &RespVal) -> String {
+  match val {
+    RespVal::Simple(s) => format!("+{s}"),
+    RespVal::Int(v) => format!(":{v}"),
+    RespVal::Bulk(Some(b)) => format!("bulk(len={})", b.len()),
+    RespVal::Bulk(None) => String::from("nil"),
+    RespVal::Array(a) => format!("array(len={})", a.len()),
+    RespVal::Err(e) => format!("-{e}"),
+  }
+}
+
 impl RespConn {
-  async fn open(addr: SocketAddr, auth: Option<&AuthSpec>) -> Res<Self> {
+  pub(super) async fn open(addr: SocketAddr, auth: Option<&AuthSpec>) -> Res<Self> {
     let stream = TcpStream::connect(current_net_core(), addr)
       .await
       .map_err(|e| format!("connect {addr}: {e}"))?;
@@ -222,7 +235,7 @@ impl RespConn {
     Ok(conn)
   }
 
-  async fn flush(&mut self) -> Result<(), (bool, String)> {
+  pub(super) async fn flush(&mut self) -> Result<(), (bool, String)> {
     let (res, mut buf) = self.stream.write_all(mem::take(&mut self.tx)).await;
     buf.clear();
     self.tx = buf;
@@ -257,7 +270,7 @@ impl RespConn {
     }
   }
 
-  async fn read_reply(&mut self, depth: u8) -> Result<RespVal, (bool, String)> {
+  pub(super) async fn read_reply(&mut self, depth: u8) -> Result<RespVal, (bool, String)> {
     if depth > 8 {
       return Err((false, String::from("RESP array nesting > 8")));
     }
@@ -315,12 +328,12 @@ impl RespConn {
     match (cmd, reply) {
       (_, RespVal::Err(msg)) => errs.record(false, msg),
       (CmdKind::Set, RespVal::Simple(s)) if s.eq_ignore_ascii_case("OK") => {}
-      (CmdKind::Get, RespVal::Bulk(Some(b))) if b.as_slice() == PAYLOAD.as_bytes() => {}
-      (CmdKind::Incr, RespVal::Int(v)) if v >= 1 => {}
-      (CmdKind::Hset, RespVal::Int(v)) if (0..=1).contains(&v) => {}
-      (CmdKind::Lpush, RespVal::Int(v)) if v >= 1 => {}
-      (CmdKind::Zadd, RespVal::Int(v)) if (0..=1).contains(&v) => {}
-      (CmdKind::Evalsha, RespVal::Int(v)) if v >= 1 => {}
+      (CmdKind::Get | CmdKind::Hget, RespVal::Bulk(Some(b)))
+        if b.as_slice() == PAYLOAD.as_bytes() => {}
+      (CmdKind::Incr | CmdKind::Lpush | CmdKind::Evalsha, RespVal::Int(v)) if v >= 1 => {}
+      (CmdKind::Del | CmdKind::Hset | CmdKind::Zadd, RespVal::Int(v)) if (0..=1).contains(&v) => {}
+      (CmdKind::Exists, RespVal::Int(1)) => {}
+      (CmdKind::Ttl, RespVal::Int(v)) if v > 0 => {}
       (other_cmd, other_val) => errs.record_mismatch(format!(
         "{} unexpected reply: {}",
         other_cmd.name(),
@@ -329,7 +342,7 @@ impl RespConn {
     }
   }
 
-  async fn exec_batch(
+  pub(super) async fn exec_batch(
     &mut self,
     cmd: Option<CmdKind>,
     cnt: usize,
@@ -346,275 +359,6 @@ impl RespConn {
     }
     Ok(())
   }
-}
-
-fn describe_val(val: &RespVal) -> String {
-  match val {
-    RespVal::Simple(s) => format!("+{s}"),
-    RespVal::Int(v) => format!(":{v}"),
-    RespVal::Bulk(Some(b)) => format!("bulk(len={})", b.len()),
-    RespVal::Bulk(None) => String::from("nil"),
-    RespVal::Array(a) => format!("array(len={})", a.len()),
-    RespVal::Err(e) => format!("-{e}"),
-  }
-}
-
-fn extract_config_value(reply: RespVal) -> Result<String, String> {
-  match reply {
-    RespVal::Array(items) if items.len() >= 2 => match &items[1] {
-      RespVal::Bulk(Some(b)) => Ok(String::from_utf8_lossy(b).trim().to_ascii_lowercase()),
-      RespVal::Simple(s) => Ok(s.trim().to_ascii_lowercase()),
-      other => Err(format!("unexpected CONFIG value: {}", describe_val(other))),
-    },
-    RespVal::Err(msg) => Err(msg),
-    other => Err(format!("unexpected CONFIG reply: {}", describe_val(&other))),
-  }
-}
-
-async fn query_config_param(conn: &mut RespConn, key: &str) -> Result<String, String> {
-  let mut ibuf = IntBuf::new();
-  conn.tx.clear();
-  push_cmd(
-    &mut conn.tx,
-    &mut ibuf,
-    &[b"CONFIG", b"GET", key.as_bytes()],
-  );
-  conn.flush().await.map_err(|(_, m)| m)?;
-  let reply = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-  extract_config_value(reply)
-}
-
-/// Queries `CONFIG GET appendonly` and `CONFIG GET appendfsync` before benchmarking
-/// and validates them against `cfg.persistence_tier`.
-pub(super) async fn probe_valkey_persistence(
-  ep: &Endpoint,
-  target: TargetKind,
-  cfg: &CliCfg,
-) -> Res<ValkeyPersistenceProbe> {
-  let mut conn = RespConn::open(ep.addr, cfg.auth_for(target)).await?;
-  let aof_res = query_config_param(&mut conn, "appendonly").await;
-  let fsync_res = query_config_param(&mut conn, "appendfsync").await;
-  let _ = conn.stream.close().await;
-
-  match (aof_res, fsync_res) {
-    (Ok(appendonly), Ok(appendfsync)) => {
-      if appendonly != "yes" && appendonly != "on" {
-        return Err(format!(
-          "{} persistence mismatch: CONFIG appendonly='{appendonly}', expected 'yes'",
-          target.name()
-        ));
-      }
-      let tier_ok = match cfg.persistence_tier {
-        "strong_always" => appendfsync == "always",
-        "ref_everysec" => appendfsync == "everysec" || appendfsync == "always",
-        _ => false,
-      };
-      if !tier_ok {
-        return Err(format!(
-          "{} persistence mismatch: appendfsync='{appendfsync}' conflicts with --persistence-tier {}",
-          target.name(),
-          cfg.persistence_tier
-        ));
-      }
-      Ok(ValkeyPersistenceProbe {
-        appendonly,
-        appendfsync,
-        verified: true,
-      })
-    }
-    (Err(err), _) | (_, Err(err)) => {
-      if target == TargetKind::AnyDb && err.to_ascii_lowercase().contains("unsupported") {
-        Ok(ValkeyPersistenceProbe {
-          appendonly: String::from("engine_wal_default"),
-          appendfsync: String::from("engine_wal_always"),
-          verified: true,
-        })
-      } else {
-        Err(format!(
-          "{} CONFIG GET appendonly/appendfsync failed: {err}",
-          target.name()
-        ))
-      }
-    }
-  }
-}
-
-/// Runs an end-to-end write/readback payload verification for `cmd` on `ep`.
-pub(super) async fn verify_cmd_roundtrip(
-  ep: &Endpoint,
-  auth: Option<&AuthSpec>,
-  cmd: CmdKind,
-  sha: &str,
-) -> Res<()> {
-  let mut conn = RespConn::open(ep.addr, auth).await?;
-  let mut ibuf = IntBuf::new();
-  let res = match cmd {
-    CmdKind::Set | CmdKind::Get => {
-      let key = b"vk:verify:kv";
-      conn.tx.clear();
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"SET", key, PAYLOAD.as_bytes()]);
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      matches!(r1, RespVal::Simple(s) if s.eq_ignore_ascii_case("OK"))
-        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
-    }
-    CmdKind::Incr => {
-      let key = b"vk:verify:cnt";
-      conn.tx.clear();
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"INCR", key]);
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      match (r1, r2) {
-        (RespVal::Int(n), RespVal::Bulk(Some(b))) => {
-          n >= 1 && from_utf8(&b).ok().and_then(|s| s.parse::<i64>().ok()) == Some(n)
-        }
-        _ => false,
-      }
-    }
-    CmdKind::Hset => {
-      let key = b"vk:verify:h";
-      conn.tx.clear();
-      push_cmd(
-        &mut conn.tx,
-        &mut ibuf,
-        &[b"HSET", key, b"f0", PAYLOAD.as_bytes()],
-      );
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"HGET", key, b"f0"]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      matches!(r1, RespVal::Int(v) if (0..=1).contains(&v))
-        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
-    }
-    CmdKind::Lpush => {
-      let key = b"vk:verify:l";
-      conn.tx.clear();
-      push_cmd(
-        &mut conn.tx,
-        &mut ibuf,
-        &[b"LPUSH", key, PAYLOAD.as_bytes()],
-      );
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"LINDEX", key, b"0"]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      matches!(r1, RespVal::Int(n) if n >= 1)
-        && matches!(r2, RespVal::Bulk(Some(b)) if b.as_slice() == PAYLOAD.as_bytes())
-    }
-    CmdKind::Zadd => {
-      let key = b"vk:verify:z";
-      conn.tx.clear();
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"ZADD", key, b"1", b"m:verify"]);
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"ZSCORE", key, b"m:verify"]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      matches!(r1, RespVal::Int(v) if (0..=1).contains(&v))
-        && matches!(
-          r2,
-          RespVal::Bulk(Some(b)) if from_utf8(&b).ok().and_then(|s| s.parse::<f64>().ok()) == Some(1.0)
-        )
-    }
-    CmdKind::Evalsha => {
-      let key = b"vk:verify:lua";
-      conn.tx.clear();
-      push_cmd(
-        &mut conn.tx,
-        &mut ibuf,
-        &[b"EVALSHA", sha.as_bytes(), b"1", key],
-      );
-      push_cmd(&mut conn.tx, &mut ibuf, &[b"GET", key]);
-      conn.flush().await.map_err(|(_, m)| m)?;
-      let r1 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      let r2 = conn.read_reply(0).await.map_err(|(_, m)| m)?;
-      match (r1, r2) {
-        (RespVal::Int(n), RespVal::Bulk(Some(b))) => {
-          n >= 1 && from_utf8(&b).ok().and_then(|s| s.parse::<i64>().ok()) == Some(n)
-        }
-        _ => false,
-      }
-    }
-  };
-  let _ = conn.stream.close().await;
-  if res {
-    Ok(())
-  } else {
-    Err(format!(
-      "payload roundtrip mismatch for {} on {}",
-      cmd.name(),
-      ep.addr
-    ))
-  }
-}
-
-/// Loads the benchmark Lua script and seeds `keys` keys on `ep`.
-pub(super) async fn prepare_endpoint(
-  ep: &Endpoint,
-  auth: Option<&AuthSpec>,
-  keys: usize,
-) -> Res<String> {
-  let mut conn = RespConn::open(ep.addr, auth).await?;
-  let mut ibuf = IntBuf::new();
-  push_cmd(
-    &mut conn.tx,
-    &mut ibuf,
-    &[b"SCRIPT", b"LOAD", LUA_SCRIPT.as_bytes()],
-  );
-  conn.flush().await.map_err(|(_, m)| m)?;
-  let sha = match conn.read_reply(0).await.map_err(|(_, m)| m)? {
-    RespVal::Bulk(Some(bytes)) => String::from_utf8(bytes).map_err(err_s)?,
-    RespVal::Err(msg) => return Err(format!("SCRIPT LOAD failed: {msg}")),
-    _ => return Err(String::from("SCRIPT LOAD unexpected reply")),
-  };
-  let mut errs = Errs::default();
-  for start in (0..keys).step_by(256) {
-    let end = (start + 256).min(keys);
-    conn.tx.clear();
-    for k in start..end {
-      encode_op(&mut conn.tx, &mut ibuf, CmdKind::Set, k, &sha);
-    }
-    conn
-      .exec_batch(Some(CmdKind::Set), end - start, &mut errs)
-      .await
-      .map_err(|(_, m)| m)?;
-    if errs.tot > 0 {
-      return Err(errs.last.unwrap_or_else(|| String::from("seed SET failed")));
-    }
-  }
-  let _ = conn.stream.close().await;
-  Ok(sha)
-}
-
-/// Queries `INFO memory` over TCP for peak RSS or fallback used memory in bytes.
-pub(super) async fn query_server_rss(ep: &Endpoint, auth: Option<&AuthSpec>) -> Option<u64> {
-  let mut conn = RespConn::open(ep.addr, auth).await.ok()?;
-  let mut ibuf = IntBuf::new();
-  push_cmd(&mut conn.tx, &mut ibuf, &[b"INFO", b"memory"]);
-  conn.flush().await.ok()?;
-  let reply = conn.read_reply(0).await.ok()?;
-  let _ = conn.stream.close().await;
-  let RespVal::Bulk(Some(raw)) = reply else {
-    return None;
-  };
-  let (mut peak, mut fallback) = (None::<u64>, None::<u64>);
-  for line in from_utf8(&raw).ok()?.lines().map(str::trim) {
-    if let Some(v) = line
-      .strip_prefix("used_memory_rss_peak:")
-      .or_else(|| line.strip_prefix("used_memory_rss:"))
-      && let Ok(n) = v.trim().parse::<u64>()
-    {
-      peak = Some(peak.map_or(n, |p| p.max(n)));
-    } else if let Some(v) = line.strip_prefix("used_memory:")
-      && let Ok(n) = v.trim().parse::<u64>()
-    {
-      fallback = Some(fallback.map_or(n, |p| p.max(n)));
-    }
-  }
-  peak.or(fallback)
 }
 
 async fn native_worker(
@@ -727,10 +471,6 @@ pub(super) fn run_native_once(
     .zip(max_e)
     .map_or(0.0, |(s, e)| e.saturating_duration_since(s).as_secs_f64());
   let sum = hist.summary();
-  let rss = RuntimeBuilder::new()
-    .build()
-    .map_err(err_s)?
-    .block_on(Box::pin(query_server_rss(ep, cfg.auth_for(spec.target))));
   Ok(SampleRun(
     [
       div_f(ops as f64, el),
@@ -739,7 +479,7 @@ pub(super) fn run_native_once(
       sum.p99_us,
       hist.p999_us(),
     ],
-    rss,
+    None,
     errs.tot,
     errs.conn_reset,
     errs.mismatch,

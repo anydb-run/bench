@@ -31,6 +31,7 @@ Options:
       --redis-addr <host:port>   Optional paired redis-server endpoint
       --persistence-tier <tier>  strong_always (default) or ref_everysec
       --topology-tier <tier>     single_node_wal (default) or three_node_quorum
+      --durability-tier <tier>   strong_wal_local, quorum_3node, competitor_aof_always, or competitor_aof_everysec
       --metering                 Enable metering mode and optional delta compare
       --valkey-meter-prev <path> Optional prior valkey-meter JSON path
       --native-resp              Use native hio async TCP RESP2 pipeline driver
@@ -44,7 +45,7 @@ Options:
       --warmup <n>               Warm-up operations per group
       --sessions <csv>           Session list (default 8,32,64)
       --pipeline <csv>           Pipeline depth list (default 1,16,64)
-      --commands <csv>           GET,SET,INCR,HSET,LPUSH,ZADD,EVALSHA
+      --commands <csv>           GET,SET,INCR,DEL,EXISTS,TTL,HSET,HGET,LPUSH,ZADD,EVALSHA
       --keys <n>                 Keyspace cardinality
       --repeats <n>              Repetitions per matrix point
       --build-profile <name>     Build profile metadata (perf, release, debug)
@@ -56,7 +57,11 @@ pub(super) enum CmdKind {
   Get,
   Set,
   Incr,
+  Del,
+  Exists,
+  Ttl,
   Hset,
+  Hget,
   Lpush,
   Zadd,
   Evalsha,
@@ -64,11 +69,15 @@ pub(super) enum CmdKind {
 
 impl CmdKind {
   /// Full default command matrix.
-  pub(super) const ALL: [Self; 7] = [
+  pub(super) const ALL: [Self; 11] = [
     Self::Get,
     Self::Set,
     Self::Incr,
+    Self::Del,
+    Self::Exists,
+    Self::Ttl,
     Self::Hset,
+    Self::Hget,
     Self::Lpush,
     Self::Zadd,
     Self::Evalsha,
@@ -80,10 +89,28 @@ impl CmdKind {
       Self::Get => "GET",
       Self::Set => "SET",
       Self::Incr => "INCR",
+      Self::Del => "DEL",
+      Self::Exists => "EXISTS",
+      Self::Ttl => "TTL",
       Self::Hset => "HSET",
+      Self::Hget => "HGET",
       Self::Lpush => "LPUSH",
       Self::Zadd => "ZADD",
       Self::Evalsha => "EVALSHA",
+    }
+  }
+
+  /// Key namespace prefix used for this workload.
+  pub(super) const fn key_prefix(self) -> &'static str {
+    match self {
+      Self::Get | Self::Set | Self::Exists => "vk:",
+      Self::Del => "vk:del:",
+      Self::Ttl => "vk:ttl:",
+      Self::Incr => "vk:cnt:",
+      Self::Hset | Self::Hget => "vk:h:",
+      Self::Lpush => "vk:l:",
+      Self::Zadd => "vk:z:",
+      Self::Evalsha => "vk:lua:",
     }
   }
 
@@ -93,7 +120,11 @@ impl CmdKind {
       "GET" => Ok(Self::Get),
       "SET" => Ok(Self::Set),
       "INCR" => Ok(Self::Incr),
+      "DEL" => Ok(Self::Del),
+      "EXISTS" => Ok(Self::Exists),
+      "TTL" => Ok(Self::Ttl),
       "HSET" => Ok(Self::Hset),
+      "HGET" => Ok(Self::Hget),
       "LPUSH" => Ok(Self::Lpush),
       "ZADD" => Ok(Self::Zadd),
       "EVALSHA" => Ok(Self::Evalsha),
@@ -188,6 +219,33 @@ impl CliCfg {
       TargetKind::AnyDb => self.auth_anydb.as_ref(),
       TargetKind::Valkey => self.auth_valkey.as_ref(),
       TargetKind::Redis => self.auth_redis.as_ref(),
+    }
+  }
+
+  /// Explicit report-level durability tier tag emitted in `params.durability_tier`.
+  pub(super) fn report_durability_tier(&self) -> &'static str {
+    match (self.persistence_tier, self.topology_tier) {
+      ("ref_everysec", _) => "competitor_aof_everysec",
+      (_, "three_node_quorum") => "quorum_3node",
+      _ => "strong_wal_local",
+    }
+  }
+
+  /// Explicit per-target durability tier tag emitted in each `group_li` entry.
+  pub(super) fn group_durability_tier(
+    &self,
+    target: TargetKind,
+    appendfsync: &str,
+  ) -> &'static str {
+    match target {
+      TargetKind::AnyDb => match self.topology_tier {
+        "three_node_quorum" => "quorum_3node",
+        _ => "strong_wal_local",
+      },
+      TargetKind::Valkey | TargetKind::Redis => match appendfsync {
+        "everysec" => "competitor_aof_everysec",
+        _ => "competitor_aof_always",
+      },
     }
   }
 }
@@ -291,6 +349,20 @@ fn parse_csv_usize(text: &str, flag: &str) -> Result<Vec<usize>, String> {
   Ok(out)
 }
 
+type DurabilitySpec = (&'static str, Option<&'static str>);
+
+fn parse_durability_flag(raw: &str) -> Result<DurabilitySpec, String> {
+  match raw.trim() {
+    "strong_wal_local" => Ok(("strong_always", Some("single_node_wal"))),
+    "quorum_3node" => Ok(("strong_always", Some("three_node_quorum"))),
+    "competitor_aof_always" => Ok(("strong_always", None)),
+    "competitor_aof_everysec" => Ok(("ref_everysec", None)),
+    other => Err(format!(
+      "unsupported --durability-tier '{other}'; expected strong_wal_local, quorum_3node, competitor_aof_always, or competitor_aof_everysec"
+    )),
+  }
+}
+
 /// Parses process arguments into [`CliCfg`], or `None` on `-h` / `--help`.
 pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let mut args = env::args().skip(1);
@@ -303,7 +375,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
   let (mut shared_auth, mut anydb_auth, mut comp_auth, mut valkey_auth, mut redis_auth) =
     (None, None, None, None, None);
   let (mut memtier_bin, mut meter_prev, mut build_profile) = (None, None, None);
-  let (mut persistence_tier, mut topology_tier) = ("strong_always", "single_node_wal");
+  let (mut persistence_opt, mut topology_opt, mut durability_opt) = (None, None, None);
   let (mut ops, mut warmup, mut keys, mut repeats) = (None, None, None, None);
   let (mut sessions_li, mut pipeline_li, mut cmd_li) = (None, None, None);
 
@@ -333,7 +405,7 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       "--valkey-meter-prev" => meter_prev = Some(val()?),
       "--build-profile" => build_profile = Some(val()?),
       "--persistence-tier" => {
-        persistence_tier = match val()?.trim() {
+        persistence_opt = Some(match val()?.trim() {
           "strong_always" => "strong_always",
           "ref_everysec" => "ref_everysec",
           other => {
@@ -341,10 +413,10 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
               "unsupported --persistence-tier '{other}'; expected strong_always or ref_everysec"
             ));
           }
-        };
+        });
       }
       "--topology-tier" => {
-        topology_tier = match val()?.trim() {
+        topology_opt = Some(match val()?.trim() {
           "single_node_wal" => "single_node_wal",
           "three_node_quorum" => "three_node_quorum",
           other => {
@@ -352,8 +424,9 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
               "unsupported --topology-tier '{other}'; expected single_node_wal or three_node_quorum"
             ));
           }
-        };
+        });
       }
+      "--durability-tier" => durability_opt = Some(parse_durability_flag(&val()?)?),
       "--ops" => ops = Some(num(val()?)?),
       "--warmup" => warmup = Some(num(val()?)?),
       "--keys" => keys = Some(num(val()?)?),
@@ -361,31 +434,47 @@ pub(super) fn parse_cli() -> Result<Option<CliCfg>, String> {
       "--sessions" => sessions_li = Some(parse_csv_usize(&val()?, &arg)?),
       "--pipeline" => pipeline_li = Some(parse_csv_usize(&val()?, &arg)?),
       "--commands" => {
-        cmd_li = Some(
-          val()?
-            .split(',')
-            .map(CmdKind::parse)
-            .collect::<Result<Vec<_>, _>>()?,
-        );
+        let mut parsed = Vec::new();
+        for tok in val()?.split(',') {
+          let cmd = CmdKind::parse(tok)?;
+          if !parsed.contains(&cmd) {
+            parsed.push(cmd);
+          }
+        }
+        cmd_li = Some(parsed);
       }
       _ => return Err(format!("unknown argument: {arg}")),
     }
   }
-  let anydb_pair_env = match (
-    env::var("ANYDB_VALKEY_RESOURCE"),
-    env::var("ANYDB_VALKEY_TOKEN"),
-  ) {
-    (Ok(user), Ok(pass)) if !user.is_empty() && !pass.is_empty() => {
-      Some(AuthSpec::Pair { user, pass })
+
+  let (persistence_tier, topology_tier) = match durability_opt {
+    Some((d_pers, d_topo)) => {
+      if let Some(p) = persistence_opt
+        && p != d_pers
+      {
+        return Err(format!(
+          "--durability-tier requires persistence '{d_pers}', conflicts with --persistence-tier '{p}'"
+        ));
+      }
+      if let (Some(dt), Some(t)) = (d_topo, topology_opt)
+        && t != dt
+      {
+        return Err(format!(
+          "--durability-tier requires topology '{dt}', conflicts with --topology-tier '{t}'"
+        ));
+      }
+      (d_pers, d_topo.or(topology_opt).unwrap_or("single_node_wal"))
     }
-    _ => None,
+    None => (
+      persistence_opt.unwrap_or("strong_always"),
+      topology_opt.unwrap_or("single_node_wal"),
+    ),
   };
+
   let auth_anydb = anydb_auth
     .or(env_auth("ANYDB_VALKEY_AUTH")?)
-    .or(anydb_pair_env)
-    .or_else(|| shared_auth.clone())
     .or(env_auth("ANYDB_VALKEY_PASSWORD")?)
-    .or(env_auth("VALKEY_PASSWORD")?);
+    .or_else(|| shared_auth.clone());
   let auth_valkey = valkey_auth
     .or_else(|| comp_auth.clone())
     .or_else(|| shared_auth.clone())

@@ -174,11 +174,15 @@ S3_PACK_MAX_BYTE = 1024 * 1024
 VALKEY_DURABILITY_MAP = {
     "always": "always",
     "strong_always": "always",
+    "strong_wal_local": "always",
+    "competitor_aof_always": "always",
     "everysec": "everysec",
     "ref_everysec": "everysec",
+    "competitor_aof_everysec": "everysec",
     "quorum": "quorum",
     "three_node_quorum": "quorum",
     "strong_quorum": "quorum",
+    "quorum_3node": "quorum",
 }
 VALKEY_AOF_DISABLED = ("no", "off", "false", "0", "disabled", "none")
 
@@ -209,6 +213,7 @@ def suite_policy(thresholds: dict[str, Any], schema: str) -> dict[str, Any]:
         base_noise.update(suite_noise)
     tiers = suite_cfg.get("tiers")
     allowed_tiers = suite_cfg.get("allowed_durability_tiers")
+    allowed_commands = suite_cfg.get("allowed_commands")
     return {
         "max_throughput_drop_pct": finite_float(
             suite_cfg.get("max_throughput_drop_pct", defaults.get("max_throughput_drop_pct", 10.0))
@@ -232,6 +237,11 @@ def suite_policy(thresholds: dict[str, Any], schema: str) -> dict[str, Any]:
         "allowed_durability_tiers": (
             [str(t).strip().lower() for t in allowed_tiers if isinstance(t, str)]
             if isinstance(allowed_tiers, list)
+            else None
+        ),
+        "allowed_commands": (
+            [str(c).strip().upper() for c in allowed_commands if isinstance(c, str)]
+            if isinstance(allowed_commands, list)
             else None
         ),
         "noise_floor": base_noise,
@@ -314,6 +324,13 @@ def extract_scale(schema: str, data: dict[str, Any]) -> dict[str, Any]:
                 if raw_tier is not None:
                     norm = normalize_valkey_durability(raw_tier)
                     out[key] = norm if norm is not None else str(raw_tier).strip().lower()
+                continue
+            if key == "commands":
+                raw_cmds = params.get("commands") if "commands" in params else data.get("commands")
+                if isinstance(raw_cmds, list):
+                    out[key] = [str(c).strip().upper() for c in raw_cmds]
+                elif raw_cmds is not None:
+                    out[key] = raw_cmds
                 continue
             if key in params:
                 out[key] = params[key]
@@ -471,6 +488,7 @@ def parse_report(
         bucket[metric] = entry
 
     durability_tier: str | None = None
+    commands_seen: set[str] = set()
 
     if schema == "ycsb":
         speedups: list[float | None] = []
@@ -976,6 +994,7 @@ def parse_report(
                     raw_report_tier = only_tier
 
         norm_report_tier: str | None = None
+        report_tier_l = ""
         if not isinstance(raw_report_tier, str) or not raw_report_tier.strip():
             checks.append(
                 {
@@ -986,6 +1005,7 @@ def parse_report(
             )
         else:
             durability_tier = raw_report_tier.strip()
+            report_tier_l = durability_tier.lower()
             norm_report_tier = normalize_valkey_durability(raw_report_tier)
             if norm_report_tier is None:
                 checks.append(
@@ -995,6 +1015,42 @@ def parse_report(
                         "detail": f"unsupported durability_tier={raw_report_tier!r}",
                     }
                 )
+            elif raw_report_topo is not None:
+                topo_l = str(raw_report_topo).strip().lower()
+                if report_tier_l in ("quorum_3node", "three_node_quorum") and topo_l != "three_node_quorum":
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"durability_tier={durability_tier!r} conflicts with topology_tier={raw_report_topo!r}",
+                        }
+                    )
+                elif report_tier_l == "strong_wal_local" and topo_l != "single_node_wal":
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"durability_tier={durability_tier!r} conflicts with topology_tier={raw_report_topo!r}",
+                        }
+                    )
+
+        param_cmds_raw = params.get("commands")
+        param_cmd_list: list[str] = []
+        if isinstance(param_cmds_raw, list):
+            for entry in param_cmds_raw:
+                if not isinstance(entry, str) or not entry.strip():
+                    checks.append(
+                        {
+                            "name": "gate_valkey_command_valid",
+                            "passed": False,
+                            "detail": f"invalid params.commands entry={entry!r}",
+                        }
+                    )
+                else:
+                    cmd_u = entry.strip().upper()
+                    param_cmd_list.append(cmd_u)
+                    commands_seen.add(cmd_u)
+        param_cmd_set = set(param_cmd_list)
 
         raw_root_mm = data.get("mismatch_cnt")
         hard_limit_samples.append(
@@ -1008,6 +1064,7 @@ def parse_report(
             }
         )
         saw_anydb = False
+        anydb_points: set[tuple[str, int, int]] = set()
         for group in groups:
             if not isinstance(group, dict):
                 continue
@@ -1037,25 +1094,145 @@ def parse_report(
 
             raw_target = str(group.get("target", "")).strip()
             target = raw_target or "anydb"
+            is_anydb = target.lower() in ("anydb", "anydbd")
 
-            # Enforce uniform durability tier across all targets to prevent strong-vs-weak mixing.
+            raw_cmd = group.get("command")
+            if not isinstance(raw_cmd, str) or not raw_cmd.strip():
+                checks.append(
+                    {
+                        "name": "gate_valkey_group_schema",
+                        "passed": False,
+                        "detail": f"target={target} missing command",
+                    }
+                )
+                cmd_upper = "?"
+            else:
+                cmd_upper = raw_cmd.strip().upper()
+                commands_seen.add(cmd_upper)
+                if param_cmd_set and cmd_upper not in param_cmd_set:
+                    checks.append(
+                        {
+                            "name": "gate_valkey_command_declared",
+                            "passed": False,
+                            "detail": f"target={target} command={cmd_upper!r} not in params.commands",
+                        }
+                    )
+
+            pipe_raw = group.get("pipeline")
+            sessions_raw = group.get("sessions")
+            if sessions_raw is None:
+                sessions_raw = group.get("clients", group.get("threads"))
+            pipe_int = (
+                pipe_raw
+                if isinstance(pipe_raw, int) and not isinstance(pipe_raw, bool) and pipe_raw > 0
+                else None
+            )
+            sess_int = (
+                sessions_raw
+                if isinstance(sessions_raw, int)
+                and not isinstance(sessions_raw, bool)
+                and sessions_raw > 0
+                else None
+            )
+            if pipe_int is None or sess_int is None:
+                checks.append(
+                    {
+                        "name": "gate_valkey_group_schema",
+                        "passed": False,
+                        "detail": f"target={target} cmd={cmd_upper} invalid pipeline={pipe_raw!r} sessions={sessions_raw!r}",
+                    }
+                )
+
+            # Enforce durability-tier parity across AnyDB and competitor groups.
             g_raw_tier = group.get("durability_tier") or group.get("persistence_tier")
+            g_topo = group.get("topology_tier")
+            g_tier_l = ""
             if g_raw_tier is not None:
+                g_tier_l = str(g_raw_tier).strip().lower()
                 g_norm_tier = normalize_valkey_durability(g_raw_tier)
-                if g_norm_tier is None or (
-                    norm_report_tier is not None and g_norm_tier != norm_report_tier
-                ):
+                if g_norm_tier is None:
                     checks.append(
                         {
                             "name": "gate_valkey_durability_alignment",
                             "passed": False,
-                            "detail": (
-                                f"target={target} tier={g_raw_tier!r} "
-                                f"conflicts with report tier={raw_report_tier!r}"
-                            ),
+                            "detail": f"target={target} unsupported tier={g_raw_tier!r}",
                         }
                     )
-            g_topo = group.get("topology_tier")
+                else:
+                    if is_anydb and g_tier_l.startswith("competitor_"):
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": f"target={target} cannot use competitor tier={g_raw_tier!r}",
+                            }
+                        )
+                    elif not is_anydb and g_tier_l in ("strong_wal_local", "quorum_3node"):
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": f"competitor target={target} cannot use anydb tier={g_raw_tier!r}",
+                            }
+                        )
+                    if norm_report_tier == "always" and g_norm_tier != "always":
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": (
+                                    f"target={target} tier={g_raw_tier!r} "
+                                    f"conflicts with strong report tier={raw_report_tier!r}"
+                                ),
+                            }
+                        )
+                    elif norm_report_tier == "quorum":
+                        if (is_anydb and g_norm_tier != "quorum") or (
+                            not is_anydb and g_norm_tier not in ("always", "quorum")
+                        ):
+                            checks.append(
+                                {
+                                    "name": "gate_valkey_durability_alignment",
+                                    "passed": False,
+                                    "detail": (
+                                        f"target={target} tier={g_raw_tier!r} "
+                                        f"conflicts with quorum report tier={raw_report_tier!r}"
+                                    ),
+                                }
+                            )
+                    elif norm_report_tier == "everysec" and not is_anydb and g_norm_tier not in (
+                        "everysec",
+                        "always",
+                    ):
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": (
+                                    f"target={target} tier={g_raw_tier!r} "
+                                    f"conflicts with everysec report tier={raw_report_tier!r}"
+                                ),
+                            }
+                        )
+                    eff_topo = str(
+                        g_topo if g_topo is not None else (raw_report_topo or "")
+                    ).strip().lower()
+                    if g_tier_l == "quorum_3node" and eff_topo and eff_topo != "three_node_quorum":
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": f"target={target} tier=quorum_3node conflicts with topology_tier={eff_topo!r}",
+                            }
+                        )
+                    elif g_tier_l == "strong_wal_local" and eff_topo and eff_topo != "single_node_wal":
+                        checks.append(
+                            {
+                                "name": "gate_valkey_durability_alignment",
+                                "passed": False,
+                                "detail": f"target={target} tier=strong_wal_local conflicts with topology_tier={eff_topo!r}",
+                            }
+                        )
             if (
                 g_topo is not None
                 and raw_report_topo is not None
@@ -1102,30 +1279,48 @@ def parse_report(
                     "everysec",
                     "always",
                     "engine_wal_always",
+                    "quorum",
                 ):
                     checks.append(
                         {
                             "name": "gate_valkey_durability_alignment",
                             "passed": False,
-                            "detail": (
-                                f"target={target} appendfsync={fsync!r} "
-                                f"weaker than everysec"
-                            ),
+                            "detail": f"target={target} appendfsync={fsync!r} weaker than everysec",
+                        }
+                    )
+                if g_tier_l == "competitor_aof_always" and fsync != "always":
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"target={target} tier=competitor_aof_always requires appendfsync='always', got {fsync!r}",
+                        }
+                    )
+                elif g_tier_l == "competitor_aof_everysec" and fsync != "everysec":
+                    checks.append(
+                        {
+                            "name": "gate_valkey_durability_alignment",
+                            "passed": False,
+                            "detail": f"target={target} tier=competitor_aof_everysec requires appendfsync='everysec', got {fsync!r}",
                         }
                     )
 
-            if target.lower() not in ("anydb", "anydbd"):
+            if not is_anydb:
                 continue
             saw_anydb = True
-            sessions = group.get("sessions")
-            if sessions is None:
-                sessions = group.get("clients", group.get("threads", "?"))
-            item_key = (
-                f"{target}-"
-                f"{group.get('command', '?')}-"
-                f"p{group.get('pipeline', '?')}-"
-                f"c{sessions}"
-            )
+            pipe_disp = pipe_int if pipe_int is not None else "?"
+            sess_disp = sess_int if sess_int is not None else "?"
+            item_key = f"{target}-{cmd_upper}-p{pipe_disp}-c{sess_disp}"
+            if item_key in items:
+                checks.append(
+                    {
+                        "name": "gate_valkey_duplicate_group",
+                        "passed": False,
+                        "detail": f"duplicate anydb group {item_key}",
+                    }
+                )
+            if pipe_int is not None and sess_int is not None:
+                anydb_points.add((cmd_upper, pipe_int, sess_int))
             items.setdefault(item_key, {})
 
             # Support valkey_tcp.rs, memtier_benchmark, and valkey-benchmark field layouts.
@@ -1138,7 +1333,7 @@ def parse_report(
             totals = all_stats.get("Totals") if isinstance(all_stats.get("Totals"), dict) else {}
             if finite_float(qps) is None:
                 qps = totals.get("Ops/sec")
-            add_metric(item_key, "qps", qps, "higher", "ops")
+            add_metric(item_key, "qps", qps, "higher", "ops", tier=cmd_upper)
 
             pct_lat = (
                 group.get("Percentile Latencies")
@@ -1164,12 +1359,12 @@ def parse_report(
                                 break
                     if ms_val is not None:
                         lat_val = ms_val * 1000.0
-                add_metric(item_key, us_key, lat_val, "lower", "us")
+                add_metric(item_key, us_key, lat_val, "lower", "us", tier=cmd_upper)
 
             rss_val = group.get("peak_rss_byte")
             if finite_float(rss_val) is None:
                 rss_val = group.get("rss_byte")
-            add_metric(item_key, "peak_rss_byte", rss_val, "lower", "byte")
+            add_metric(item_key, "peak_rss_byte", rss_val, "lower", "byte", tier=cmd_upper)
 
         if not saw_anydb:
             checks.append(
@@ -1179,6 +1374,26 @@ def parse_report(
                     "detail": "missing anydb group in valkey_tcp report",
                 }
             )
+        elif (
+            param_cmd_list
+            and isinstance(params.get("pipeline"), list)
+            and isinstance(params.get("sessions"), list)
+        ):
+            missing_pts = [
+                f"{c}-p{p}-c{s}"
+                for c in param_cmd_list
+                for p in params["pipeline"]
+                for s in params["sessions"]
+                if (c, p, s) not in anydb_points
+            ]
+            if missing_pts:
+                checks.append(
+                    {
+                        "name": "gate_valkey_matrix_complete",
+                        "passed": False,
+                        "detail": f"missing anydb matrix point(s): {', '.join(missing_pts[:6])}",
+                    }
+                )
 
     elif schema == "worker_cross":
         raw_mm = data.get("mismatch_cnt")
@@ -1336,6 +1551,7 @@ def parse_report(
         "items": items,
         "hard_limit_samples": hard_limit_samples,
         "durability_tier": durability_tier,
+        "commands_seen": sorted(commands_seen),
     }
 
 
@@ -1447,6 +1663,18 @@ def evaluate_suite(
                     "detail": f"durability_tier={cur_tier!r} not in {allowed_tiers!r}",
                 }
             )
+
+    allowed_commands = policy.get("allowed_commands")
+    if allowed_commands is not None:
+        for cmd_name in cur.get("commands_seen") or ():
+            if cmd_name not in allowed_commands:
+                checks_failed.append(
+                    {
+                        "name": "gate_valkey_command_allowed",
+                        "passed": False,
+                        "detail": f"command={cmd_name!r} not in {allowed_commands!r}",
+                    }
+                )
 
     hard_limit_failures = check_hard_limits(cur, thresholds)
 

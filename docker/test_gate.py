@@ -1686,6 +1686,230 @@ class TestGate(unittest.TestCase):
         rp = write_json(self.tmp, "vk-rise-rss.json", rise_rss)
         self.assertEqual(run_gate("--baseline", bp, "--current", rp)[0].returncode, 1)
 
+    def test_valkey_tcp_vk2_02_commands_and_durability_parity(self) -> None:
+        cmds = ("GET", "SET", "INCR", "DEL", "EXISTS", "TTL", "HSET", "HGET", "LPUSH", "ZADD", "EVALSHA")
+        pipelines = (1, 16, 64)
+
+        def build_report(
+            report_tier: str,
+            anydb_tier: str,
+            comp_tier: str,
+            topo_tier: str,
+            pers_tier: str,
+            comp_fsync: str,
+            cmd_list: tuple[str, ...] = cmds,
+        ) -> dict:
+            groups = []
+            for c_idx, cmd in enumerate(cmd_list):
+                for p_idx, pipe in enumerate(pipelines):
+                    qps = 95000.0 * (1 + p_idx * 2.2) - c_idx * 1500.0
+                    groups.append(
+                        {
+                            "target": "anydb",
+                            "durability_tier": anydb_tier,
+                            "persistence_tier": pers_tier,
+                            "topology_tier": topo_tier,
+                            "command": cmd,
+                            "pipeline": pipe,
+                            "sessions": 32,
+                            "qps": qps,
+                            "p50_us": 70.0 + p_idx * 30.0,
+                            "p95_us": 130.0 + p_idx * 60.0,
+                            "p99_us": 190.0 + p_idx * 90.0,
+                            "p999_us": 300.0 + p_idx * 130.0,
+                            "peak_rss_byte": 67108864,
+                            "err_cnt": 0,
+                            "conn_reset_cnt": 0,
+                            "mismatch_cnt": 0,
+                            "appendonly": "engine_wal_default",
+                            "appendfsync": "engine_wal_always",
+                        }
+                    )
+                    groups.append(
+                        {
+                            "target": "valkey_9_2_2",
+                            "durability_tier": comp_tier,
+                            "persistence_tier": pers_tier,
+                            "topology_tier": topo_tier,
+                            "command": cmd,
+                            "pipeline": pipe,
+                            "sessions": 32,
+                            "qps": qps * 0.95,
+                            "p50_us": 75.0 + p_idx * 32.0,
+                            "p95_us": 140.0 + p_idx * 65.0,
+                            "p99_us": 205.0 + p_idx * 95.0,
+                            "p999_us": 320.0 + p_idx * 140.0,
+                            "peak_rss_byte": 52428800,
+                            "err_cnt": 0,
+                            "conn_reset_cnt": 0,
+                            "mismatch_cnt": 0,
+                            "appendonly": "yes",
+                            "appendfsync": comp_fsync,
+                        }
+                    )
+            return {
+                "benchmark": "valkey_tcp",
+                "title": "anydb valkey tcp benchmark",
+                "driver": "memtier_benchmark",
+                "git_sha": "deadbeef",
+                "mismatch_cnt": 0,
+                "params": {
+                    "ops": 10000,
+                    "warmup": 500,
+                    "pipeline": list(pipelines),
+                    "sessions": [32],
+                    "commands": list(cmd_list),
+                    "keys": 10000,
+                    "repeats": 3,
+                    "durability_tier": report_tier,
+                    "persistence_tier": pers_tier,
+                    "topology_tier": topo_tier,
+                    "metering_enabled": False,
+                },
+                "checks": [
+                    {"name": "valkey_tcp_matrix_complete", "passed": True, "detail": "ok"},
+                    {"name": "durability_tier_tagged", "passed": True, "detail": "ok"},
+                    {"name": "zero_errors", "passed": True, "detail": "err_cnt=0"},
+                    {"name": "zero_payload_mismatches", "passed": True, "detail": "mismatch_cnt=0"},
+                    {"name": "valkey_persistence_verified", "passed": True, "detail": "ok"},
+                ],
+                "group_li": groups,
+            }
+
+        # Valid 11-command paired reports across strong_wal_local, quorum_3node, and everysec reference.
+        local_rep = build_report(
+            "strong_wal_local",
+            "strong_wal_local",
+            "competitor_aof_always",
+            "single_node_wal",
+            "strong_always",
+            "always",
+        )
+        quorum_rep = build_report(
+            "quorum_3node",
+            "quorum_3node",
+            "competitor_aof_always",
+            "three_node_quorum",
+            "strong_always",
+            "always",
+        )
+        everysec_rep = build_report(
+            "competitor_aof_everysec",
+            "strong_wal_local",
+            "competitor_aof_everysec",
+            "single_node_wal",
+            "ref_everysec",
+            "everysec",
+        )
+        lp = write_json(self.tmp, "vk2-local.json", local_rep)
+        qp = write_json(self.tmp, "vk2-quorum.json", quorum_rep)
+        ep = write_json(self.tmp, "vk2-everysec.json", everysec_rep)
+
+        for label, path in (("strong_wal_local", lp), ("quorum_3node", qp), ("everysec", ep)):
+            with self.subTest(valid_tier=label):
+                proc, out = run_gate("--baseline", path, "--current", path, "--json", expect_json=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                assert out is not None
+                self.assertTrue(out["passed"])
+
+        # Regressions on DEL, EXISTS, TTL, and HGET are detected individually.
+        for cmd_name in ("DEL", "EXISTS", "TTL", "HGET"):
+            with self.subTest(cmd_reg=cmd_name):
+                drop_qps = copy.deepcopy(local_rep)
+                for grp in drop_qps["group_li"]:
+                    if grp["target"] == "anydb" and grp["command"] == cmd_name and grp["pipeline"] == 16:
+                        grp["qps"] *= 0.85
+                        break
+                dq_p = write_json(self.tmp, f"vk2-qps-{cmd_name}.json", drop_qps)
+                proc_q, out_q = run_gate("--baseline", lp, "--current", dq_p, "--json", expect_json=True)
+                self.assertEqual(proc_q.returncode, 1, proc_q.stdout + proc_q.stderr)
+                assert out_q is not None
+                self.assertEqual(out_q["suites"][0]["regressions"][0]["item"], f"anydb-{cmd_name}-p16-c32")
+                self.assertEqual(out_q["suites"][0]["regressions"][0]["metric"], "qps")
+
+                rise_p99 = copy.deepcopy(local_rep)
+                for grp in rise_p99["group_li"]:
+                    if grp["target"] == "anydb" and grp["command"] == cmd_name and grp["pipeline"] == 64:
+                        grp["p99_us"] *= 1.25
+                        break
+                rp_p = write_json(self.tmp, f"vk2-p99-{cmd_name}.json", rise_p99)
+                proc_p, out_p = run_gate("--baseline", lp, "--current", rp_p, "--json", expect_json=True)
+                self.assertEqual(proc_p.returncode, 1, proc_p.stdout + proc_p.stderr)
+                assert out_p is not None
+                self.assertEqual(out_p["suites"][0]["regressions"][0]["item"], f"anydb-{cmd_name}-p64-c32")
+                self.assertEqual(out_p["suites"][0]["regressions"][0]["metric"], "p99_us")
+
+        # Per-command threshold override under suites.valkey_tcp.tiers works for VK2_02 commands.
+        with open(THRESHOLDS_JSON, "r", encoding="utf-8") as fh:
+            custom_thresh = json.load(fh)
+        custom_thresh["suites"]["valkey_tcp"]["tiers"]["TTL"]["max_latency_rise_pct"] = 10.0
+        ctp = write_json(self.tmp, "vk2-custom-thresh.json", custom_thresh)
+        ttl_15 = copy.deepcopy(local_rep)
+        for grp in ttl_15["group_li"]:
+            if grp["target"] == "anydb" and grp["command"] == "TTL" and grp["pipeline"] == 1:
+                grp["p99_us"] *= 1.15
+        hget_15 = copy.deepcopy(local_rep)
+        for grp in hget_15["group_li"]:
+            if grp["target"] == "anydb" and grp["command"] == "HGET" and grp["pipeline"] == 1:
+                grp["p99_us"] *= 1.15
+        t15_p = write_json(self.tmp, "vk2-ttl-15.json", ttl_15)
+        h15_p = write_json(self.tmp, "vk2-hget-15.json", hget_15)
+        self.assertEqual(run_gate("--baseline", lp, "--current", t15_p, "--thresholds", ctp)[0].returncode, 1)
+        self.assertEqual(run_gate("--baseline", lp, "--current", h15_p, "--thresholds", ctp)[0].returncode, 0)
+
+        # Durability-tier parity violations must fail with exit 1.
+        parity_cases = [
+            ("anydb_uses_competitor_tag", local_rep, lambda d: d["group_li"][0].__setitem__("durability_tier", "competitor_aof_always")),
+            ("comp_uses_wal_tag", local_rep, lambda d: d["group_li"][1].__setitem__("durability_tier", "strong_wal_local")),
+            ("comp_uses_quorum_tag", quorum_rep, lambda d: d["group_li"][1].__setitem__("durability_tier", "quorum_3node")),
+            ("strong_local_vs_comp_everysec", local_rep, lambda d: d["group_li"][1].__setitem__("durability_tier", "competitor_aof_everysec")),
+            ("quorum_vs_comp_everysec", quorum_rep, lambda d: d["group_li"][1].__setitem__("durability_tier", "competitor_aof_everysec")),
+            ("quorum_wrong_topology", quorum_rep, lambda d: d["params"].__setitem__("topology_tier", "single_node_wal")),
+            ("local_wrong_topology", local_rep, lambda d: d["params"].__setitem__("topology_tier", "three_node_quorum")),
+            ("comp_always_fsync_everysec", local_rep, lambda d: d["group_li"][1].__setitem__("appendfsync", "everysec")),
+            ("comp_everysec_fsync_always", everysec_rep, lambda d: d["group_li"][1].__setitem__("appendfsync", "always")),
+        ]
+        for label, src, mutate in parity_cases:
+            with self.subTest(parity_fail=label):
+                bad = copy.deepcopy(src)
+                mutate(bad)
+                cp_file = write_json(self.tmp, f"vk2-parity-{label}.json", bad)
+                self.assertEqual(run_gate("--baseline", cp_file, "--current", cp_file)[0].returncode, 1)
+
+        # Disallowed command, duplicate group, and incomplete matrix must fail with exit 1.
+        bad_cmd = copy.deepcopy(local_rep)
+        bad_cmd["params"]["commands"].append("FLUSHALL")
+        bcmd_p = write_json(self.tmp, "vk2-bad-cmd.json", bad_cmd)
+        self.assertEqual(run_gate("--baseline", bcmd_p, "--current", bcmd_p)[0].returncode, 1)
+
+        dup_grp = copy.deepcopy(local_rep)
+        dup_grp["group_li"].append(copy.deepcopy(dup_grp["group_li"][0]))
+        dup_p = write_json(self.tmp, "vk2-dup.json", dup_grp)
+        self.assertEqual(run_gate("--baseline", lp, "--current", dup_p)[0].returncode, 1)
+
+        incomplete = copy.deepcopy(local_rep)
+        incomplete["group_li"] = [
+            g for g in incomplete["group_li"] if not (g["target"] == "anydb" and g["command"] == "TTL" and g["pipeline"] == 64)
+        ]
+        inc_p = write_json(self.tmp, "vk2-incomplete.json", incomplete)
+        self.assertEqual(run_gate("--baseline", inc_p, "--current", inc_p)[0].returncode, 1)
+        self.assertEqual(run_gate("--baseline", lp, "--current", inc_p, "--allow-missing")[0].returncode, 1)
+
+        # Cross-tier and command-subset comparisons must exit 2 (scale mismatch).
+        self.assertEqual(run_gate("--baseline", lp, "--current", qp)[0].returncode, 2)
+        self.assertEqual(run_gate("--baseline", lp, "--current", ep)[0].returncode, 2)
+        subset_rep = build_report(
+            "strong_wal_local",
+            "strong_wal_local",
+            "competitor_aof_always",
+            "single_node_wal",
+            "strong_always",
+            "always",
+            cmd_list=("GET", "SET", "INCR", "HSET", "LPUSH", "ZADD", "EVALSHA"),
+        )
+        sub_p = write_json(self.tmp, "vk2-subset.json", subset_rep)
+        self.assertEqual(run_gate("--baseline", lp, "--current", sub_p)[0].returncode, 2)
+
     def test_gate_no_args_baseline_self_check(self) -> None:
         proc, out = run_gate("--json", expect_json=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

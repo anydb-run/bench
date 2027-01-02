@@ -133,15 +133,50 @@
       "max_latency_rise_pct": 20.0,
       "max_rss_rise_pct": 20.0,
       "max_score_drop_pct": 10.0,
+      "allowed_commands": [
+        "GET",
+        "SET",
+        "INCR",
+        "DEL",
+        "EXISTS",
+        "TTL",
+        "HSET",
+        "HGET",
+        "LPUSH",
+        "ZADD",
+        "EVALSHA"
+      ],
       "allowed_durability_tiers": [
         "always",
         "strong_always",
+        "strong_wal_local",
+        "competitor_aof_always",
         "everysec",
         "ref_everysec",
+        "competitor_aof_everysec",
         "quorum",
         "three_node_quorum",
-        "strong_quorum"
+        "strong_quorum",
+        "quorum_3node"
       ],
+      "tiers": {
+        "DEL": {
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        },
+        "EXISTS": {
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        },
+        "TTL": {
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        },
+        "HGET": {
+          "max_throughput_drop_pct": 10.0,
+          "max_latency_rise_pct": 20.0
+        }
+      },
       "noise_floor": {
         "latency_us": 5.0,
         "throughput_ops": 0.0,
